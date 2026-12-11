@@ -366,6 +366,10 @@ function Get-DgmPluginDlls {
         $found += [pscustomobject]@{
             Path     = $file.FullName
             File     = $file.Name
+            # The same name as File, under a name a caller can reach for: a mod's own status script
+            # lists plugin dlls by name, and a dll renamed aside still carries its version.
+            Name     = $file.Name
+            Version  = $(try { [System.Diagnostics.FileVersionInfo]::GetVersionInfo($file.FullName).ProductVersion } catch { '' })
             Plugin   = $pluginName
             Folder   = $file.Directory.FullName
             InFolder = ($file.Directory.FullName.TrimEnd('\').ToLowerInvariant() -ne $plugins.ToLowerInvariant())
@@ -1011,9 +1015,25 @@ function Get-DgmAdoptionPlan {
 # truth: a mod that knows more about its own dll (its version, the files it owns) merges its entry
 # over this one rather than replacing it.
 function Get-DgmKnownMods {
+    # The two mods this loader is written for. What belongs to each is named here so an adopt of an
+    # install made before the loader repo existed records it: the dll uninstall would remove, and the
+    # data no uninstall may remove. The tails are read against the loader root, which an adopt knows
+    # and a mod repo does not have to.
     return @{
-        'techdiscinput.il2cpp' = @{ id = 'techdiscmod'; name = 'TechDiscMod' }
-        'customcourseloader'   = @{ id = 'coursestudio'; name = 'Course Studio' }
+        'techdiscinput.il2cpp' = @{
+            id   = 'techdiscmod'
+            name = 'TechDiscMod'
+            keep = @('BepInEx\config\com.techdisc.input.cfg', 'BepInEx\LogOutput.log')
+        }
+        'customcourseloader' = @{
+            id   = 'coursestudio'
+            name = 'Course Studio'
+            # 2.2 GB of imported map bundles, the player's courses and the editor: a player's own
+            # things, never this loader's to delete.
+            keep = @('BepInEx\plugins\CustomCourseLoader\Courses',
+                     'BepInEx\plugins\CustomCourseLoader\Maps',
+                     'BepInEx\plugins\CustomCourseLoader\CourseEditor')
+        }
     }
 }
 
@@ -1053,23 +1073,45 @@ function Initialize-DgmLoaderAdoption {
 
     $knownMods = Merge-DgmKnownMods $KnownMods
     $added = @()
+    $refreshed = @()
     foreach ($dll in $plan.PluginDlls) {
         $key = $dll.Plugin.ToLowerInvariant()
         if ($key.EndsWith('.dll')) { $key = $key.Substring(0, $key.Length - 4) }
         $known = if ($knownMods.ContainsKey($key)) { $knownMods[$key] } else { $null }
         $id = if ($known) { $known['id'] } else { $key }
-        if (Get-DgmRegistryMod $registry $id) { continue }
+        $existing = Get-DgmRegistryMod $registry $id
+        if ($existing) {
+            # A record that was written before this dll carried a version, or by an adopt that could
+            # not read one, is filled in here: status and the panel show a version, and an adopt that
+            # is run again after a rebuild is the natural moment to say what is installed.
+            if (-not $existing.Contains('version') -or (-not $existing['version']) -and $dll.Version) {
+                $existing['version'] = $dll.Version
+                $refreshed += $id
+            }
+            # The same for data: a record that names nothing it must keep is a record an uninstall
+            # would read as "remove everything under this plugin's folder".
+            if ((-not $existing.Contains('keep')) -or (@($existing['keep']).Count -eq 0)) {
+                if ($known -and $known.Contains('keep')) {
+                    $existing['keep'] = @($(foreach ($tail in @($known['keep'])) { DgmPath $root $tail }))
+                    if (-not ($refreshed -contains $id)) { $refreshed += $id }
+                }
+            }
+            continue
+        }
         $record = [ordered]@{
             id          = $id
             name        = $(if ($known -and $known.Contains('name')) { $known['name'] } else { $dll.Plugin })
-            version     = $(if ($known -and $known.Contains('version')) { $known['version'] } else { '' })
+            version     = $(if ($known -and $known.Contains('version') -and $known['version']) { $known['version'] }
+                            else { $dll.Version })
             pluginPath  = $(if ($dll.Disabled) { $dll.Path.Substring(0, $dll.Path.Length - '.disabled'.Length) } else { $dll.Path })
             enabled     = (-not $dll.Disabled)
             installedAt = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
             installer   = 'adopted'
             recordFile  = $(if ($known -and $known.Contains('recordFile')) { $known['recordFile'] } else { '' })
             files       = @($(if ($known -and $known.Contains('files')) { @($known['files']) } else { @($dll.Path) }))
-            keep        = @($(if ($known -and $known.Contains('keep')) { @($known['keep']) } else { @() }))
+            keep        = @($(if ($known -and $known.Contains('keep')) {
+                            foreach ($tail in @($known['keep'])) { DgmPath $root $tail }
+                         } else { @() }))
         }
         $mods = New-Object System.Collections.ArrayList
         foreach ($m in (Get-DgmRegistryMods $registry)) { [void]$mods.Add($m) }
@@ -1089,6 +1131,7 @@ function Initialize-DgmLoaderAdoption {
     return [pscustomobject]@{
         LoaderRoot = $root
         Added      = $added
+        Refreshed  = $refreshed
         Registry   = $registry
         Switch     = $switch
     }
