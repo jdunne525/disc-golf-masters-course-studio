@@ -22,7 +22,7 @@ internal static class TexturePngEncoder
         var previousTarget = RenderTexture.active;
         try
         {
-            target = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32);
+            target = UnityRenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32);
             Graphics.Blit(source, target);
             RenderTexture.active = target;
             readableCopy = new Texture2D(width, height, TextureFormat.RGBA32, false);

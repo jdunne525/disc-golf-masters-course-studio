@@ -8,10 +8,16 @@ $projectRoot = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $projectFile = Join-Path $projectRoot 'CustomCourseLoader.csproj'
 $buildScript = Join-Path $projectRoot 'build.ps1'
 $resolvedReferenceRoot = (Resolve-Path -LiteralPath $ReferenceGameRoot).Path
-$referencePaths = @(Select-String -LiteralPath $projectFile -Pattern '<HintPath>\$\(GameRoot\)([^<]+)</HintPath>' -AllMatches | ForEach-Object {
-    foreach ($match in $_.Matches) { $match.Groups[1].Value }
-} | Sort-Object -Unique)
-if ($referencePaths.Count -eq 0) { throw 'No GameRoot reference assemblies were found in CustomCourseLoader.csproj.' }
+# The project references the game's generated interop folder, not a fixed list of assemblies: the
+# set of modules a build generates is the build's business. A test root therefore carries whatever
+# the real install carries.
+$referenceDirs = @('\BepInEx\core', '\BepInEx\interop')
+$referenceRequired = @('\BepInEx\core\BepInEx.Core.dll', '\BepInEx\interop\Assembly-CSharp.dll')
+foreach ($required in $referenceRequired) {
+    if (-not (Test-Path -LiteralPath (Join-Path $resolvedReferenceRoot $required) -PathType Leaf)) {
+        throw "ReferenceGameRoot is not a modded install: no $required."
+    }
+}
 
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('Dgm-CourseStudio-install-test-' + [Guid]::NewGuid().ToString('N'))
 $freshGameRoot = Join-Path $tempRoot 'FreshGame'
@@ -27,14 +33,13 @@ function Get-Hash([string]$Path) {
 }
 
 function Copy-BuildReferences([string]$TargetGameRoot) {
-    foreach ($relativePath in $referencePaths) {
-        $sourcePath = Join-Path $resolvedReferenceRoot $relativePath
-        if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
-            throw "Build reference is missing from ReferenceGameRoot: $relativePath"
+    foreach ($relativeDir in $referenceDirs) {
+        $sourceDir = Join-Path $resolvedReferenceRoot $relativeDir
+        $destinationDir = Join-Path $TargetGameRoot $relativeDir
+        New-Item -ItemType Directory -Force -Path $destinationDir | Out-Null
+        foreach ($dll in @(Get-ChildItem -LiteralPath $sourceDir -Filter '*.dll' -File)) {
+            Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $destinationDir $dll.Name)
         }
-        $destinationPath = Join-Path $TargetGameRoot $relativePath
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destinationPath) | Out-Null
-        Copy-Item -LiteralPath $sourcePath -Destination $destinationPath
     }
 }
 

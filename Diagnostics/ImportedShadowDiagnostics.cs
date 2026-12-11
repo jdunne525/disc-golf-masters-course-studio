@@ -42,7 +42,7 @@ internal static class ImportedShadowDiagnostics
                     {
                         var light = lights[i];
                         if (light == null || !light.enabled || !light.gameObject.activeInHierarchy || light.type != LightType.Directional) continue;
-                        Plugin.LogSource.LogInfo($"Shadow diagnostics after throw: scene='{scene.name}', directional light='{light.name}', intensity={light.intensity:F2}, shadows={light.shadows}, layer={light.renderingLayerMask}.");
+                        Plugin.LogSource.LogInfo($"Shadow diagnostics after throw: scene='{scene.name}', directional light='{light.name}', intensity={light.intensity:F2}, shadows={UnityMember.Get<LightShadows> (light, "shadows")}, layer={UnityMember.Get<object> (light, "renderingLayerMask")}.");
                     }
                 }
             }
@@ -57,7 +57,7 @@ internal static class ImportedShadowDiagnostics
             var asset = GraphicsSettings.currentRenderPipeline?.TryCast<UniversalRenderPipelineAsset>();
             Plugin.LogSource.LogInfo(asset == null
                 ? "Shadow diagnostics: active render pipeline is not a URP asset."
-                : $"Shadow diagnostics: URP main-light shadows={asset.supportsMainLightShadows}, distance={asset.shadowDistance:F1}; quality shadows={QualitySettings.shadows}, distance={QualitySettings.shadowDistance:F1}.");
+                : $"Shadow diagnostics: URP main-light shadows={asset.supportsMainLightShadows}, distance={UnityMember.Get<float> (asset, "shadowDistance"):F1}; quality shadows={UnityMember.GetStatic<object>(typeof(QualitySettings), "shadows")}, distance={UnityMember.GetStatic<float>(typeof(QualitySettings), "shadowDistance"):F1}.");
         }
         catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not inspect render-pipeline shadow settings: {ex.Message}"); }
 
@@ -87,7 +87,7 @@ internal static class ImportedShadowDiagnostics
         if (light == null) return;
         try
         {
-            Plugin.LogSource.LogInfo($"Shadow diagnostics: sun='{light.name}', strength={light.shadowStrength:F2}, shadows={light.shadows}, cullingMask={light.cullingMask}, renderingLayerMask={light.renderingLayerMask}, intensity={light.intensity:F2}, bakeMode={light.bakingOutput.lightmapBakeType}.");
+            Plugin.LogSource.LogInfo($"Shadow diagnostics: sun='{light.name}', strength={light.shadowStrength:F2}, shadows={UnityMember.Get<LightShadows> (light, "shadows")}, cullingMask={light.cullingMask}, renderingLayerMask={UnityMember.Get<object> (light, "renderingLayerMask")}, intensity={light.intensity:F2}, bakeMode={light.bakingOutput.lightmapBakeType}.");
         }
         catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not inspect imported sun shadow settings: {ex.Message}"); }
     }
@@ -113,7 +113,7 @@ internal static class ImportedShadowDiagnostics
                         {
                             var prefabMaterial = prefabMaterials[j];
                             if (prefabMaterial == null) continue;
-                            Plugin.LogSource.LogInfo($"Shadow diagnostics: tree prefab='{root.name}', renderer='{prefabRenderer.name}', enabled={prefabRenderer.enabled}, casting={prefabRenderer.shadowCastingMode}, layer={prefabRenderer.renderingLayerMask}, material='{prefabMaterial.name}', shader='{(prefabMaterial.shader == null ? "<null>" : prefabMaterial.shader.name)}', shadowPass={prefabMaterial.FindPass("ShadowCaster")}, passEnabled={prefabMaterial.GetShaderPassEnabled("ShadowCaster")}, instancing={prefabMaterial.enableInstancing}.");
+                            Plugin.LogSource.LogInfo($"Shadow diagnostics: tree prefab='{root.name}', renderer='{prefabRenderer.name}', enabled={prefabRenderer.enabled}, casting={UnityMember.Get<ShadowCastingMode> (prefabRenderer, "shadowCastingMode")}, layer={UnityMember.Get<object> (prefabRenderer, "renderingLayerMask")}, material='{prefabMaterial.name}', shader='{(prefabMaterial.shader == null ? "<null>" : prefabMaterial.shader.name)}', shadowPass={prefabMaterial.FindPass("ShadowCaster")}, passEnabled={prefabMaterial.GetShaderPassEnabled("ShadowCaster")}, instancing={prefabMaterial.enableInstancing}.");
                         }
                     }
                 }
@@ -123,15 +123,15 @@ internal static class ImportedShadowDiagnostics
                     var terrain = terrains[i];
                     if (terrain == null) continue;
                     var material = terrain.materialTemplate;
-                    Plugin.LogSource.LogInfo($"Shadow diagnostics: terrain='{terrain.name}', renderingLayerMask={terrain.renderingLayerMask}, casting={terrain.shadowCastingMode}, lightmap={terrain.lightmapIndex}, material='{(material == null ? "<null>" : material.name)}', receiveShadowsOff={(material != null && material.IsKeywordEnabled("_RECEIVE_SHADOWS_OFF"))}.");
+                    Plugin.LogSource.LogInfo($"Shadow diagnostics: terrain='{terrain.name}', renderingLayerMask={UnityMember.Get<object> (terrain, "renderingLayerMask")}, casting={UnityMember.Get<ShadowCastingMode> (terrain, "shadowCastingMode")}, lightmap={UnityMember.Get<int> (terrain, "lightmapIndex")}, material='{(material == null ? "<null>" : material.name)}', receiveShadowsOff={(material != null && material.IsKeywordEnabled("_RECEIVE_SHADOWS_OFF"))}.");
                 }
                 var renderers = root.GetComponentsInChildren<Renderer>(true);
                 for (var i = 0; renderers != null && i < renderers.Length && loggedRenderers < 6; i++)
                 {
                     var renderer = renderers[i];
                     if (renderer == null || !renderer.enabled || renderer.GetComponent<MeshRenderer>() == null) continue;
-                    var material = renderer.sharedMaterial;
-                    Plugin.LogSource.LogInfo($"Shadow diagnostics: renderer='{renderer.name}', renderingLayerMask={renderer.renderingLayerMask}, casting={renderer.shadowCastingMode}, receive={renderer.receiveShadows}, material='{(material == null ? "<null>" : material.name)}', shadowPass={(material == null ? -1 : material.FindPass("ShadowCaster"))}, passEnabled={(material != null && material.GetShaderPassEnabled("ShadowCaster"))}.");
+                    var material = UnityMember.Get<Material> (renderer, "sharedMaterial");
+                    Plugin.LogSource.LogInfo($"Shadow diagnostics: renderer='{renderer.name}', renderingLayerMask={UnityMember.Get<object> (renderer, "renderingLayerMask")}, casting={UnityMember.Get<ShadowCastingMode> (renderer, "shadowCastingMode")}, receive={UnityMember.Get<bool> (renderer, "receiveShadows")}, material='{(material == null ? "<null>" : material.name)}', shadowPass={(material == null ? -1 : material.FindPass("ShadowCaster"))}, passEnabled={(material != null && material.GetShaderPassEnabled("ShadowCaster"))}.");
                     loggedRenderers++;
                 }
             }

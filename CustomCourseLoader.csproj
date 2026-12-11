@@ -6,8 +6,17 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>CustomCourseLoader</AssemblyName>
     <RootNamespace>DgmCustomCourses</RootNamespace>
+    <!-- The loader repo records where this game's loader is; its BepInEx\interop is what the
+         plugin must compile against. A GameRoot passed on the command line still wins. -->
+    <LoaderRootFile>$(MSBuildThisFileDirectory)loader-root.txt</LoaderRootFile>
+    <GameRoot Condition="'$(GameRoot)' == '' And Exists('$(LoaderRootFile)')">$([System.IO.File]::ReadAllText('$(LoaderRootFile)').Trim())</GameRoot>
     <GameRoot Condition="'$(GameRoot)' == ''">$(MSBuildThisFileDirectory)..</GameRoot>
   </PropertyGroup>
+
+  <Target Name="RequireGeneratedInterop" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('$(GameRoot)\BepInEx\interop\Assembly-CSharp.dll')"
+           Text="No generated interop under $(GameRoot)\BepInEx\interop. Build against the installed game's interop - Tools\Resolve-LoaderRoot.ps1 reports the loader's folder - because a member Unity's own assemblies carry but this build's interop does not compiles here and throws System.MissingMethodException in the game." />
+  </Target>
 
   <ItemGroup>
     <Compile Remove=".tools/**/*.cs" />
@@ -28,19 +37,24 @@
     <Reference Include="0Harmony"><HintPath>$(GameRoot)\BepInEx\core\0Harmony.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Il2CppInterop.Runtime"><HintPath>$(GameRoot)\BepInEx\core\Il2CppInterop.Runtime.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Il2CppInterop.HarmonySupport"><HintPath>$(GameRoot)\BepInEx\core\Il2CppInterop.HarmonySupport.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="Il2Cppmscorlib"><HintPath>$(GameRoot)\BepInEx\interop\Il2Cppmscorlib.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="Assembly-CSharp"><HintPath>$(GameRoot)\BepInEx\interop\Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameRoot)\BepInEx\interop\UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(GameRoot)\BepInEx\interop\UnityEngine.ImageConversionModule.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="UnityEngine.AssetBundleModule"><HintPath>$(GameRoot)\BepInEx\interop\UnityEngine.AssetBundleModule.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="UnityEngine.PhysicsModule"><HintPath>$(GameRoot)\BepInEx\interop\UnityEngine.PhysicsModule.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="UnityEngine.TerrainModule"><HintPath>$(GameRoot)\BepInEx\interop\UnityEngine.TerrainModule.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="Unity.Cinemachine"><HintPath>$(GameRoot)\BepInEx\interop\Unity.Cinemachine.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="Unity.RenderPipelines.Core.Runtime"><HintPath>$(GameRoot)\BepInEx\interop\Unity.RenderPipelines.Core.Runtime.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="Unity.RenderPipelines.Universal.Runtime"><HintPath>$(GameRoot)\BepInEx\interop\Unity.RenderPipelines.Universal.Runtime.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="UnityEngine.UI"><HintPath>$(GameRoot)\BepInEx\interop\UnityEngine.UI.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="UnityEngine.UIModule"><HintPath>$(GameRoot)\BepInEx\interop\UnityEngine.UIModule.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="UnityEngine.TextRenderingModule"><HintPath>$(GameRoot)\BepInEx\interop\UnityEngine.TextRenderingModule.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="Unity.TextMeshPro"><HintPath>$(GameRoot)\BepInEx\interop\Unity.TextMeshPro.dll</HintPath><Private>false</Private></Reference>
+    <!-- The installed game's generated interop, however many assemblies this build produced. A
+         member Unity's own assemblies carry but this build did not generate cannot be referenced at
+         all, which is the point: it fails in the build instead of throwing
+         System.MissingMethodException in the game. -->
   </ItemGroup>
+
+  <!-- The installed game's generated interop, however many assemblies this build produced: the
+       references are read from the folder, not listed here. A member Unity's own assemblies carry
+       but this build did not generate then cannot be referenced at all, which is the point - it
+       fails in the build instead of throwing System.MissingMethodException in the game. -->
+  <ItemGroup>
+    <InteropAssembly Include="$(GameRoot)\BepInEx\interop\*.dll" />
+  </ItemGroup>
+
+  <Target Name="AddGeneratedInteropReferences" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Include="@(InteropAssembly-&gt;'%(FileName)')" HintPath="%(FullPath)" Private="false" />
+    </ItemGroup>
+  </Target>
+
 </Project>

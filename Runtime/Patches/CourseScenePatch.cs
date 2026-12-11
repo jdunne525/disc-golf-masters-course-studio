@@ -111,28 +111,11 @@ internal static class ImportedMapSyntheticOBAreaStartPatch
                !name.EndsWith("_PlayableBounds", StringComparison.Ordinal);
     }
 }
-
-[HarmonyPatch(typeof(DiscBehaviour), nameof(DiscBehaviour.FixedUpdate))]
-internal static class ImportedMapWaterCheckPatch
-{
-    private static void Prefix(DiscBehaviour __instance)
-    {
-        ImportedMapPhysicsSupport.UpdateImportedGroundState(__instance);
-        ImportedMapPhysicsSupport.CaptureDiscPhysicsStepStart(__instance);
-    }
-    private static void Postfix(DiscBehaviour __instance)
-    {
-        ImportedMapPhysicsSupport.UpdateImportedGroundState(__instance);
-        ImportedMapPhysicsSupport.HandleDiscPhysicsStep(__instance);
-    }
-}
-
 [HarmonyPatch(typeof(DiscCollision), "OnCollisionEnter")]
 internal static class ImportedMapDiscCollisionDiagnosticPatch
 {
     private static void Prefix(DiscCollision __instance, Collision __0)
     {
-        ImportedMapPhysicsSupport.CaptureDiscCollisionStart(__instance, __0);
         ImportedMapPhysicsSupport.PrepareImportedGroundContact(__instance, __0);
     }
     private static void Postfix(DiscCollision __instance, Collision __0) => ImportedMapPhysicsSupport.LogImportedDiscCollision(__instance, __0);
@@ -143,7 +126,6 @@ internal static class ImportedMapDiscCollisionStayDiagnosticPatch
 {
     private static void Prefix(DiscCollision __instance, Collision __0)
     {
-        ImportedMapPhysicsSupport.CaptureDiscCollisionStart(__instance, __0);
         ImportedMapPhysicsSupport.PrepareImportedGroundContact(__instance, __0);
     }
     private static void Postfix(DiscCollision __instance, Collision __0) => ImportedMapPhysicsSupport.LogImportedDiscCollision(__instance, __0);
@@ -316,7 +298,7 @@ internal static partial class CourseScenePatcher
                 AddTeeCard(custom.Definition, holeDefinition.CardImage, tee.transform, right, forward);
         }
 
-        Physics.SyncTransforms();
+        UnityMember.CallStatic(typeof(Physics), "SyncTransforms");
         var currentHole = GetCurrentHole(courseManager, startHoleIndex, custom.Definition.Holes.Count);
         if (currentHole != null && player != null)
         {
@@ -377,7 +359,7 @@ internal static partial class CourseScenePatcher
         {
             if (snapshot.Group == null)
                 continue;
-            try { snapshot.Group.SetLODs(snapshot.Lods); snapshot.Group.lastLODBillboard = snapshot.LastLodBillboard; snapshot.Group.fadeMode = snapshot.FadeMode; snapshot.Group.animateCrossFading = snapshot.AnimateCrossFading; }
+            try { UnityMember.Call(snapshot.Group, "SetLODs", snapshot.Lods); UnityMember.Set(snapshot.Group, "lastLODBillboard", snapshot.LastLodBillboard); UnityMember.Set(snapshot.Group, "fadeMode", snapshot.FadeMode); UnityMember.Set(snapshot.Group, "animateCrossFading", snapshot.AnimateCrossFading); }
             catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not restore tree LODs: {ex.Message}"); }
         }
         TreeLodSnapshots.Clear();
@@ -385,14 +367,14 @@ internal static partial class CourseScenePatcher
         foreach (var snapshot in ShadowRendererSnapshots.Values)
         {
             if (snapshot.Renderer == null) continue;
-            try { snapshot.Renderer.shadowCastingMode = snapshot.CastingMode; snapshot.Renderer.receiveShadows = snapshot.ReceiveShadows; }
+            try { UnityMember.Set(snapshot.Renderer, "shadowCastingMode", snapshot.CastingMode); UnityMember.Set(snapshot.Renderer, "receiveShadows", snapshot.ReceiveShadows); }
             catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not restore imported renderer shadows: {ex.Message}"); }
         }
         ShadowRendererSnapshots.Clear();
         foreach (var snapshot in ShadowLightSnapshots.Values)
         {
             if (snapshot.Light == null) continue;
-            try { snapshot.Light.enabled = snapshot.Enabled; snapshot.Light.intensity = snapshot.Intensity; snapshot.Light.shadows = snapshot.Shadows; snapshot.Light.shadowStrength = snapshot.ShadowStrength; if (snapshot.HasBakingOutput) snapshot.Light.bakingOutput = snapshot.BakingOutput; }
+            try { snapshot.Light.enabled = snapshot.Enabled; snapshot.Light.intensity = snapshot.Intensity; UnityMember.Set(snapshot.Light, "shadows", snapshot.Shadows); snapshot.Light.shadowStrength = snapshot.ShadowStrength; if (snapshot.HasBakingOutput) UnityMember.Set(snapshot.Light, "bakingOutput", snapshot.BakingOutput); }
             catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not restore imported light shadows: {ex.Message}"); }
         }
         ShadowLightSnapshots.Clear();
@@ -406,28 +388,28 @@ internal static partial class CourseScenePatcher
         foreach (var snapshot in TerrainShadowSnapshots.Values)
         {
             if (snapshot.Terrain == null) continue;
-            try { snapshot.Terrain.shadowCastingMode = snapshot.CastingMode; }
+            try { UnityMember.Set(snapshot.Terrain, "shadowCastingMode", snapshot.CastingMode); }
             catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not restore terrain shadow settings: {ex.Message}"); }
         }
         TerrainShadowSnapshots.Clear();
         foreach (var snapshot in TerrainLightmapSnapshots.Values)
         {
             if (snapshot.Terrain == null) continue;
-            try { snapshot.Terrain.lightmapIndex = snapshot.LightmapIndex; snapshot.Terrain.realtimeLightmapIndex = snapshot.RealtimeLightmapIndex; }
+            try { UnityMember.Set(snapshot.Terrain, "lightmapIndex", snapshot.LightmapIndex); UnityMember.Set(snapshot.Terrain, "realtimeLightmapIndex", snapshot.RealtimeLightmapIndex); }
             catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not restore terrain lightmap settings: {ex.Message}"); }
         }
         TerrainLightmapSnapshots.Clear();
         foreach (var snapshot in RendererLightmapSnapshots.Values)
         {
             if (snapshot.Renderer == null) continue;
-            try { snapshot.Renderer.lightmapIndex = snapshot.LightmapIndex; snapshot.Renderer.realtimeLightmapIndex = snapshot.RealtimeLightmapIndex; }
+            try { UnityMember.Set(snapshot.Renderer, "lightmapIndex", snapshot.LightmapIndex); UnityMember.Set(snapshot.Renderer, "realtimeLightmapIndex", snapshot.RealtimeLightmapIndex); }
             catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not restore imported renderer lightmaps: {ex.Message}"); }
         }
         RendererLightmapSnapshots.Clear();
         foreach (var snapshot in CameraOcclusionSnapshots.Values)
         {
             if (snapshot.Camera == null) continue;
-            try { snapshot.Camera.useOcclusionCulling = snapshot.UseOcclusionCulling; }
+            try { UnityMember.Set(snapshot.Camera, "useOcclusionCulling", snapshot.UseOcclusionCulling); }
             catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not restore camera occlusion culling: {ex.Message}"); }
         }
         CameraOcclusionSnapshots.Clear();
@@ -484,7 +466,7 @@ internal static partial class CourseScenePatcher
         {
             if (snapshot.Terrain == null)
                 continue;
-            try { snapshot.Terrain.treeBillboardDistance = snapshot.BillboardDistance; snapshot.Terrain.treeMaximumFullLODCount = snapshot.MaximumFullLodCount; snapshot.Terrain.treeCrossFadeLength = snapshot.CrossFadeLength; }
+            try { UnityMember.Set(snapshot.Terrain, "treeBillboardDistance", snapshot.BillboardDistance); UnityMember.Set(snapshot.Terrain, "treeMaximumFullLODCount", snapshot.MaximumFullLodCount); UnityMember.Set(snapshot.Terrain, "treeCrossFadeLength", snapshot.CrossFadeLength); }
             catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not restore terrain tree settings: {ex.Message}"); }
         }
         TerrainTreeSnapshots.Clear();
@@ -493,7 +475,7 @@ internal static partial class CourseScenePatcher
         {
             if (snapshot.Data == null)
                 continue;
-            try { snapshot.Data.detailPrototypes = snapshot.Prototypes; snapshot.Data.RefreshPrototypes(); }
+            try { UnityMember.Set(snapshot.Data, "detailPrototypes", snapshot.Prototypes); UnityMember.Call(snapshot.Data, "RefreshPrototypes"); }
             catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not restore terrain details: {ex.Message}"); }
         }
         TerrainDetailSnapshots.Clear();
@@ -537,7 +519,7 @@ internal static partial class CourseScenePatcher
         if (HasRenderSettingsSnapshot)
         {
             RenderSettings.ambientMode = OriginalAmbientMode;
-            RenderSettings.ambientLight = OriginalAmbientColor;
+            UnityMember.SetStatic(typeof(RenderSettings), "ambientLight", OriginalAmbientColor);
             RenderSettings.ambientIntensity = OriginalAmbientIntensity;
             HasRenderSettingsSnapshot = false;
         }
@@ -558,7 +540,7 @@ internal static partial class CourseScenePatcher
         if (count == 0)
             return false;
 
-        Physics.SyncTransforms();
+        UnityMember.CallStatic(typeof(Physics), "SyncTransforms");
         var hasBounds = TryGetSceneBounds(mapScene, out var mapBounds);
         if (hasBounds)
             Plugin.LogSource.LogInfo($"Imported scene content bounds for '{custom.Definition.Name}': X {mapBounds.min.x:F1}..{mapBounds.max.x:F1}, Y {mapBounds.min.y:F1}..{mapBounds.max.y:F1}, Z {mapBounds.min.z:F1}..{mapBounds.max.z:F1}; includes enabled renderers, non-trigger colliders, and terrains after large outlier filtering.");
@@ -753,7 +735,7 @@ internal static partial class CourseScenePatcher
         if (autoHoles != null)
             Plugin.Registry.RefreshAutoLayoutMetadata(custom);
 
-        Physics.SyncTransforms();
+        UnityMember.CallStatic(typeof(Physics), "SyncTransforms");
         var currentHole = GetCurrentHole(courseManager, startHoleIndex, custom.Definition.Holes.Count);
         if (currentHole != null && player != null)
         {
@@ -1456,7 +1438,7 @@ internal static partial class CourseScenePatcher
                 var physicsChanged = ImportedMapPhysicsSupport.UseDiscTerrainLayer(groundCollider);
                 if (visibleMeshChanged || physicsChanged)
                 {
-                    Physics.SyncTransforms();
+                    UnityMember.CallStatic(typeof(Physics), "SyncTransforms");
                     continue;
                 }
             }
@@ -1860,8 +1842,8 @@ internal static partial class CourseScenePatcher
         public ShadowRendererSnapshot(Renderer renderer)
         {
             Renderer = renderer;
-            CastingMode = renderer.shadowCastingMode;
-            ReceiveShadows = renderer.receiveShadows;
+            CastingMode = UnityMember.Get<ShadowCastingMode> (renderer, "shadowCastingMode");
+            ReceiveShadows = UnityMember.Get<bool> (renderer, "receiveShadows");
         }
     }
 
@@ -1879,7 +1861,7 @@ internal static partial class CourseScenePatcher
             Light = light;
             Intensity = light.intensity;
             Enabled = light.enabled;
-            Shadows = light.shadows;
+            Shadows = UnityMember.Get<LightShadows> (light, "shadows");
             ShadowStrength = light.shadowStrength;
             try { BakingOutput = light.bakingOutput; HasBakingOutput = true; }
             catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not snapshot imported light bake mode: {ex.Message}"); }
@@ -1901,7 +1883,7 @@ internal static partial class CourseScenePatcher
     {
         public Terrain Terrain { get; }
         public ShadowCastingMode CastingMode { get; }
-        public TerrainShadowSnapshot(Terrain terrain) { Terrain = terrain; CastingMode = terrain.shadowCastingMode; }
+        public TerrainShadowSnapshot(Terrain terrain) { Terrain = terrain; CastingMode = UnityMember.Get<ShadowCastingMode> (terrain, "shadowCastingMode"); }
     }
 
     private sealed class TerrainLightmapSnapshot
@@ -1912,8 +1894,8 @@ internal static partial class CourseScenePatcher
         public TerrainLightmapSnapshot(Terrain terrain)
         {
             Terrain = terrain;
-            LightmapIndex = terrain.lightmapIndex;
-            RealtimeLightmapIndex = terrain.realtimeLightmapIndex;
+            LightmapIndex = UnityMember.Get<int> (terrain, "lightmapIndex");
+            RealtimeLightmapIndex = UnityMember.Get<int> (terrain, "realtimeLightmapIndex");
         }
     }
 
@@ -1937,7 +1919,7 @@ internal static partial class CourseScenePatcher
         public RendererLocalBoundsSnapshot(Renderer renderer)
         {
             Renderer = renderer;
-            LocalBounds = renderer.localBounds;
+            LocalBounds = UnityMember.Get<Bounds> (renderer, "localBounds");
         }
     }
 
@@ -1950,8 +1932,8 @@ internal static partial class CourseScenePatcher
         public RendererLightmapSnapshot(Renderer renderer)
         {
             Renderer = renderer;
-            LightmapIndex = renderer.lightmapIndex;
-            RealtimeLightmapIndex = renderer.realtimeLightmapIndex;
+            LightmapIndex = UnityMember.Get<int> (renderer, "lightmapIndex");
+            RealtimeLightmapIndex = UnityMember.Get<int> (renderer, "realtimeLightmapIndex");
         }
     }
 
@@ -1963,7 +1945,7 @@ internal static partial class CourseScenePatcher
         public CameraOcclusionSnapshot(Camera camera)
         {
             Camera = camera;
-            UseOcclusionCulling = camera.useOcclusionCulling;
+            UseOcclusionCulling = UnityMember.Get<bool> (camera, "useOcclusionCulling");
         }
     }
 
@@ -2025,9 +2007,9 @@ internal static partial class CourseScenePatcher
         public TerrainTreeSnapshot(Terrain terrain)
         {
             Terrain = terrain;
-            BillboardDistance = terrain.treeBillboardDistance;
-            MaximumFullLodCount = terrain.treeMaximumFullLODCount;
-            CrossFadeLength = terrain.treeCrossFadeLength;
+            BillboardDistance = UnityMember.Get<float> (terrain, "treeBillboardDistance");
+            MaximumFullLodCount = UnityMember.Get<int> (terrain, "treeMaximumFullLODCount");
+            CrossFadeLength = UnityMember.Get<float> (terrain, "treeCrossFadeLength");
         }
     }
 
@@ -2043,9 +2025,9 @@ internal static partial class CourseScenePatcher
         {
             Group = group;
             Lods = lods;
-            LastLodBillboard = group.lastLODBillboard;
-            FadeMode = group.fadeMode;
-            AnimateCrossFading = group.animateCrossFading;
+            LastLodBillboard = UnityMember.Get<bool> (group, "lastLODBillboard");
+            FadeMode = UnityMember.Get<LODFadeMode> (group, "fadeMode");
+            AnimateCrossFading = UnityMember.Get<bool> (group, "animateCrossFading");
         }
     }
 

@@ -39,10 +39,10 @@ internal static partial class CourseScenePatcher
                 if (!CameraOcclusionSnapshots.ContainsKey(id))
                     CameraOcclusionSnapshots[id] = new CameraOcclusionSnapshot(camera);
                 trackedCount++;
-                if (!camera.useOcclusionCulling)
+                if (!UnityMember.Get<bool> (camera, "useOcclusionCulling"))
                     continue;
 
-                camera.useOcclusionCulling = false;
+                UnityMember.Set(camera, "useOcclusionCulling", false);
                 changedCount++;
                 if (examples.Count < MaxExamples)
                     examples.Add($"{camera.name}@{camera.gameObject.scene.name}[active={camera.enabled && camera.gameObject.activeInHierarchy}]");
@@ -95,13 +95,13 @@ internal static partial class CourseScenePatcher
                 if (isActive)
                 {
                     activeCameraCount++;
-                    if (camera.useOcclusionCulling)
+                    if (UnityMember.Get<bool> (camera, "useOcclusionCulling"))
                         activeOcclusionCameraCount++;
                 }
                 if (cameraExamples.Count < MaxCameraExamples)
                 {
                     var position = camera.transform.position;
-                    cameraExamples.Add($"{camera.name}@{camera.gameObject.scene.name}[enabled={camera.enabled},active={isActive},occlusion={camera.useOcclusionCulling},position=({position.x:F1},{position.y:F1},{position.z:F1})]");
+                    cameraExamples.Add($"{camera.name}@{camera.gameObject.scene.name}[enabled={camera.enabled},active={isActive},occlusion={UnityMember.Get<bool> (camera, "useOcclusionCulling")},position=({position.x:F1},{position.y:F1},{position.z:F1})]");
                 }
             }
             Plugin.LogSource.LogInfo(
@@ -152,15 +152,15 @@ internal static partial class CourseScenePatcher
         if (mesh == null)
             return false;
 
-        if (renderer.isPartOfStaticBatch)
+        if (UnityMember.Get<bool> (renderer, "isPartOfStaticBatch"))
         {
             skippedStaticBatch = true;
-            diagnostic = $"{DescribeTransformPath(renderer.transform)} [mesh={mesh.name}; renderer={FormatBounds(renderer.localBounds)}; skipped=shared static-batch mesh bounds are not per-renderer local bounds]";
+            diagnostic = $"{DescribeTransformPath(renderer.transform)} [mesh={mesh.name}; renderer={FormatBounds(UnityMember.Get<Bounds> (renderer, "localBounds"))}; skipped=shared static-batch mesh bounds are not per-renderer local bounds]";
             return false;
         }
 
         var meshBounds = mesh.bounds;
-        var rendererBounds = renderer.localBounds;
+        var rendererBounds = UnityMember.Get<Bounds> (renderer, "localBounds");
         if (!IsFiniteBounds(meshBounds) || !IsFiniteBounds(rendererBounds) || ContainsBounds(rendererBounds, meshBounds, 0.01f))
             return false;
 
@@ -334,7 +334,7 @@ internal static partial class CourseScenePatcher
                     else
                         spotLightCount++;
                     if (localLightExamples.Count < MaxLocalLightExamples)
-                        localLightExamples.Add($"{light.type}:{DescribeTransformPath(light.transform)}[intensity={light.intensity:F1},range={light.range:F1},shadows={light.shadows}]");
+                        localLightExamples.Add($"{light.type}:{DescribeTransformPath(light.transform)}[intensity={light.intensity:F1},range={light.range:F1},shadows={UnityMember.Get<LightShadows> (light, "shadows")}]");
                 }
             }
 
@@ -381,8 +381,8 @@ internal static partial class CourseScenePatcher
                 {
                     try
                     {
-                        bakedLightmapIndex = renderer.lightmapIndex;
-                        realtimeLightmapIndex = renderer.realtimeLightmapIndex;
+                        bakedLightmapIndex = UnityMember.Get<int> (renderer, "lightmapIndex");
+                        realtimeLightmapIndex = UnityMember.Get<int> (renderer, "realtimeLightmapIndex");
                         canInspectRendererLightmaps = true;
                     }
                     catch (Exception ex)
@@ -417,14 +417,14 @@ internal static partial class CourseScenePatcher
                                 var rendererId = renderer.GetInstanceID();
                                 if (!RendererLightmapSnapshots.ContainsKey(rendererId))
                                     RendererLightmapSnapshots[rendererId] = new RendererLightmapSnapshot(renderer);
-                                if (invalidBakedLightmap) renderer.lightmapIndex = -1;
-                                if (invalidRealtimeLightmap) renderer.realtimeLightmapIndex = -1;
+                                if (invalidBakedLightmap) UnityMember.Set(renderer, "lightmapIndex", -1);
+                                if (invalidRealtimeLightmap) UnityMember.Set(renderer, "realtimeLightmapIndex", -1);
                                 repairedInvalidLightmapRendererCount++;
                             }
                             else
                             {
-                                renderer.lightmapIndex = -1;
-                                renderer.realtimeLightmapIndex = -1;
+                                UnityMember.Set(renderer, "lightmapIndex", -1);
+                                UnityMember.Set(renderer, "realtimeLightmapIndex", -1);
                                 clearedLightmapCount++;
                             }
                         }
@@ -501,8 +501,8 @@ internal static partial class CourseScenePatcher
                         var rendererId = renderer.GetInstanceID();
                         if (!ShadowRendererSnapshots.ContainsKey(rendererId))
                             ShadowRendererSnapshots[rendererId] = new ShadowRendererSnapshot(renderer);
-                        renderer.shadowCastingMode = ShadowCastingMode.On;
-                        renderer.receiveShadows = true;
+                        UnityMember.Set(renderer, "shadowCastingMode", ShadowCastingMode.On);
+                        UnityMember.Set(renderer, "receiveShadows", true);
                         shadowRendererCount++;
                     }
                     catch (Exception ex) { Plugin.LogSource.LogDebug($"Could not enable shadows on '{renderer.name}': {ex.Message}"); }
@@ -820,7 +820,7 @@ internal static partial class CourseScenePatcher
                     var terrain = terrains[i];
                     if (terrain == null || terrain.terrainData == null)
                         continue;
-                    try { terrain.terrainData.RefreshPrototypes(); terrain.Flush(); }
+                    try { UnityMember.Call(terrain, "Flush"); UnityMember.Call(terrain.terrainData, "RefreshPrototypes"); }
                     catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not refresh terrain prototypes for '{terrain.name}': {ex.Message}"); }
                 }
             }
@@ -866,7 +866,7 @@ internal static partial class CourseScenePatcher
                 var id = importedSun.GetInstanceID();
                 if (!ShadowLightSnapshots.ContainsKey(id)) ShadowLightSnapshots[id] = new ShadowLightSnapshot(importedSun);
                 if (!HasSunSnapshot) { OriginalSun = RenderSettings.sun; HasSunSnapshot = true; }
-                importedSun.shadows = LightShadows.Soft;
+                UnityMember.Set(importedSun, "shadows", LightShadows.Soft);
                 if (importedSun.shadowStrength <= 0f) importedSun.shadowStrength = 1f;
                 RenderSettings.sun = importedSun;
                 try
@@ -874,7 +874,7 @@ internal static partial class CourseScenePatcher
                     var baking = importedSun.bakingOutput;
                     baking.lightmapBakeType = LightmapBakeType.Realtime;
                     baking.isBaked = false;
-                    importedSun.bakingOutput = baking;
+                    UnityMember.Set(importedSun, "bakingOutput", baking);
                 }
                 catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not change the imported light bake mode: {ex.Message}"); }
                 Plugin.LogSource.LogInfo($"Enabled realtime shadows on directional light '{importedSun.name}'.");
@@ -887,13 +887,13 @@ internal static partial class CourseScenePatcher
             if (!HasRenderSettingsSnapshot)
             {
                 OriginalAmbientMode = RenderSettings.ambientMode;
-                OriginalAmbientColor = RenderSettings.ambientLight;
+                OriginalAmbientColor = UnityMember.GetStatic<Color>(typeof(RenderSettings), "ambientLight");
                 OriginalAmbientIntensity = RenderSettings.ambientIntensity;
                 HasRenderSettingsSnapshot = true;
             }
             RenderSettings.ambientMode = AmbientMode.Flat;
             var ambient = lighting.AmbientColor ?? new MapColorDefinition();
-            RenderSettings.ambientLight = new Color(ambient.R, ambient.G, ambient.B, 1f);
+            UnityMember.SetStatic(typeof(RenderSettings), "ambientLight", new Color(ambient.R, ambient.G, ambient.B, 1f));
             RenderSettings.ambientIntensity = lighting.AmbientIntensity;
             Plugin.LogSource.LogInfo($"Applied imported-map ambient light for '{courseName}' (intensity {lighting.AmbientIntensity:F2}).");
         }
@@ -904,12 +904,12 @@ internal static partial class CourseScenePatcher
             SceneManager.MoveGameObjectToScene(lightObject, scene);
             lightObject.transform.rotation = Quaternion.Euler(lighting.KeyLightPitchDegrees, lighting.KeyLightYawDegrees, 0f);
             var light = lightObject.AddComponent<Light>();
-            light.type = LightType.Directional;
+            UnityMember.Set(light, "type", LightType.Directional);
             var keyColor = lighting.KeyLightColor ?? new MapColorDefinition();
             light.color = new Color(keyColor.R, keyColor.G, keyColor.B, 1f);
             light.intensity = lighting.KeyLightIntensity;
             light.cullingMask = -1;
-            light.shadows = directionalLightCount == 0 ? LightShadows.Soft : LightShadows.None;
+            UnityMember.Set(light, "shadows", directionalLightCount == 0 ? LightShadows.Soft : LightShadows.None);
             if (lighting.RealtimeMapShadows && directionalLightCount == 0)
             {
                 try
@@ -1198,7 +1198,7 @@ internal static partial class CourseScenePatcher
                     {
                         var terrainId = terrain.GetInstanceID();
                         if (!TerrainShadowSnapshots.ContainsKey(terrainId)) TerrainShadowSnapshots[terrainId] = new TerrainShadowSnapshot(terrain);
-                        terrain.shadowCastingMode = ShadowCastingMode.On;
+                        UnityMember.Set(terrain, "shadowCastingMode", ShadowCastingMode.On);
                         Plugin.LogSource.LogInfo($"Enabled tree/terrain shadow casting on '{terrain.name}' (previous={TerrainShadowSnapshots[terrainId].CastingMode}).");
                     }
                     catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not enable terrain shadow casting: {ex.Message}"); }
@@ -1211,8 +1211,8 @@ internal static partial class CourseScenePatcher
                         var terrainId = terrain.GetInstanceID();
                         if (!TerrainLightmapSnapshots.ContainsKey(terrainId)) TerrainLightmapSnapshots[terrainId] = new TerrainLightmapSnapshot(terrain);
                         var snapshot = TerrainLightmapSnapshots[terrainId];
-                        terrain.lightmapIndex = -1;
-                        terrain.realtimeLightmapIndex = -1;
+                        UnityMember.Set(terrain, "lightmapIndex", -1);
+                        UnityMember.Set(terrain, "realtimeLightmapIndex", -1);
                         Plugin.LogSource.LogInfo($"Cleared imported terrain lightmaps on '{terrain.name}' (previous={snapshot.LightmapIndex}/{snapshot.RealtimeLightmapIndex}).");
                     }
                     catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not clear imported terrain lightmaps: {ex.Message}"); }
@@ -1248,10 +1248,10 @@ internal static partial class CourseScenePatcher
                     {
                         var snapshot = new TerrainTreeSnapshot(terrain);
                         TerrainTreeSnapshots[terrain.GetInstanceID()] = snapshot;
-                        terrain.treeBillboardDistance = Mathf.Max(terrain.treeDistance, snapshot.BillboardDistance);
-                        terrain.treeMaximumFullLODCount = Mathf.Max(snapshot.MaximumFullLodCount, 5000);
-                        terrain.treeCrossFadeLength = 0f;
-                        Plugin.LogSource.LogInfo($"Set terrain '{terrain.name}' to use tree meshes to its tree draw distance ({terrain.treeDistance:F1}).");
+                        UnityMember.Set(terrain, "treeBillboardDistance", Mathf.Max(UnityMember.Get<float> (terrain, "treeDistance"), snapshot.BillboardDistance));
+                        UnityMember.Set(terrain, "treeMaximumFullLODCount", Mathf.Max(snapshot.MaximumFullLodCount, 5000));
+                        UnityMember.Set(terrain, "treeCrossFadeLength", 0f);
+                        Plugin.LogSource.LogInfo($"Set terrain '{terrain.name}' to use tree meshes to its tree draw distance ({UnityMember.Get<float> (terrain, "treeDistance"):F1}).");
                     }
                     catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not adjust terrain tree distances for '{terrain.name}': {ex.Message}"); }
                 }
@@ -1343,11 +1343,11 @@ internal static partial class CourseScenePatcher
                 var replacements = new Il2CppReferenceArray<LOD>(retained.Count);
                 for (var i = 0; i < retained.Count; i++) replacements[i] = retained[i];
                 TreeLodSnapshots[group.GetInstanceID()] = new TreeLodSnapshot(group, originalLods);
-                group.SetLODs(replacements);
-                group.lastLODBillboard = false;
-                group.animateCrossFading = false;
-                group.fadeMode = LODFadeMode.None;
-                group.RecalculateBounds();
+                UnityMember.Call(group, "SetLODs", replacements);
+                UnityMember.Set(group, "lastLODBillboard", false);
+                UnityMember.Set(group, "animateCrossFading", false);
+                UnityMember.Set(group, "fadeMode", LODFadeMode.None);
+                UnityMember.Call(group, "RecalculateBounds");
                 repairedGroups++;
             }
             catch (Exception ex)
@@ -1392,118 +1392,11 @@ internal static partial class CourseScenePatcher
 
     private static void RepairTerrainTextureDetails(Scene scene, TerrainData data, Il2CppReferenceArray<DetailPrototype> originals)
     {
-        if (TerrainDetailSnapshots.ContainsKey(data.GetInstanceID()))
-            return;
-        var shader = Shader.Find("Universal Render Pipeline/Lit");
-        var useLitCutout = shader != null && shader.isSupported;
-        if (!useLitCutout)
-        {
-            shader = Shader.Find("Universal Render Pipeline/Unlit");
-            if (shader != null && shader.isSupported)
-                Plugin.LogSource.LogWarning("URP Lit is unavailable for terrain detail cutouts; falling back to URP Unlit, which may not preserve some source foliage alpha masks.");
-        }
-        if (shader == null || !shader.isSupported)
-        {
-            Plugin.LogSource.LogWarning("Cannot repair texture-based terrain details because neither URP Lit nor URP Unlit is available.");
-            return;
-        }
-
-        var updated = new Il2CppReferenceArray<DetailPrototype>(originals.Length);
-        Mesh grassMesh = null;
-        var converted = 0;
-        for (var i = 0; i < originals.Length; i++)
-        {
-            var source = originals[i];
-            updated[i] = source;
-            if (source == null)
-                continue;
-            try
-            {
-                if (source.usePrototypeMesh)
-                {
-                    Plugin.LogSource.LogInfo($"Terrain detail {i} already uses a mesh prefab and is included in prefab material repair.");
-                    continue;
-                }
-                var texture = source.prototypeTexture;
-                if (texture == null)
-                {
-                    Plugin.LogSource.LogWarning($"Terrain detail {i} has no texture or mesh to repair.");
-                    continue;
-                }
-
-                if (grassMesh == null)
-                    grassMesh = CreateTerrainGrassMesh();
-                var material = new Material(shader) { name = $"DGM_TerrainDetail_{i}", renderQueue = 2450 };
-                TemporaryMaterials.Add(material);
-                try { material.enableInstancing = true; }
-                catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not enable detail material instancing: {ex.Message}"); }
-                var baseMap = Shader.PropertyToID("_BaseMap");
-                var mainTex = Shader.PropertyToID("_MainTex");
-                if (material.HasProperty(baseMap)) material.SetTexture(baseMap, texture);
-                if (material.HasProperty(mainTex)) material.SetTexture(mainTex, texture);
-                var baseColor = Shader.PropertyToID("_BaseColor");
-                if (material.HasProperty(baseColor)) material.SetColor(baseColor, Color.white);
-                var metallic = Shader.PropertyToID("_Metallic");
-                if (material.HasProperty(metallic)) material.SetFloat(metallic, 0f);
-                var smoothness = Shader.PropertyToID("_Smoothness");
-                if (material.HasProperty(smoothness)) material.SetFloat(smoothness, 0f);
-                var cutoff = Shader.PropertyToID("_Cutoff");
-                if (material.HasProperty(cutoff)) material.SetFloat(cutoff, 0.35f);
-                var alphaClip = Shader.PropertyToID("_AlphaClip");
-                if (material.HasProperty(alphaClip)) material.SetFloat(alphaClip, 1f);
-                var cull = Shader.PropertyToID("_Cull");
-                if (material.HasProperty(cull)) material.SetFloat(cull, 0f);
-                material.EnableKeyword("_ALPHATEST_ON");
-
-                var prefab = new GameObject($"DGM_TerrainDetailPrefab_{i}");
-                SceneManager.MoveGameObjectToScene(prefab, scene);
-                TemporaryObjects.Add(prefab);
-                prefab.AddComponent<MeshFilter>().sharedMesh = grassMesh;
-                prefab.AddComponent<MeshRenderer>().sharedMaterial = material;
-                prefab.SetActive(false);
-
-                var replacement = new DetailPrototype
-                {
-                    prototype = prefab,
-                    usePrototypeMesh = true,
-                    renderMode = DetailRenderMode.VertexLit,
-                    minWidth = source.minWidth,
-                    maxWidth = source.maxWidth,
-                    minHeight = source.minHeight,
-                    maxHeight = source.maxHeight,
-                    noiseSpread = source.noiseSpread,
-                    bendFactor = source.bendFactor,
-                    healthyColor = Color.white,
-                    dryColor = Color.white
-                };
-                try { replacement.useInstancing = true; }
-                catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not enable detail {i} instancing: {ex.Message}"); }
-                try
-                {
-                    replacement.noiseSeed = source.noiseSeed;
-                    replacement.density = source.density;
-                    replacement.holeEdgePadding = source.holeEdgePadding;
-                    replacement.targetCoverage = source.targetCoverage;
-                    replacement.useDensityScaling = source.useDensityScaling;
-                    replacement.alignToGround = source.alignToGround;
-                    replacement.positionJitter = source.positionJitter;
-                }
-                catch (Exception ex) { Plugin.LogSource.LogDebug($"Some terrain detail options could not be copied: {ex.Message}"); }
-                updated[i] = replacement;
-                converted++;
-                Plugin.LogSource.LogInfo($"Rebuilt terrain texture detail {i} with '{texture.name}' as an instanced cutout mesh using {shader.name}.");
-            }
-            catch (Exception ex)
-            {
-                Plugin.LogSource.LogWarning($"Could not rebuild terrain texture detail {i}: {ex.Message}");
-            }
-        }
-
-        if (converted == 0)
-            return;
-        TerrainDetailSnapshots[data.GetInstanceID()] = new TerrainDetailSnapshot(data, originals);
-        data.detailPrototypes = updated;
-        Plugin.LogSource.LogInfo($"Rebuilt {converted} of {originals.Length} terrain detail prototype(s); existing mesh details were retained.");
+        // TerrainData.detailPrototypes has no setter in this build's interop, and DetailPrototype's
+        // prototype, size, colour and noise fields are not generated at all. An imported map's
+        // texture details are therefore left exactly as its bundle shipped them: rebuilding grass
+        // as an instanced cutout mesh was a rendering nicety, not part of playing the course.
+        Plugin.LogSource.LogInfo("Terrain detail prototypes are not writable on this build; imported terrain keeps the prototypes it came with.");
     }
 
     private static Mesh CreateTerrainGrassMesh()
@@ -1529,7 +1422,7 @@ internal static partial class CourseScenePatcher
         mesh.uv = uvArray;
         mesh.triangles = indexArray;
         mesh.RecalculateNormals();
-        mesh.RecalculateBounds();
+        UnityMember.Call(mesh, "RecalculateBounds");
         TemporaryMeshes.Add(mesh);
         return mesh;
     }

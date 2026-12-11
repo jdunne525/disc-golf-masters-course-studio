@@ -24,3 +24,19 @@ Build context: Disc Golf Masters Steam build `26127348`, Unity `6000.3.26f1`, Wi
 | `BepInEx/interop/UnityEngine.UIModule.dll` | No Windows file version reported | `39536F9C4A35946A63CD1ACCCC6AAE6C243C011D5CCCEAC5D3E274237FC41C10` |
 
 The file hashes identify this machine's build inputs; they are not authenticity signatures. A matching hash does not grant rights to redistribute the referenced assembly. Contributors should build against the installed game and mod loader, and report their own game, Unity, BepInEx, Harmony, and Il2CppInterop versions when results differ.
+
+## The reference set is read from the loader, not listed
+
+Since the coexistence fix, `CustomCourseLoader.csproj` references every dll in the loader's
+`BepInEx\interop` folder instead of the twelve assemblies above, `build.ps1` resolves that loader
+through `Tools\Resolve-LoaderRoot.ps1`, and a root with no generated interop fails the build. The
+list above is a record of what one machine carried, not the set a build must be given: which modules
+an IL2CPP generation produces is that build's business, and a member Unity's own assemblies carry
+which this build did not generate must be unreferenceable rather than compiled and thrown in the game.
+See [the shared mod loader](MOD_LOADER.md).
+
+The install this was last checked on: Unity `6000.3.27f1`, `GameAssembly.dll` of 2026-12-01, and
+`BepInEx\interop\assembly-hash.txt` = `accaaa10ea291ee27011645a86f77139`. In that set
+`UnityEngine.PhysicsModule.dll` answers `get_linearVelocity` and has no `get_velocity`; a dll that
+carries both names was built against Unity's own reference assemblies, which is how 0.5.118 came to
+throw `System.MissingMethodException` out of its patch on `DiscBehaviour.FixedUpdate`.

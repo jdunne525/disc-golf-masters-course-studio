@@ -122,7 +122,7 @@ internal static class ImportedMapPhysicsSupport
             {
                 HasMeshCollider = true;
                 SharedMesh = meshCollider.sharedMesh;
-                Convex = meshCollider.convex;
+                Convex = UnityMember.Get<bool> (meshCollider, "convex");
             }
         }
     }
@@ -189,6 +189,7 @@ internal static class ImportedMapPhysicsSupport
     private static readonly HashSet<int> GroundDistanceOverridesLogged = new();
     private static readonly Dictionary<int, HashSet<int>> CollisionCollidersLoggedByThrow = new();
     private static readonly HashSet<int> ReportedWaterAreas = new();
+    private static readonly Dictionary<int, float> CollisionNotes = new();
     private static readonly HashSet<int> UnreadableMeshesLogged = new();
     private static readonly HashSet<int> StaticBatchColliderSkipsLogged = new();
     private static Scene _preparedScene;
@@ -248,7 +249,7 @@ internal static class ImportedMapPhysicsSupport
                     var surface = new WaterSurface(bounds, renderer.name);
                     WaterSurfaces.Add(surface);
                     surface.ObArea = AddWaterObArea(scene, bounds, courseName, renderer.name);
-                    var isStaticBatch = renderer.isPartOfStaticBatch;
+                    var isStaticBatch = UnityMember.Get<bool> (renderer, "isPartOfStaticBatch");
                     if (isStaticBatch)
                         Plugin.LogSource.LogInfo($"Imported water surface '{renderer.name}' is static-batched; using its renderer bounds instead of the shared MeshFilter mesh for the water footprint.");
                     var filters = isStaticBatch ? null : renderer.GetComponents<MeshFilter>();
@@ -324,7 +325,7 @@ internal static class ImportedMapPhysicsSupport
         {
             var disc = collision.disc;
             var collider = hit.collider;
-            if (disc == null || (!disc.IsThrown && !HasRecentImportedThrowTrace(disc.GetInstanceID())) || collider == null || collider.isTrigger ||
+            if (disc == null || !disc.IsThrown || collider == null || collider.isTrigger ||
                 collider.gameObject.scene.handle != _preparedScene.handle || hit.contactCount == 0)
                 return;
 
@@ -367,36 +368,6 @@ internal static class ImportedMapPhysicsSupport
         area = null;
         return false;
     }
-
-    public static bool UpdateImportedGroundState(DiscBehaviour disc)
-    {
-        if (!CourseScenePatcher.IsImportedMapActive || !_preparedScene.IsValid() || !_preparedScene.isLoaded || disc == null)
-            return false;
-        try
-        {
-            ImportedTerrainIsolation.DetachHiddenTerrain(disc);
-            // A real imported Unity Terrain keeps its native heightfield path.
-            if (disc.terrain != null)
-                return false;
-            if (!TryGetImportedGroundDistance(disc, disc.GroundDistance, out var distance, out _))
-                return false;
-
-            // Write the real fields: native DGM code reads them directly and
-            // bypasses managed get_GroundDistance/get_IsGrounded hooks.
-            disc.GroundDistance = distance;
-            var contact = disc.groundContact;
-            disc.IsGrounded = contact != null && contact.HasGroundModel
-                ? contact.OnGround
-                : distance <= 0.05f && distance >= -0.05f;
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Plugin.LogSource.LogWarning($"Could not isolate imported disc ground state: {ex.Message}");
-            return false;
-        }
-    }
-
     public static bool TryGetImportedGroundDistance(DiscBehaviour disc, float gameGroundDistance, out float groundDistance, out string support)
     {
         groundDistance = 0f;
@@ -499,241 +470,32 @@ internal static class ImportedMapPhysicsSupport
         }
         return false;
     }
-
-    public static void HandleDiscPhysicsStep(DiscBehaviour disc)
-    {
-        if (!CourseScenePatcher.IsImportedMapActive || disc == null)
-            return;
-        try
-        {
-            var id = disc.GetInstanceID();
-            SeedThrowTraceFromPhysicsStep(disc, id);
-            if (disc.IsThrown)
-            {
-                if (!ThrowOrigins.ContainsKey(id))
-                    ThrowOrigins[id] = disc.transform.position;
-                HandledDiscs.Remove(id);
-                ThrownDiscs.Add(id);
-            }
-            if (!ThrownDiscs.Contains(id))
-                return;
-
-            // Keep tracking after IsThrown turns false so the trace can capture the
-            // completion transition that should advance the round.
-            TraceImportedThrow(disc, id);
-            if (disc.ThrowComplete)
-            {
-                ThrownDiscs.Remove(id);
-                return;
-            }
-            if (disc.State == DiscBehaviour.DiscState.InWaterHazard)
-            {
-                ThrownDiscs.Remove(id);
-                return;
-            }
-            if (HandledDiscs.Contains(id))
-                return;
-
-            var position = disc.transform.position;
-            if (disc.IsGrounded && ThrowOrigins.TryGetValue(id, out var throwOrigin) &&
-                Vector3.Distance(position, throwOrigin) > 12f && ImportedThrowTraces.TryGetValue(id, out var trace))
-            {
-                var movedSinceProfile = trace.HasGroundProfile
-                    ? Vector3.Distance(position, trace.LastGroundProfilePosition)
-                    : float.PositiveInfinity;
-                if (!trace.HasGroundProfile ||
-                    (Time.realtimeSinceStartup - trace.LastGroundProfileAt >= 1f && movedSinceProfile >= 3f))
-                    LogNearbyImportedGround(disc, throwOrigin, "grounded-progress", trace);
-            }
-
-            foreach (var water in WaterSurfaces)
-            {
-                if (water.Hazard == null || !water.TryGetSurfaceY(position, out var surfaceY))
-                    continue;
-
-                var hasReachedWater = position.y <= surfaceY + 0.2f;
-                var restingAboveWater = disc.IsGrounded && position.y <= surfaceY + _waterLandingClearanceMeters;
-                if (!hasReachedWater && !restingAboveWater)
-                    continue;
-
-                HandledDiscs.Add(id);
-                ThrownDiscs.Remove(id);
-                disc.OnLandedInWater(water.Hazard);
-                if (ImportedThrowTraces.TryGetValue(id, out var waterTrace))
-                    waterTrace.CompletionLogged = true;
-                Plugin.LogSource.LogInfo($"Applied the imported water hazard to disc {id} at ({position.x:F1},{position.y:F1},{position.z:F1}); local water surface Y={surfaceY:F1}, grounded={disc.IsGrounded}.");
-                return;
-            }
-        }
-        catch (Exception ex)
-        {
-            Plugin.LogSource.LogWarning($"Could not apply the imported water hazard to a disc: {ex.Message}");
-        }
-    }
-
-    public static void CaptureDiscPhysicsStepStart(DiscBehaviour disc)
-    {
-        if (!CourseScenePatcher.IsImportedMapActive || disc == null)
-            return;
-
-        try
-        {
-            var body = disc.GetRigidbody();
-            DiscMotionStarts[disc.GetInstanceID()] = new PhysicsStepSample
-            {
-                CapturedAt = Time.realtimeSinceStartup,
-                Position = disc.transform.position,
-                Velocity = body == null ? Vector3.zero : body.velocity
-            };
-        }
-        catch (Exception ex)
-        {
-            Plugin.LogSource.LogDebug($"Could not capture disc physics-step start: {ex.Message}");
-        }
-    }
-
-    public static void CaptureDiscCollisionStart(DiscCollision collision, Collision hit)
-    {
-        if (!CourseScenePatcher.IsImportedMapActive || collision == null || hit == null)
-            return;
-
-        try
-        {
-            var disc = collision.disc;
-            if (disc == null)
-                return;
-
-            var discId = disc.GetInstanceID();
-            if (!disc.IsThrown && !HasRecentImportedThrowTrace(discId))
-                return;
-
-            var body = collision.rb != null ? collision.rb : disc.GetRigidbody();
-            DiscMotionStarts[discId] = new PhysicsStepSample
-            {
-                CapturedAt = Time.realtimeSinceStartup,
-                Position = disc.transform.position,
-                Velocity = body == null ? Vector3.zero : body.velocity
-            };
-        }
-        catch (Exception ex)
-        {
-            Plugin.LogSource.LogDebug($"Could not capture disc position before collision handling: {ex.Message}");
-        }
-    }
-
-    private static bool HasRecentImportedThrowTrace(int discId)
-    {
-        if (!ImportedThrowTraces.TryGetValue(discId, out var trace))
-            return false;
-        return !trace.CompletionLogged ||
-               Time.realtimeSinceStartup - trace.CompletedAt <= RecentCompletedThrowCollisionWindowSeconds;
-    }
-
-    private static void SeedThrowTraceFromPhysicsStep(DiscBehaviour disc, int discId)
-    {
-        if (!DiscMotionStarts.TryGetValue(discId, out var stepStart))
-            return;
-
-        DiscMotionStarts.Remove(discId);
-        SeedThrowTraceFromSample(disc, discId, stepStart);
-    }
-
-    private static void SeedThrowTraceFromSample(DiscBehaviour disc, int discId, PhysicsStepSample stepStart, bool forceExistingSample = false)
-    {
-        if (disc == null || !disc.IsThrown || disc.ThrowComplete || stepStart == null)
-            return;
-
-        if (!ImportedThrowTraces.TryGetValue(discId, out var trace) || trace.CompletionLogged)
-        {
-            BeginImportedThrowTrace(disc, discId, stepStart.CapturedAt, stepStart.Position, stepStart.Velocity);
-            return;
-        }
-
-        if (!forceExistingSample)
-            return;
-
-        // Seed from immediately before DGM's physics or collision handler. This
-        // collision sample exposes a reset before the callback could initialize
-        // diagnostics at the snapped point. FixedUpdate samples leave an active
-        // flight trace untouched so movement between callbacks is still compared.
-        trace.LastObservedPosition = stepStart.Position;
-        trace.LastObservedVelocity = stepStart.Velocity;
-        trace.LastPositionSampleAt = stepStart.CapturedAt;
-        trace.HasPositionSample = true;
-    }
-
     public static void LogImportedDiscCollision(DiscCollision collision, Collision hit)
     {
-        if (!CourseScenePatcher.IsImportedMapActive || !_preparedScene.IsValid() || !_preparedScene.isLoaded || collision == null || hit == null)
+        // A short, throttled note about what the disc touched on an imported map. The step-by-step
+        // velocity trace this used to build was removed: it sat on the game's own FixedUpdate, and
+        // the log it wrote grew past a hundred megabytes in a single round.
+        if (collision == null || hit == null || !CourseScenePatcher.IsImportedMapActive)
             return;
 
-        try
-        {
-            var disc = collision.disc;
-            var other = hit.collider;
-            if (disc == null || other == null)
-                return;
+        var other = hit.collider;
+        if (other == null)
+            return;
 
-            var discId = disc.GetInstanceID();
-            if (!disc.IsThrown && !HasRecentImportedThrowTrace(discId))
-                return;
+        var now = Time.unscaledTime;
+        var id = other.GetInstanceID();
+        if (CollisionNotes.TryGetValue(id, out var last) && now - last < 0.5f)
+            return;
+        CollisionNotes[id] = now;
 
-            if (DiscMotionStarts.TryGetValue(discId, out var collisionStart))
-            {
-                DiscMotionStarts.Remove(discId);
-                SeedThrowTraceFromSample(disc, discId, collisionStart, forceExistingSample: true);
-            }
-            if (!ImportedThrowTraces.TryGetValue(discId, out var trace) ||
-                (trace.CompletionLogged && Time.realtimeSinceStartup - trace.CompletedAt > RecentCompletedThrowCollisionWindowSeconds))
-            {
-                if (!disc.IsThrown || disc.ThrowComplete)
-                    return;
-                trace = BeginImportedThrowTrace(disc, discId);
-            }
-
-            if (!CollisionCollidersLoggedByThrow.TryGetValue(discId, out var loggedColliders))
-                CollisionCollidersLoggedByThrow[discId] = loggedColliders = new HashSet<int>();
-            var firstForCollider = loggedColliders.Add(other.GetInstanceID());
-            var now = Time.realtimeSinceStartup;
-            var discPosition = disc.transform.position;
-            var velocity = collision.rb != null ? collision.rb.velocity : hit.relativeVelocity;
-            var movedSinceLog = trace.CollisionLogCount == 0
-                ? 0f
-                : Vector3.Distance(discPosition, trace.LastCollisionLogPosition);
-            var velocityChange = trace.CollisionLogCount == 0
-                ? 0f
-                : Vector3.Distance(velocity, trace.LastCollisionLogVelocity);
-            var shouldLog = trace.CollisionLogCount == 0 || firstForCollider ||
-                (now - trace.LastCollisionLogAt >= 0.5f && (movedSinceLog >= 1f || velocityChange >= 1.5f));
-            if (!shouldLog || trace.CollisionLogCount >= 32)
-                return;
-
-            var bounds = other.bounds;
-            var contact = hit.contactCount > 0 ? hit.GetContact(0) : default;
-            var contactPoint = hit.contactCount > 0 ? contact.point : disc.transform.position;
-            var contactNormal = hit.contactCount > 0 ? contact.normal : Vector3.zero;
-            var renderer = other.GetComponent<Renderer>();
-            var renderBounds = renderer == null ? "<none>" : $"center=({renderer.bounds.center.x:F1},{renderer.bounds.center.y:F1},{renderer.bounds.center.z:F1}),size=({renderer.bounds.size.x:F1},{renderer.bounds.size.y:F1},{renderer.bounds.size.z:F1})";
-            var meshInfo = DescribeColliderMesh(other);
-            var shapeInfo = DescribeColliderShape(other);
-            var transformPath = DescribeTransformPath(other.transform);
-            var colliderScene = other.gameObject.scene;
-            var importedSceneContact = colliderScene.handle == _preparedScene.handle;
-            var physicsMaterial = DescribeColliderPhysicsMaterial(other);
-            var deltaPosition = trace.CollisionLogCount == 0 ? Vector3.zero : discPosition - trace.LastCollisionLogPosition;
-            var deltaVelocity = trace.CollisionLogCount == 0 ? Vector3.zero : velocity - trace.LastCollisionLogVelocity;
-            Plugin.LogSource.LogInfo($"Imported-map disc collision: map='{_preparedScene.name}', disc={disc.GetInstanceID()}, elapsed={Mathf.Max(0f, now - trace.StartedAt):F2}s, contact={trace.CollisionLogCount + 1}, deltaPosition=({deltaPosition.x:F1},{deltaPosition.y:F1},{deltaPosition.z:F1}), deltaVelocity=({deltaVelocity.x:F1},{deltaVelocity.y:F1},{deltaVelocity.z:F1}), position=({discPosition.x:F1},{discPosition.y:F1},{discPosition.z:F1}), velocity=({velocity.x:F1},{velocity.y:F1},{velocity.z:F1}), contactPoint=({contactPoint.x:F1},{contactPoint.y:F1},{contactPoint.z:F1}), normal=({contactNormal.x:F2},{contactNormal.y:F2},{contactNormal.z:F2}); collisionScene='{colliderScene.name}', importedSceneContact={importedSceneContact}, hit='{other.name}#{other.GetInstanceID()}', root='{other.transform.root.name}', collider={other.GetType().FullName}, shape={shapeInfo}, physicsMaterial={physicsMaterial}, enabled={other.enabled}, trigger={other.isTrigger}, layer={other.gameObject.layer}('{LayerMask.LayerToName(other.gameObject.layer)}'), center=({bounds.center.x:F1},{bounds.center.y:F1},{bounds.center.z:F1}), size=({bounds.size.x:F1},{bounds.size.y:F1},{bounds.size.z:F1}), transformPath={transformPath}, transformPosition=({other.transform.position.x:F1},{other.transform.position.y:F1},{other.transform.position.z:F1}), transformScale=({other.transform.lossyScale.x:F2},{other.transform.lossyScale.y:F2},{other.transform.lossyScale.z:F2}), mesh={meshInfo}, rendererBounds={renderBounds}, {DescribeThrowState(disc)}.");
-            trace.LastCollisionLogAt = now;
-            trace.LastCollisionLogPosition = discPosition;
-            trace.LastCollisionLogVelocity = velocity;
-            trace.CollisionLogCount++;
-            TraceImportedThrow(disc, discId);
-        }
-        catch (Exception ex)
-        {
-            Plugin.LogSource.LogDebug($"Could not inspect an imported-map disc collision: {ex.Message}");
-        }
+        var contacts = hit.contacts;
+        var point = contacts.Length > 0 ? contacts[0].point : other.bounds.center;
+        Plugin.LogSource.LogInfo(
+            $"Imported-map disc contact: '{other.gameObject.name}', shape={DescribeColliderShape(other)}, "
+            + $"enabled={other.enabled}, trigger={other.isTrigger}, layer='{LayerMask.LayerToName(other.gameObject.layer)}', "
+            + $"point=({point.x:F1},{point.y:F1},{point.z:F1}).");
     }
+
 
     private static string DescribeColliderShape(Collider collider)
     {
@@ -748,7 +510,7 @@ internal static class ImportedMapPhysicsSupport
             return $"capsule localCenter=({capsule.center.x:F2},{capsule.center.y:F2},{capsule.center.z:F2}), radius={capsule.radius:F2}, height={capsule.height:F2}, direction={capsule.direction}";
         var meshCollider = GetSameColliderComponent<MeshCollider>(collider);
         if (meshCollider != null)
-            return $"mesh convex={meshCollider.convex}";
+            return $"mesh convex={UnityMember.Get<bool> (meshCollider, "convex")}";
         return "other";
     }
 
@@ -756,10 +518,10 @@ internal static class ImportedMapPhysicsSupport
     {
         try
         {
-            var material = collider == null ? null : collider.sharedMaterial;
+            var material = collider == null ? null : UnityMember.Get<Material> (collider, "sharedMaterial");
             return material == null
                 ? "<default>"
-                : $"{material.name}[dynamicFriction={material.dynamicFriction:F2},staticFriction={material.staticFriction:F2},bounciness={material.bounciness:F2},frictionCombine={material.frictionCombine},bounceCombine={material.bounceCombine}]";
+                : $"{material.name}[dynamicFriction={UnityMember.Get<object> (material, "dynamicFriction"):F2},staticFriction={UnityMember.Get<object> (material, "staticFriction"):F2},bounciness={UnityMember.Get<object> (material, "bounciness"):F2},frictionCombine={UnityMember.Get<object> (material, "frictionCombine")},bounceCombine={UnityMember.Get<object> (material, "bounceCombine")}]";
         }
         catch (Exception ex)
         {
@@ -807,7 +569,7 @@ internal static class ImportedMapPhysicsSupport
                     if (meshCollider != null)
                     {
                         meshCollider.sharedMesh = snapshot.SharedMesh;
-                        meshCollider.convex = snapshot.Convex;
+                        UnityMember.Set(meshCollider, "convex", snapshot.Convex);
                     }
                 }
                 collider.gameObject.layer = snapshot.Layer;
@@ -863,97 +625,6 @@ internal static class ImportedMapPhysicsSupport
         _waterObAreaCount = 0;
         UnreadableMeshesLogged.Clear();
     }
-
-    private static void TraceImportedThrow(DiscBehaviour disc, int discId)
-    {
-        var now = Time.realtimeSinceStartup;
-        ImportedThrowTraces.TryGetValue(discId, out var trace);
-        if (trace != null && !trace.CompletionLogged)
-            LogLargeImportedDiscPositionJump(disc, discId, trace, now);
-        if (disc.ThrowComplete)
-        {
-            if (trace != null && !trace.CompletionLogged)
-            {
-                var throwOrigin = ThrowOrigins.TryGetValue(discId, out var savedOrigin)
-                    ? savedOrigin
-                    : disc.transform.position;
-                if (!trace.HasGroundProfile || Vector3.Distance(disc.transform.position, trace.LastGroundProfilePosition) >= 1f)
-                    LogNearbyImportedGround(disc, throwOrigin, "throw-complete", trace);
-                var body = disc.GetRigidbody();
-                var velocity = body == null ? Vector3.zero : body.velocity;
-                Plugin.LogSource.LogInfo($"Imported-map throw completed: disc={discId}, elapsed={Mathf.Max(0f, now - trace.StartedAt):F1}s, position=({disc.transform.position.x:F1},{disc.transform.position.y:F1},{disc.transform.position.z:F1}), velocity=({velocity.x:F1},{velocity.y:F1},{velocity.z:F1}), state={disc.State}, grounded={disc.IsGrounded}, groundDistance={disc.GroundDistance:F2}m, collisionContactsLogged={trace.CollisionLogCount}, {DescribeThrowState(disc)}, {DescribeGroundContact(disc)}.");
-                trace.CompletionLogged = true;
-                trace.CompletedAt = now;
-            }
-            return;
-        }
-
-        if (trace == null || trace.CompletionLogged)
-        {
-            BeginImportedThrowTrace(disc, discId, now);
-            return;
-        }
-
-        if (now - trace.LastProgressAt < 10f)
-            return;
-
-        trace.LastProgressAt = now;
-        var rigidbody = disc.GetRigidbody();
-        var currentVelocity = rigidbody == null ? Vector3.zero : rigidbody.velocity;
-        if (trace.ActiveSurfaceSnapshotCount < 4)
-        {
-            var throwOrigin = ThrowOrigins.TryGetValue(discId, out var savedOrigin)
-                ? savedOrigin
-                : disc.transform.position;
-            LogNearbyImportedGround(disc, throwOrigin, "active-progress", trace, recordGroundProfile: false);
-            trace.ActiveSurfaceSnapshotCount++;
-        }
-        Plugin.LogSource.LogInfo($"Imported-map throw still active: disc={discId}, elapsed={Mathf.Max(0f, now - trace.StartedAt):F1}s, position=({disc.transform.position.x:F1},{disc.transform.position.y:F1},{disc.transform.position.z:F1}), velocity=({currentVelocity.x:F1},{currentVelocity.y:F1},{currentVelocity.z:F1}), state={disc.State}, grounded={disc.IsGrounded}, groundDistance={disc.GroundDistance:F2}m, collisionContactsLogged={trace.CollisionLogCount}, {DescribeThrowState(disc)}.");
-    }
-
-    private static void LogLargeImportedDiscPositionJump(DiscBehaviour disc, int discId, ImportedThrowTrace trace, float now)
-    {
-        if (disc == null || trace == null)
-            return;
-
-        var position = disc.transform.position;
-        var body = disc.GetRigidbody();
-        var velocity = body == null ? Vector3.zero : body.velocity;
-        if (!trace.HasPositionSample)
-        {
-            trace.LastObservedPosition = position;
-            trace.LastObservedVelocity = velocity;
-            trace.LastPositionSampleAt = now;
-            trace.HasPositionSample = true;
-            return;
-        }
-
-        var previousPosition = trace.LastObservedPosition;
-        var previousVelocity = trace.LastObservedVelocity;
-        var elapsed = Mathf.Max(0f, now - trace.LastPositionSampleAt);
-        var delta = position - previousPosition;
-        if (delta.sqrMagnitude < LargeDiscPositionJumpThresholdMeters * LargeDiscPositionJumpThresholdMeters)
-        {
-            trace.LastObservedPosition = position;
-            trace.LastObservedVelocity = velocity;
-            trace.LastPositionSampleAt = now;
-            return;
-        }
-
-        var throwOrigin = ThrowOrigins.TryGetValue(discId, out var savedOrigin) ? savedOrigin : previousPosition;
-        trace.LastObservedPosition = position;
-        trace.LastObservedVelocity = velocity;
-        trace.LastPositionSampleAt = now;
-        if (trace.PositionJumpLogCount >= MaxPositionJumpLogsPerThrow)
-            return;
-
-        trace.PositionJumpLogCount++;
-        Plugin.LogSource.LogWarning(
-            $"Imported-map disc position jump: disc={discId}, jump={trace.PositionJumpLogCount}, elapsed={Mathf.Max(0f, now - trace.StartedAt):F2}s, sampleInterval={elapsed:F3}s, delta=({delta.x:F2},{delta.y:F2},{delta.z:F2})m, position=({position.x:F2},{position.y:F2},{position.z:F2}), velocity=({velocity.x:F2},{velocity.y:F2},{velocity.z:F2}), state={disc.State}, grounded={disc.IsGrounded}, groundDistance={disc.GroundDistance:F2}m, {DescribeThrowState(disc)}.");
-
-        LogNearbyImportedGround(disc, throwOrigin, "position-jump", trace);
-    }
-
     private static bool IsDiscCollider(DiscBehaviour disc, Collider collider)
     {
         if (disc == null || collider == null)
@@ -963,35 +634,6 @@ internal static class ImportedMapPhysicsSupport
         var colliderTransform = collider.transform;
         return colliderTransform == discTransform || colliderTransform.IsChildOf(discTransform) || discTransform.IsChildOf(colliderTransform);
     }
-
-    private static ImportedThrowTrace BeginImportedThrowTrace(
-        DiscBehaviour disc,
-        int discId,
-        float now = -1f,
-        Vector3? initialPosition = null,
-        Vector3? initialVelocity = null)
-    {
-        if (now < 0f)
-            now = Time.realtimeSinceStartup;
-        var body = disc.GetRigidbody();
-        var position = initialPosition ?? disc.transform.position;
-        var velocity = initialVelocity ?? (body == null ? Vector3.zero : body.velocity);
-        var trace = new ImportedThrowTrace
-        {
-            StartedAt = now,
-            LastProgressAt = now,
-            LastPositionSampleAt = now,
-            LastObservedPosition = position,
-            LastObservedVelocity = velocity,
-            HasPositionSample = true
-        };
-        ImportedThrowTraces[discId] = trace;
-        ThrowOrigins[discId] = position;
-        CollisionCollidersLoggedByThrow[discId] = new HashSet<int>();
-        Plugin.LogSource.LogInfo($"Imported-map throw started: disc={discId}, position=({position.x:F1},{position.y:F1},{position.z:F1}), map='{_preparedScene.name}'.");
-        return trace;
-    }
-
     private static string DescribeThrowState(DiscBehaviour disc)
     {
         var currentThrow = disc.currentThrow;
@@ -1120,7 +762,7 @@ internal static class ImportedMapPhysicsSupport
         try
         {
             var renderer = collider.GetComponent<Renderer>();
-            if (renderer != null && renderer.isPartOfStaticBatch)
+            if (renderer != null && UnityMember.Get<bool> (renderer, "isPartOfStaticBatch"))
             {
                 var sourceMesh = collider.GetComponent<MeshFilter>()?.sharedMesh;
                 var colliderId = collider.GetInstanceID();
@@ -1149,7 +791,7 @@ internal static class ImportedMapPhysicsSupport
                 var oldVertices = meshCollider.sharedMesh == null ? 0 : meshCollider.sharedMesh.vertexCount;
                 meshCollider.sharedMesh = null;
                 meshCollider.sharedMesh = mesh;
-                meshCollider.convex = false;
+                UnityMember.Set(meshCollider, "convex", false);
                 meshCollider.gameObject.layer = _terrainLayer;
                 Plugin.LogSource.LogInfo($"Aligned imported ground collider '{collider.name}' to its visible mesh ({oldVertices} to {mesh.vertexCount} vertices).");
                 return true;
@@ -1164,7 +806,7 @@ internal static class ImportedMapPhysicsSupport
             proxy.transform.SetParent(filter.transform, false);
             var accurateCollider = proxy.AddComponent<MeshCollider>();
             accurateCollider.sharedMesh = mesh;
-            accurateCollider.convex = false;
+            UnityMember.Set(accurateCollider, "convex", false);
             _groundColliderCount++;
             Plugin.LogSource.LogInfo($"Replaced imported ground collider '{collider.name}' with its visible mesh ({mesh.vertexCount} vertices).");
             return true;
@@ -1205,7 +847,7 @@ internal static class ImportedMapPhysicsSupport
 
         // A material on a static-batched world renderer can be shared by the
         // whole combined mesh. It is not a reliable per-surface water marker.
-        if (renderer.isPartOfStaticBatch)
+        if (UnityMember.Get<bool> (renderer, "isPartOfStaticBatch"))
             return false;
 
         // Imported combined world meshes can contain a water material alongside
@@ -1325,7 +967,7 @@ internal static class ImportedMapPhysicsSupport
                 continue;
             RememberCollider(collider);
             var meshCollider = GetSameColliderComponent<MeshCollider>(collider);
-            if (meshCollider != null && !meshCollider.convex)
+            if (meshCollider != null && !UnityMember.Get<bool> (meshCollider, "convex"))
             {
                 meshCollider.enabled = false;
                 Plugin.LogSource.LogInfo($"Disabled imported concave water collider '{collider.name}'; disc water contact and OB are handled by the sampled water surface.");
@@ -1450,11 +1092,11 @@ internal static class ImportedMapPhysicsSupport
                 for (var i = 0; i < keptTriangles.Count; i++)
                     triangleArray[i] = keptTriangles[i];
                 clippedMesh.triangles = triangleArray;
-                clippedMesh.RecalculateBounds();
+                UnityMember.Call(clippedMesh, "RecalculateBounds");
                 TemporaryMeshes.Add(clippedMesh);
                 meshCollider.sharedMesh = null;
                 meshCollider.sharedMesh = clippedMesh;
-                meshCollider.convex = false;
+                UnityMember.Set(meshCollider, "convex", false);
             }
 
             Plugin.LogSource.LogInfo($"Removed {removedCount}/{originalTriangleCount} shallow ground collision triangles from '{collider.name}' within the imported water footprint (kept {keptTriangles.Count / 3}); visible terrain was left intact.");

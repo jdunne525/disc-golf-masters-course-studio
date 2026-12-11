@@ -71,7 +71,7 @@ internal static class CourseMapPreviewExporter
                 new Vector3(bounds.center.x, bounds.max.y + heightAboveMap, bounds.center.z),
                 Quaternion.Euler(90f, 0f, 0f));
 
-            target = RenderTexture.GetTemporary(PreviewWidth, PreviewHeight, 24, RenderTextureFormat.ARGB32);
+            target = UnityRenderTexture.GetTemporary(PreviewWidth, PreviewHeight, 24, RenderTextureFormat.ARGB32);
             camera.targetTexture = target;
             camera.Render();
             var png = TexturePngEncoder.Encode(target, PreviewWidth);

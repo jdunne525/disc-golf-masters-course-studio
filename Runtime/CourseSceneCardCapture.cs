@@ -134,7 +134,7 @@ internal static class CourseSceneCardCapture
             camera.rect = new Rect(0f, 0f, 1f, 1f);
             camera.useOcclusionCulling = false;
             camera.transform.SetPositionAndRotation(position, Quaternion.LookRotation(focus - position, Vector3.up));
-            target = RenderTexture.GetTemporary(Width, Height, 24, RenderTextureFormat.ARGB32);
+            target = UnityRenderTexture.GetTemporary(Width, Height, 24, RenderTextureFormat.ARGB32);
             camera.targetTexture = target;
             camera.Render();
             var png = TexturePngEncoder.Encode(target, Width);

@@ -18,7 +18,7 @@ internal static class ImportedTreeCollisionProxies
         try
         {
             var data = terrain.terrainData;
-            var count = data.treeInstanceCount;
+            var count = UnityMember.Get<int> (data, "treeInstanceCount");
             if (count > MaxTerrainTreeInstances)
             {
                 Plugin.LogSource.LogWarning($"Canopy collision skipped for '{terrain.name}': {count} trees exceed the {MaxTerrainTreeInstances} safety limit.");
@@ -65,7 +65,7 @@ internal static class ImportedTreeCollisionProxies
                 tree.layer = treeLayer;
                 tree.transform.SetParent(root.transform, false);
                 tree.transform.localPosition = Vector3.Scale(instance.position, data.size);
-                tree.transform.localRotation = Quaternion.Euler(0f, instance.rotation * Mathf.Rad2Deg, 0f);
+                tree.transform.localRotation = Quaternion.Euler(0f, instance.rotation * UnityMath.Rad2Deg, 0f);
                 tree.transform.localScale = new Vector3(instance.widthScale, instance.heightScale, instance.widthScale);
                 tree.AddComponent<FoliageCollider>();
 
@@ -80,8 +80,8 @@ internal static class ImportedTreeCollisionProxies
                 second.center = new Vector3(bounds.center.x - size.x * 0.13f, bounds.min.y + size.y * 0.48f, bounds.center.z + size.z * 0.1f);
                 created++;
             }
-            Physics.SyncTransforms();
-            Plugin.LogSource.LogInfo($"Created sparse foliage trigger proxies for {created} of {count} trees on '{terrain.name}', layer='{treeLayerName}' ({treeLayer}), queriesHitTriggers={Physics.queriesHitTriggers}.");
+            UnityMember.CallStatic(typeof(Physics), "SyncTransforms");
+            Plugin.LogSource.LogInfo($"Created sparse foliage trigger proxies for {created} of {count} trees on '{terrain.name}', layer='{treeLayerName}' ({treeLayer}), queriesHitTriggers={UnityMember.GetStatic<bool>(typeof(Physics), "queriesHitTriggers")}.");
             if (firstProbe != null)
             {
                 try

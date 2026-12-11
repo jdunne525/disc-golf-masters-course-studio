@@ -19,6 +19,7 @@ To temporarily remove and later restore **all BepInEx mods**, including the load
 - Players: [installation, editing, and course-sharing guide](docs/PLAYER_GUIDE.md)
 - Course authors: [course JSON format](docs/COURSE_FORMAT.md) and [map porting guide](docs/PORTING_GUIDE.md)
 - Contributors: [architecture](docs/ARCHITECTURE.md), [AI project guide](docs/AI_PROJECT_GUIDE.md), and the root [AGENTS.md](AGENTS.md)
+- Loader and coexistence with TechDiscMod: [the shared Disc Golf Masters mod loader](docs/MOD_LOADER.md), including the build rule that keeps a patch off the game's own disc and throw lifecycle
 - Maintainers: [release checklist](docs/RELEASE_CHECKLIST.md), [troubleshooting](docs/TROUBLESHOOTING.md), and [third-party notices](THIRD_PARTY_NOTICES.md) with the exact referenced [third-party license texts](ThirdPartyLicenses/)
 - Project license: [MIT-0](LICENSE)
 - Verified build target and limitations: [supported environment](docs/SUPPORTED_ENVIRONMENT.md)

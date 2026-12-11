@@ -112,9 +112,9 @@ internal static class CourseLoadingOverlay
             textRect.offsetMax = Vector2.zero;
             _message = textObject.GetComponent<Text>();
             try { _message.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); }
-            catch { _message.font = Font.CreateDynamicFontFromOSFont("Arial", 42); }
+            catch { _message.font = UnityFont.CreateDynamicFontFromOSFont("Arial", 42); }
             if (_message.font == null)
-                _message.font = Font.CreateDynamicFontFromOSFont("Arial", 42);
+                _message.font = UnityFont.CreateDynamicFontFromOSFont("Arial", 42);
             if (_message.font == null)
                 throw new InvalidOperationException("No font is available for the loading message.");
             _message.fontSize = 42;

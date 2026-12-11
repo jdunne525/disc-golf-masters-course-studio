@@ -1,9 +1,43 @@
 param(
     [string]$GameRoot,
-    [string]$Configuration = 'Release'
+    [string]$Configuration = 'Release',
+    [switch]$SkipInteropGate
 )
 
+# Get-FileHash is missing from this machine's Windows PowerShell; SHA-256 is a .NET call.
+if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
+    function Get-FileHash {
+        param([string]$LiteralPath, [string]$Algorithm = 'SHA256')
+        $bytes = [System.IO.File]::ReadAllBytes($LiteralPath)
+        $algorithm = [System.Security.Cryptography.HashAlgorithm]::Create($Algorithm)
+        $digest = $algorithm.ComputeHash($bytes)
+        $text = New-Object System.Text.StringBuilder
+        foreach ($b in $digest) { [void]$text.Append($b.ToString('x2')) }
+        return [pscustomobject]@{ Path = $LiteralPath; Algorithm = $Algorithm; Hash = $text.ToString().ToUpperInvariant() }
+    }
+}
+
+# Build against the interop the installed game generated, which is the only reference set that
+# means anything: a member Unity's own assemblies carry but this build's interop does not compiles
+# here and throws MissingMethodException in the game. The mod loader says where that interop is.
+if ([string]::IsNullOrWhiteSpace($GameRoot)) {
+    $resolveLoader = Join-Path $PSScriptRoot 'Tools\Resolve-LoaderRoot.ps1'
+    if (Test-Path -LiteralPath $resolveLoader -PathType Leaf) {
+        $found = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $resolveLoader 2>&1 |
+            ForEach-Object { "$_" }) -join "`n"
+        if ($LASTEXITCODE -eq 0) {
+            $GameRoot = ($found -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim()
+        }
+        else {
+            Write-Warning "the mod loader did not answer where this game's loader is: $($found.Trim())"
+        }
+    }
+}
 if ([string]::IsNullOrWhiteSpace($GameRoot)) { $GameRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path }
+$interopMarker = Join-Path $GameRoot 'BepInEx\interop\Assembly-CSharp.dll'
+if (-not (Test-Path -LiteralPath $interopMarker -PathType Leaf)) {
+    throw "No generated interop at $interopMarker. Build against the installed game's BepInEx\interop (the mod loader reports it with Tools\Resolve-LoaderRoot.ps1), not Unity's own reference assemblies; pass -GameRoot <loader root> when the loader is elsewhere."
+}
 $project = Join-Path $PSScriptRoot 'CustomCourseLoader.csproj'
 $pluginDir = Join-Path $GameRoot 'BepInEx\plugins\CustomCourseLoader'
 $coursesDir = Join-Path $pluginDir 'Courses'
@@ -42,6 +76,14 @@ New-Item -ItemType Directory -Force -Path $coursesDir | Out-Null
 $builtDll = Join-Path $PSScriptRoot "bin\$Configuration\net6.0\CustomCourseLoader.dll"
 $installedDll = Join-Path $pluginDir 'CustomCourseLoader.dll'
 $builtHash = (Get-FileHash -LiteralPath $builtDll -Algorithm SHA256).Hash
+# the release gate: nothing that asks this build for a member it does not answer leaves this folder
+$interopGate = Join-Path $PSScriptRoot 'Tools\TestInteropCompatibility.ps1'
+if (-not $SkipInteropGate -and (Test-Path -LiteralPath $interopGate -PathType Leaf)) {
+    & $interopGate -Dll $builtDll -LoaderRoot $GameRoot -Quiet
+    if ($LASTEXITCODE -ne 0) {
+        throw "The interop compatibility gate failed with exit code ${LASTEXITCODE}: this build asks the installed game for a member its interop does not answer."
+    }
+}
 $deferredInstall = $false
 try {
     Copy-Item -LiteralPath $builtDll -Destination $installedDll -Force -ErrorAction Stop

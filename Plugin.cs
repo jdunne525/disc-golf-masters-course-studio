@@ -38,6 +38,12 @@ public sealed class Plugin : BasePlugin
             Log.LogWarning($"Loading screen driver is unavailable; loading will continue synchronously: {ex.Message}");
         }
 
+        // What this build answers, and what this plugin would patch on the game's own disc and throw
+        // lifecycle, said before any patch is installed: a call to a member this build's interop does
+        // not answer throws when the calling method is compiled, and a patch on one of the game's own
+        // Unity messages then takes the game's body down with it.
+        CompatibilityCheck.ReportAtLoad();
+
         new Harmony(PluginGuid).PatchAll(typeof(Plugin).Assembly);
         Log.LogInfo("Installed custom course patches.");
 

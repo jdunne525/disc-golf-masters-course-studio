@@ -36,7 +36,7 @@ internal static class ImportedFoliageInteraction
         try
         {
             var data = terrain.terrainData;
-            if (data.treeInstanceCount > MaxTrees)
+            if (UnityMember.Get<int> (data, "treeInstanceCount") > MaxTrees)
             {
                 Plugin.LogSource.LogWarning($"Imported foliage interaction skipped: more than {MaxTrees} terrain trees.");
                 return;
@@ -57,7 +57,7 @@ internal static class ImportedFoliageInteraction
                 var tree = trees[i];
                 if (!boundsByPrototype.TryGetValue(tree.prototypeIndex, out var bounds)) continue;
                 var instanceScale = new Vector3(tree.widthScale, tree.heightScale, tree.widthScale);
-                var rotation = Quaternion.Euler(0f, tree.rotation * Mathf.Rad2Deg, 0f);
+                var rotation = Quaternion.Euler(0f, tree.rotation * UnityMath.Rad2Deg, 0f);
                 var localCenter = Vector3.Scale(tree.position, data.size) + rotation * Vector3.Scale(bounds.center, instanceScale);
                 var worldCenter = terrain.transform.TransformPoint(localCenter);
                 var extents = Vector3.Scale(bounds.extents, instanceScale);

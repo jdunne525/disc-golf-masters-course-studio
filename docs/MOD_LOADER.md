@@ -1,0 +1,81 @@
+# The shared Disc Golf Masters mod loader
+
+Course Studio loads through the same loader as TechDiscMod. That loader is its own repository,
+`DiscGolfMasters_ModLoader` (checked out beside this one as `..\DiscGolfMasters_ModLoader`, with its
+own remote when one is cut), and Course Studio ships none of it: no `doorstop_config.ini`, no
+`winhttp.dll`, no `BepInEx\core`, no .NET `coreclr` runtime.
+
+## What Course Studio does with it
+
+`Setup-CourseStudio.ps1` and `Install-CourseStudio.ps1` ask the pinned copy of the loader library
+(`vendor\mod-loader\ModLoader.ps1`) whose startup hook is in the game folder:
+
+| the game folder's `doorstop_config.ini` | what Course Studio does |
+| --- | --- |
+| carries the loader's marker, or a mod marker the loader knows (`# TechDiscInput doorstop config`) | adds only `BepInEx\plugins\CustomCourseLoader\` and registers itself in `<loader root>\loader-mods.json`. It writes no loader file and no BepInEx of its own |
+| carries neither marker | refuses: that ini belongs to another mod framework, and nothing is overwritten |
+| absent, and no loader anywhere | installs the BepInEx it ships, as it always has. The loader repo adopts that install later |
+
+`vendor\mod-loader\check-loader-sync.ps1` fails the build when the pinned copy drifts from the loader
+repo without being re-pinned (`tools\pin-loader.ps1` in that repo re-copies it and re-records its
+hash).
+
+## Enable, disable, uninstall
+
+The loader switches a plugin by renaming its dll (`CustomCourseLoader.dll` <->
+`CustomCourseLoader.dll.disabled`) - a folder rename fails while the game runs, and this plugin's
+folder holds the person's courses and imported maps.
+
+```powershell
+powershell -File Tools\Loader.ps1 status            # both mods, their state, their files
+powershell -File Tools\Loader.ps1 disable -Mod coursestudio
+powershell -File Tools\Loader.ps1 enable  -Mod coursestudio
+powershell -File Tools\Loader.ps1 uninstall -Mod coursestudio [-DryRun]
+powershell -File Tools\Loader.ps1 adopt             # an install made before the loader repo existed
+```
+
+Uninstall removes Course Studio's own dll and editor files. `Courses\`, `Maps\`,
+`CourseEditor\catalog.js`, `CourseEditor\assets\maps` and the previews are the person's data and stay
+where they are; the loader and TechDiscMod are untouched. Uninstalling both mods removes the loader
+last, and nothing deletes a folder by folder.
+
+## Migrating an install made before the loader repo existed
+
+On a machine where TechDiscMod wrote the game folder's ini and Course Studio installed into its
+plugin folder - which is how both got installed today - run the loader once:
+
+```powershell
+powershell -File <loader repo>\tools\loader.ps1 adopt
+```
+
+It reads the old ini's paths, registers both plugins it finds by their dll names, backs the ini up
+beside itself and rewrites it with the loader's marker and both keys `enabled = true` and
+`ignore_disable_switch = true`. Nothing is copied, moved or deleted, and the next launch loads both.
+Running it again changes nothing.
+
+## The build rule that came out of the coexistence failure
+
+Both plugins loaded at once and the game's throw bookkeeping stopped: a prefix on
+`DiscBehaviour.FixedUpdate` read `Rigidbody.velocity`, this build's generated interop answers only
+`get_linearVelocity`, and a `MissingMethodException` for an absent member is thrown when the *calling
+method* is compiled - before its own `try` block - so it left the prefix and the game's own body never
+ran. Three rules now hold it shut:
+
+1. **Compile against the installed game's `BepInEx\interop`.** `CustomCourseLoader.csproj` references
+   every dll in that folder rather than a list of assemblies, and `build.ps1` refuses a root with no
+   generated interop. A member Unity's own reference assemblies carry and this build did not generate
+   then cannot be referenced at all, so it fails in the build instead of throwing in the game.
+2. **`Tools\TestInteropCompatibility.ps1`** reads the built dll's member references and fails on any
+   the installed interop does not answer. `build.ps1` runs it before the dll is installed; it is a
+   release gate, not a check you may skip.
+3. **Optional members are resolved at runtime.** `Runtime\UnityMember.cs`, `UnityRenderTexture` and
+   `UnityFont` look a member up by name once, log it as skipped when this build answers nothing, and
+   never call a member the caller was compiled against. `Plugin.Load` calls
+   `Runtime\CompatibilityCheck.cs` before any patch is installed: it logs which of the members this
+   plugin asks for this build answers, and it refuses to stay silent about any patch of this
+   assembly that sits on the game's disc or throw lifecycle
+   (`DiscBehaviour.FixedUpdate`, `Throw`, `GroundAction`, `OnCollisionEnter/Stay`).
+
+Nothing in this plugin intercepts a disc step, a lie or a throw. Course registration, imported scene
+and bundle loading, tee and basket placement, the editor and the preview paths are what Course Studio
+needs, and they run beside the game's own code.
