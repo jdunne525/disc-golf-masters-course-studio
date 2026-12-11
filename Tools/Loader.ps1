@@ -1,0 +1,300 @@
+# Loader.ps1 - Course Studio's side of the shared Disc Golf Masters mod loader.
+#
+#   powershell -File Tools\Loader.ps1 status
+#   powershell -File Tools\Loader.ps1 install   [-SourceDir <release folder>] [-GameRoot <install>]
+#   powershell -File Tools\Loader.ps1 enable|disable -Mod coursestudio
+#   powershell -File Tools\Loader.ps1 uninstall -Mod coursestudio [-DryRun]
+#   powershell -File Tools\Loader.ps1 adopt
+#   powershell -File Tools\Loader.ps1 audit     [-Dll <built dll>]
+#
+# The loader itself is the DiscGolfMasters_ModLoader repo, pinned under vendor\mod-loader. Course
+# Studio's plugin lives in a folder of its own - CustomCourseLoader\ - and the courses and imported
+# maps beside it belong to the person playing, not to this mod: uninstall takes the dll and the
+# editor, and leaves Courses\ and Maps\ where they are.
+#
+# Exit codes are the loader's: 0 done or nothing to do, 1 an action failed, 2 the game is running,
+# 3 no IL2CPP install, 4 refused (foreign ini, a link, protected data), 5 no registry, 6 that mod is
+# not registered, 7 the interop audit failed.
+
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)][string]$Verb,
+    [string]$GameRoot = '',
+    [string]$LoaderRoot = '',
+    [string]$Mod = 'coursestudio',
+    [string]$SourceDir = '',
+    [string]$Dll = '',
+    [string]$Version = '',
+    [switch]$SkipRecord,
+    [switch]$DryRun,
+    [switch]$Json
+)
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$module = Join-Path $repoRoot 'vendor\mod-loader\ModLoader.ps1'
+if (-not (Test-Path -LiteralPath $module)) {
+    Write-Host 'vendor\mod-loader\ModLoader.ps1 is missing: pin it with tools\pin-loader.ps1 from the loader repo.'
+    exit 1
+}
+. $module
+
+$modId = 'coursestudio'
+$modName = 'Course Studio'
+$pluginDllName = 'CustomCourseLoader.dll'
+$pluginFolder = 'CustomCourseLoader'
+
+function Read-Line([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
+    $first = (Get-Content -LiteralPath $Path -Raw -ErrorAction SilentlyContinue) -split "`r?`n" |
+        ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -First 1
+    return $first
+}
+
+function Assert-Loader([string]$Root) {
+    # enable/disable/uninstall act on a loader that exists; they never bring one
+    if (-not $Root) { Write-Host 'no loader root for this game folder'; exit 3 }
+    $registry = Get-DgmRegistryPath $Root
+    if (-not (Test-Path -LiteralPath $registry -PathType Leaf)) {
+        Write-Host "no mod registry at ${registry}: nothing is installed through the loader here"
+        exit 5
+    }
+}
+
+function Assert-Mod([string]$Root, [string]$Id) {
+    if (-not (Get-DgmRegistryMod (Get-DgmModRegistry $Root) $Id)) {
+        Write-Host "no mod '$Id' is registered in $Root; nothing to do"
+        exit 6
+    }
+}
+
+function Assert-GameStopped([string]$What) {
+    if (Test-DgmGameRunning) {
+        Write-Host "Disc Golf Masters is running; close it before you $What."
+        exit 2
+    }
+}
+
+function Resolve-Game {
+    param([string]$Chosen)
+    $game = $null
+    try {
+        $game = Find-DgmInstallDir -Chosen $Chosen -FromDir $repoRoot `
+            -RecordFiles @((Join-Path $repoRoot 'game-root.txt'), (Join-Path $repoRoot 'loader-root.txt'))
+    } catch {
+        Write-Host $_.Exception.Message
+        exit 3
+    }
+    if (-not $game) {
+        Write-Host 'No Disc Golf Masters IL2CPP install found: pass -GameRoot <folder holding Disc Golf Masters.exe and GameAssembly.dll>.'
+        exit 3
+    }
+    $state = Get-DgmGameFolderState -GameDir $game
+    if ($state.IniOwnership -eq 'foreign') {
+        Write-Host "$(DgmPath $game 'doorstop_config.ini') carries a marker the loader does not know, so it belongs to another mod framework. Nothing was changed."
+        exit 4
+    }
+    return $game
+}
+
+function Show-Actions($Result) {
+    foreach ($a in @($Result.Actions)) {
+        Write-Host ('  {0,-10} {1}{2}' -f $a.Action, $a.Path, $(if ($a.Reason) { " ($($a.Reason))" } else { '' }))
+    }
+}
+
+function Show-Status([string]$Game, [string]$Root) {
+    $status = Get-DgmLoaderStatus -GameDir $Game -LoaderRoot $Root
+    if ($Json) { ConvertTo-Json $status -Depth 6; return }
+    Write-Host "game folder    : $($status.GameDir)"
+    Write-Host "loader root    : $($status.LoaderRoot)"
+    Write-Host "ini ownership  : $($status.IniOwnership)"
+    Write-Host "loader adopted : $($status.Adopted)"
+    Write-Host "plugin folder  : $($status.PluginDir)"
+    Write-Host "mods on this loader:"
+    foreach ($m in @($status.Mods)) {
+        $state = if ($m.Enabled) { 'enabled' } else { 'disabled' }
+        Write-Host ("  {0,-14} {1,-22} {2,-9} v{3,-9} {4}" -f $m.Id, $m.Name, $state, $m.Version, $m.Plugin)
+        if ($m.OnDisk -ne 'present') { Write-Host ("                   (on disk: {0})" -f $m.OnDisk) }
+    }
+    $others = @($status.Unrecorded | ForEach-Object { $_.Name })
+    Write-Host ("plugins in that folder this loader has no record of: {0}" -f $(if (@($others).Count) { $others -join ", " } else { "none" }))
+    Write-Host "the game is running: $($status.GameRunning)"
+}
+
+switch ($Verb.ToLowerInvariant()) {
+    'path' {
+        $game = Resolve-Game $GameRoot
+        $root = Resolve-DgmLoaderRoot -GameDir $game -Requested $LoaderRoot
+        Write-Host $root
+        exit 0
+    }
+
+    'status' {
+        $game = Resolve-Game $GameRoot
+        $root = Resolve-DgmLoaderRoot -GameDir $game -Requested $LoaderRoot
+        Show-Status $game $root
+        exit 0
+    }
+
+    'mods' {
+        $game = Resolve-Game $GameRoot
+        $root = Resolve-DgmLoaderRoot -GameDir $game -Requested $LoaderRoot
+        $registry = Get-DgmModRegistry $root
+        if (-not $registry) { Write-Host "no mod registry in $root"; exit 5 }
+        foreach ($m in @(Get-DgmRegistryMods $registry)) {
+            Write-Host ("{0}  {1}  v{2}  {3}" -f $m['id'], $m['name'], $m['version'], $m['pluginPath'])
+        }
+        exit 0
+    }
+
+    'install' {
+        $game = Resolve-Game $GameRoot
+        Assert-GameStopped 'install'
+        $root = Resolve-DgmLoaderRoot -GameDir $game -Requested $LoaderRoot
+        if (-not $root) {
+            # nothing loads yet: Course Studio brings the loader, in the game folder or beside it.
+            # -LoaderRoot picks the other layout; without it the loader goes in the game folder.
+            $root = if ($LoaderRoot) { [System.IO.Path]::GetFullPath($LoaderRoot.TrimEnd('\')) } else { $game }
+        }
+        $root = [System.IO.Path]::GetFullPath($root.TrimEnd('\'))
+
+        if (-not $SourceDir) { $SourceDir = $repoRoot }
+        $sourcePlugin = if (Test-Path -LiteralPath (Join-Path $SourceDir 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll')) {
+            Join-Path $SourceDir 'BepInEx\plugins\CustomCourseLoader'
+        } else {
+            $built = Join-Path $repoRoot 'bin\Release\net6.0\CustomCourseLoader.dll'
+            if (-not (Test-Path -LiteralPath $built -PathType Leaf)) {
+                Write-Host 'Nothing to install: build with build.ps1, or pass -SourceDir <extracted release folder>.'
+                exit 1
+            }
+            $built
+        }
+
+        $pluginDir = DgmPath $root "BepInEx\plugins\$pluginFolder"
+        $targetDll = DgmPath $pluginDir $pluginDllName
+        $tracked = @($targetDll)
+
+        if ($DryRun) {
+            Write-Host "would bring the loader at $root and install $targetDll"
+            exit 0
+        }
+
+        # the loader first: whichever mod installs first owns bringing it, and the ini it writes
+        # carries enabled = true and ignore_disable_switch = true
+        Install-DgmLoader -GameDir $game -LoaderRoot $root -SourceDir $SourceDir -BroughtInBy $modName `
+            -ModulePath $module | Out-Host
+
+        New-Item -ItemType Directory -Force -Path $pluginDir | Out-Null
+        if ($sourcePlugin -eq $built) {
+            Copy-Item -LiteralPath $built -Destination $targetDll -Force
+        } else {
+            foreach ($file in @(Get-ChildItem -LiteralPath $sourcePlugin -File -Recurse -ErrorAction SilentlyContinue)) {
+                if ($file.FullName -match '\\(Courses|Maps)\\') { continue }   # the person's own content
+                $relative = $file.FullName.Substring($sourcePlugin.Length).TrimStart('\', '/')
+                $destination = DgmPath $pluginDir $relative
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+                Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
+                $tracked += $destination
+            }
+        }
+
+        if (-not $Version) {
+            $manifest = Join-Path $SourceDir 'package-manifest.json'
+            if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+                $Version = [string]((Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).pluginVersion)
+            }
+        }
+        if (-not $Version) { $Version = (Get-DgmPluginDlls -LoaderRoot $root | Where-Object { $_.Name -eq $pluginDllName }).Version }
+
+        $recordFile = if ($SkipRecord) { '' } else { Join-Path $repoRoot 'game-root.txt' }
+        Register-DgmMod -GameDir $game -LoaderRoot $root -ModId $modId -Name $modName -Version $Version `
+            -PluginPath $targetDll -Files $tracked -Keep @((DgmPath $pluginDir 'Courses'), (DgmPath $pluginDir 'Maps'), (DgmPath $pluginDir 'CourseEditor')) `
+            -Installer 'Course Studio' -RecordFile $recordFile | Out-Host
+        if (-not $SkipRecord) {
+            Set-Content -LiteralPath (Join-Path $repoRoot 'game-root.txt') -Value $game -Encoding ASCII
+            Set-Content -LiteralPath (Join-Path $repoRoot 'loader-root.txt') -Value $root -Encoding ASCII
+        }
+
+        # the release gate on the dll that is now sitting in the plugin folder; 3 means there is no
+        # generated interop to check against yet, which is true on a fresh install and not a failure
+        $audit = Join-Path $PSScriptRoot 'TestInteropCompatibility.ps1'
+        if (Test-Path -LiteralPath $audit -PathType Leaf) {
+            & $audit -Dll $targetDll -LoaderRoot $root -Quiet | Out-Host
+            if ($LASTEXITCODE -eq 7) {
+                Write-Host 'The plugin installed here asks this build for a member its interop does not answer. Uninstall it, or fix the call site, before starting the game.'
+                exit 7
+            }
+        }
+        Show-Status $game $root
+        exit 0
+    }
+
+    'enable' {
+        $game = Resolve-Game $GameRoot
+        Assert-GameStopped 'enable or disable a mod'
+        $root = Resolve-DgmLoaderRoot -GameDir $game -Requested $LoaderRoot
+        Assert-Loader $root
+        Assert-Mod $root $Mod
+        $result = Set-DgmModEnabled -LoaderRoot $root -ModId $Mod -Enabled $true -DryRun:$DryRun
+        Show-Actions $result
+        Show-Status $game $root
+        exit 0
+    }
+
+    'disable' {
+        $game = Resolve-Game $GameRoot
+        Assert-GameStopped 'enable or disable a mod'
+        $root = Resolve-DgmLoaderRoot -GameDir $game -Requested $LoaderRoot
+        Assert-Loader $root
+        Assert-Mod $root $Mod
+        $result = Set-DgmModEnabled -LoaderRoot $root -ModId $Mod -Enabled $false -DryRun:$DryRun
+        Show-Actions $result
+        Show-Status $game $root
+        exit 0
+    }
+
+    'uninstall' {
+        $game = Resolve-Game $GameRoot
+        Assert-GameStopped 'uninstall a mod'
+        $root = Resolve-DgmLoaderRoot -GameDir $game -Requested $LoaderRoot
+        Assert-Loader $root
+        Assert-Mod $root $Mod
+        $result = Remove-DgmModInstall -LoaderRoot $root -ModId $Mod -GameDir $game -DryRun:$DryRun
+        Show-Actions $result
+        foreach ($k in @($result.Kept)) { Write-Host ("  kept     {0}{1}" -f $k.Path, $(if ($k.Reason) { " ($($k.Reason))" } else { '' })) }
+        $after = Get-DgmLoaderStatus -GameDir $game -LoaderRoot $root
+        Write-Host ("loader still there for the other mods: {0}" -f $(if ($after.LoaderUsable) { 'yes' } else { 'no - the last mod is gone, the loader went with it' }))
+        exit 0
+    }
+
+    'adopt' {
+        $game = Resolve-Game $GameRoot
+        Assert-GameStopped 'adopt this install'
+        # the loader names the mods it recognises by dll; Course Studio adds only what it knows:
+        # its own version, and the course and map folders that belong to the person playing
+        $adoptRoot = Resolve-DgmLoaderRoot -GameDir $game -Requested $LoaderRoot
+        $courseFolder = DgmPath $adoptRoot 'BepInEx\plugins\CustomCourseLoader'
+        $result = Initialize-DgmLoaderAdoption -GameDir $game -LoaderRoot $LoaderRoot -BroughtInBy $modName `
+            -KnownMods @{ $pluginDllName = @{ id = $modId; name = $modName; version = $Version;
+                                             keep = @((DgmPath $courseFolder 'Courses'), (DgmPath $courseFolder 'Maps')) } } `
+            -DryRun:$DryRun
+        Show-Actions $result
+        Show-Status $game (Resolve-DgmLoaderRoot -GameDir $game -Requested $LoaderRoot)
+        exit 0
+    }
+
+    'audit' {
+        $audit = Join-Path $PSScriptRoot 'TestInteropCompatibility.ps1'
+        $args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $audit)
+        if ($Dll) { $args += @('-Dll', $Dll) }
+        if ($LoaderRoot) { $args += @('-LoaderRoot', $LoaderRoot) }
+        & powershell.exe @args
+        exit $LASTEXITCODE
+    }
+
+    default {
+        Write-Host "unknown verb '$Verb': use path, status, mods, install, enable, disable, uninstall, adopt or audit"
+        exit 1
+    }
+}

@@ -13,5 +13,11 @@
 /CourseEditor/assets/maps/*
 /deferred-install.log
 /CAB-*.txt
+# Machine-local records written by the installer and by Tools\Resolve-LoaderRoot.ps1: which install
+# this checkout installed into, and where that game's loader is. The csproj reads loader-root.txt for
+# its reference assemblies, so it belongs to the machine and never to the source.
+/loader-root.txt
+/game-root.txt
+/loader-repo.txt
 *.user
 *.suo

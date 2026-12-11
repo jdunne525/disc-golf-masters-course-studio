@@ -1,0 +1,1161 @@
+# ModLoader.ps1 - the loader a Disc Golf Masters mod loads through, and the record of the mods
+# installed on it.
+#
+# This file is the single source of truth for three things both mods need and cannot agree on
+# separately: where the game is, who owns the two files in the game folder, and which mods are
+# installed on this loader. It is dot-sourced by tools\loader.ps1 (the command line a person
+# runs) and by the copies each mod repo pins under its own vendor folder, so a mod never
+# re-implements the loader and never deletes another mod's files.
+#
+# It holds no Disc Golf Masters mod code of either mod: no plugin, no course, no throw. It knows
+# the loader's own files, the registry, and the game folder.
+#
+# Everything here answers rather than throws where an answer is merely missing, and every verb
+# that writes takes -DryRun. Windows PowerShell 5.1 is supported: the installed panel's tools and
+# a player's plain "powershell" are 5.1, and a mod install run from a setup program runs there.
+
+$LoaderToolVersion = '1.0.0'
+
+# The first line of every doorstop_config.ini this loader writes. Ownership of the game folder's
+# two files is decided on it, and on the markers below: an ini carrying neither is somebody
+# else's mod framework and nothing here touches it.
+$LoaderMarker = '# Disc Golf Masters mod loader doorstop config'
+
+# Markers written by mods that installed a loader before this repo existed. They are adopted, not
+# clobbered: the ini's paths are kept, the file is rewritten with the loader's own header, and the
+# mod that wrote it is registered as a mod on this loader.
+$AdoptedMarkers = @('# TechDiscInput doorstop config')
+
+$RegistryName = 'loader-mods.json'
+$ShimName = 'winhttp.dll'
+$IniName = 'doorstop_config.ini'
+$GameExeName = 'Disc Golf Masters.exe'
+$Il2CppName = 'GameAssembly.dll'
+$SteamAppId = '2819400'
+$ProcessName = 'Disc Golf Masters'
+$LoaderDirName = 'loader'
+$CoreDllTail = 'BepInEx\core\BepInEx.Unity.IL2CPP.dll'
+$CoreclrTail = 'dotnet\coreclr.dll'
+
+# A mod's player data. Uninstall removes the files a mod recorded, file by file; a directory of
+# these names is never deleted and nothing under one is deleted, because that is where a mod's
+# imported courses and map bundles live - gigabytes a person put there themselves.
+$ProtectedDirNames = @('Courses', 'Maps', 'CourseEditor', 'backups', 'Previews')
+
+# ---- paths -------------------------------------------------------------------------------------
+
+# SHA-256 of a file, without Get-FileHash: this machine's PowerShell 5.1 does not expose that
+# cmdlet, and the sync check has to run here.
+function Get-DgmFileHash([string]$Path) {
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    $digest = [System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes)
+    $text = New-Object System.Text.StringBuilder
+    foreach ($b in $digest) { [void]$text.Append($b.ToString('x2')) }
+    return $text.ToString()
+}
+
+# The hash a mod repo pins. Line endings are folded to LF first, because a git checkout can rewrite
+# them: a pin recorded against CRLF bytes would read as drift the moment the file was checked out
+# with LF, and the sync check would fail a build over nothing.
+function Get-DgmPinnedHash([string]$Path) {
+    $text = [System.IO.File]::ReadAllText($Path)
+    $normalized = $text -replace "`r`n", "`n"
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($normalized)
+    $digest = [System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes)
+    $hex = New-Object System.Text.StringBuilder
+    foreach ($b in $digest) { [void]$hex.Append($b.ToString('x2')) }
+    return $hex.ToString()
+}
+
+# Built by hand rather than with Join-Path: Join-Path throws DriveNotFoundOnPath for a drive
+# letter with no drive behind it, and a Steam library on a disk someone removed is exactly that.
+# It must read as "not there", not as an error. Test-Path on such a path answers False.
+function DgmPath([string]$Base, [string]$Tail) {
+    if ([string]::IsNullOrEmpty($Base)) { return $null }
+    if ([string]::IsNullOrEmpty($Tail)) { return $Base }
+    $Base.TrimEnd('\') + '\' + $Tail
+}
+
+function Get-DgmSteamInstallPaths {
+    $paths = @()
+    foreach ($key in @(
+        'HKLM:\SOFTWARE\Valve\Steam',
+        'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam',
+        'HKCU:\SOFTWARE\Valve\Steam'
+    )) {
+        try {
+            $p = (Get-ItemProperty -Path $key -ErrorAction SilentlyContinue).InstallPath
+            if ($p) { $paths += $p }
+        } catch { }
+    }
+    return $paths | Where-Object { $_ } | Select-Object -Unique
+}
+
+function Get-DgmSteamLibraryPaths([string[]]$SteamInstallPaths) {
+    $libs = @()
+    foreach ($steam in $SteamInstallPaths) {
+        $libs += $steam
+        $vdf = DgmPath $steam 'steamapps\libraryfolders.vdf'
+        if (Test-Path -LiteralPath $vdf) {
+            foreach ($line in (Get-Content -LiteralPath $vdf -ErrorAction SilentlyContinue)) {
+                if ($line -match '"path"\s+"([^"]+)"') { $libs += $Matches[1] }
+            }
+        }
+    }
+    foreach ($guess in @('C:\SteamLibrary', 'D:\SteamLibrary', 'E:\SteamLibrary', 'F:\SteamLibrary',
+                         'C:\Program Files (x86)\Steam')) {
+        if (Test-Path -LiteralPath (DgmPath $guess 'steamapps')) { $libs += $guess }
+    }
+    return $libs | Where-Object { $_ } | Select-Object -Unique
+}
+
+# The install folders Steam's records name, each one checked for the game's exe. appmanifest's
+# installdir beats the folder name, because a folder renamed after install still reads correctly.
+function Get-DgmInstallDirs([string[]]$SteamLibraryPaths) {
+    $dirs = @()
+    foreach ($lib in $SteamLibraryPaths) {
+        $common = DgmPath $lib 'steamapps\common'
+        $acf = DgmPath $lib ("steamapps\appmanifest_{0}.acf" -f $SteamAppId)
+        if (Test-Path -LiteralPath $acf) {
+            $text = Get-Content -LiteralPath $acf -Raw -ErrorAction SilentlyContinue
+            if ($text -match '"installdir"\s+"([^"]+)"') {
+                $candidate = DgmPath $common $Matches[1]
+                if (Test-Path -LiteralPath (DgmPath $candidate $GameExeName)) { $dirs += $candidate }
+            }
+        }
+        $candidate = DgmPath $common 'Disc Golf Masters'
+        if (Test-Path -LiteralPath (DgmPath $candidate $GameExeName)) { $dirs += $candidate }
+    }
+    return $dirs | Select-Object -Unique
+}
+
+function Test-DgmGameDir([string]$Dir) {
+    (-not [string]::IsNullOrEmpty($Dir)) -and (Test-Path -LiteralPath (DgmPath $Dir $GameExeName))
+}
+
+# The shipped build is IL2CPP. A folder with the exe and no GameAssembly.dll is a build no BepInEx
+# IL2CPP loader can start, which has to be said rather than installed into.
+function Test-DgmIl2Cpp([string]$GameDir) {
+    (-not [string]::IsNullOrEmpty($GameDir)) -and (Test-Path -LiteralPath (DgmPath $GameDir $Il2CppName))
+}
+
+function Test-DgmLoaderGame([string]$Dir) {
+    (Test-DgmGameDir $Dir) -and (Test-DgmIl2Cpp $Dir)
+}
+
+# A record file naming a game folder: its first non-empty line, when that line is a full path.
+# Pure, so it is checkable without anyone's Steam.
+function Get-DgmRecordedGameDirText([string]$Text) {
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+    $line = ($Text -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }) |
+        Select-Object -First 1
+    if (-not $line) { return $null }
+    if (-not [System.IO.Path]::IsPathRooted($line)) { return $null }
+    try { return [System.IO.Path]::GetFullPath($line.TrimEnd('\', '/')) } catch { return $null }
+}
+
+# The game folder, in the order a person would guess: the folder chosen, the folder this file was
+# installed inside, every record file handed to it, then Steam's own records.
+function Find-DgmInstallDir {
+    param([string]$Chosen, [string[]]$RecordFiles = @(), [string]$FromDir = '')
+
+    if ($Chosen) {
+        # a folder named on the command line is taken seriously: if it is not the game, say so
+        # rather than quietly switching to some other install the machine happens to have
+        if (Test-DgmGameDir $Chosen) {
+            return ([System.IO.Path]::GetFullPath($Chosen.TrimEnd('')))
+        }
+        throw "$Chosen is not a Disc Golf Masters install: it needs $GameExeName and $Il2CppName in it."
+    }
+    $dir = if ($FromDir) { $FromDir } else { $PSScriptRoot }
+    for ($i = 0; $i -lt 4; $i++) {
+        $dir = Split-Path -Parent $dir
+        if (-not $dir) { break }
+        if (Test-DgmLoaderGame $dir) { return $dir }
+    }
+    foreach ($file in $RecordFiles) {
+        if (-not (Test-Path -LiteralPath $file)) { continue }
+        $dir = Get-DgmRecordedGameDirText (Get-Content -LiteralPath $file -Raw -ErrorAction SilentlyContinue)
+        if (Test-DgmLoaderGame $dir) { return $dir }
+    }
+    $found = Get-DgmInstallDirs (Get-DgmSteamLibraryPaths (Get-DgmSteamInstallPaths))
+    if (@($found).Count -gt 0) { return $found[0] }
+    return $null
+}
+
+# ---- refusals ----------------------------------------------------------------------------------
+
+# A running game holds the loader it loaded: winhttp.dll cannot be deleted, a plugin dll cannot be
+# renamed, and an install that half-applies is worse than one that refused.
+function Get-DgmGameProcess {
+    try {
+        $procs = @(Get-Process -Name $ProcessName -ErrorAction SilentlyContinue)
+        if (@($procs).Count -gt 0) { return $procs }
+    } catch { }
+    return @()
+}
+
+function Test-DgmGameRunning {
+    (@(Get-DgmGameProcess).Count -gt 0)
+}
+
+# A reparse point - a symlink, a junction, a directory that redirects somewhere else - is not a
+# folder to write into or delete from: following it could write into, or delete, a folder the
+# person never named. Refused, with the path said.
+function Test-DgmReparsePath([string]$Path) {
+    if ([string]::IsNullOrEmpty($Path)) { return $false }
+    try {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+        if ($null -eq $item) { return $false }
+        return (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+    } catch { return $true }
+}
+
+# ---- the game folder's two files ---------------------------------------------------------------
+
+# The loader shim is a copy of doorstop's own winhttp.dll, so it carries doorstop's strings and no
+# marker of its own: ownership of the pair is decided on the ini beside it, and a winhttp.dll with
+# no ini beside it is claimed only on two witnesses - that the file is a doorstop loader, and that
+# a mod's files are here for this game.
+function Get-DgmShimContent([string]$Path) {
+    if ([string]::IsNullOrEmpty($Path) -or (-not (Test-Path -LiteralPath $Path))) { return 'absent' }
+    try {
+        $share = [System.IO.FileShare]::Read -bor [System.IO.FileShare]::Write -bor [System.IO.FileShare]::Delete
+        $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $share)
+        try {
+            $bytes = New-Object byte[] $fs.Length
+            $read = $fs.Read($bytes, 0, $bytes.Length)
+            $text = [System.Text.Encoding]::ASCII.GetString($bytes, 0, $read)
+        } finally { $fs.Dispose() }
+        if ($text.Contains('doorstop.dll') -or $text.Contains('Doorstop.Entrypoint')) { return 'doorstop' }
+        return 'not-doorstop'
+    } catch {
+        return 'unreadable'
+    }
+}
+
+function Get-DgmLoaderIsOurs([string]$ShimContent) {
+    return ($ShimContent -eq 'doorstop') -or ($ShimContent -eq 'unreadable')
+}
+
+# 'loader'    the loader wrote this ini; 'adopted' a mod's own marker is in it, so the loader
+# adopts it and its paths; 'foreign' neither, so nothing here touches it; 'none' no text.
+# The marker line an ini carries, or '' when it carries none. An adoption names the install it took
+# over, which is only possible when the old marker is read rather than merely matched.
+function Get-DgmIniMarker([string]$Text) {
+    if ([string]::IsNullOrEmpty($Text)) { return '' }
+    foreach ($line in ($Text -split "`r?`n")) {
+        $trimmed = $line.Trim()
+        if (-not $trimmed.StartsWith('#')) { continue }
+        if ($trimmed.StartsWith($LoaderMarker)) { return $trimmed }
+        foreach ($marker in $AdoptedMarkers) {
+            if ($trimmed.StartsWith($marker)) { return $trimmed }
+        }
+    }
+    return ''
+}
+
+function Get-DgmIniOwnership([string]$Text) {
+    if ([string]::IsNullOrEmpty($Text)) { return 'none' }
+    if ($Text.Contains($LoaderMarker)) { return 'loader' }
+    foreach ($marker in $AdoptedMarkers) {
+        if ($Text.Contains($marker)) { return 'adopted' }
+    }
+    return 'foreign'
+}
+
+function Get-DgmShimClaim {
+    param([bool]$IniPresent, [bool]$IniIsOurs, [string]$ShimContent, [bool]$ModFilesSeen)
+    if ($IniPresent) {
+        if (-not $IniIsOurs) { return 'not-ours' }
+        if (($ShimContent -ne 'absent') -and (-not (Get-DgmLoaderIsOurs $ShimContent))) { return 'ours-ini-only' }
+        return 'ours'
+    }
+    if ($ShimContent -eq 'absent') { return 'none' }
+    if ($ShimContent -eq 'not-doorstop') { return 'not-doorstop' }
+    if ($ModFilesSeen) { return 'ours-leftover' }
+    return 'unknown'
+}
+
+# Where the loader is, read from an ini: target_assembly names BepInEx\core\..., coreclr_path names
+# dotnet\coreclr.dll, and both sit under the loader root. An ini naming a loader that is gone is
+# not answered - pointing every command at a folder that does not exist is worse than answering
+# nothing.
+function Get-DgmLoaderRootFromIniText([string]$Text) {
+    if ([string]::IsNullOrEmpty($Text)) { return $null }
+    if ($Text -match '(?m)^\s*target_assembly\s*=\s*(.+?)\s*$') {
+        if (Test-Path -LiteralPath $Matches[1] -PathType Leaf) {
+            $core = Split-Path -Parent $Matches[1]
+            $bep = if ($core) { Split-Path -Parent $core } else { $null }
+            $root = if ($bep) { Split-Path -Parent $bep } else { $null }
+            if ($root) { return $root }
+        }
+    }
+    if ($Text -match '(?m)^\s*coreclr_path\s*=\s*(.+?)\s*$') {
+        if (Test-Path -LiteralPath $Matches[1] -PathType Leaf) {
+            $dotnet = Split-Path -Parent $Matches[1]
+            $root = if ($dotnet) { Split-Path -Parent $dotnet } else { $null }
+            if ($root) { return $root }
+        }
+    }
+    return $null
+}
+
+function Get-DgmGameFolderState {
+    param([string]$GameDir, [string[]]$RecordFiles = @())
+
+    $ini = DgmPath $GameDir $IniName
+    $shim = DgmPath $GameDir $ShimName
+    $iniPresent = -not [string]::IsNullOrEmpty($ini) -and (Test-Path -LiteralPath $ini)
+    $iniText = $null
+    if ($iniPresent) { $iniText = Get-Content -LiteralPath $ini -Raw -ErrorAction SilentlyContinue }
+    $ownership = Get-DgmIniOwnership $iniText
+    $iniIsOurs = ($ownership -eq 'loader') -or ($ownership -eq 'adopted')
+    $shimPresent = -not [string]::IsNullOrEmpty($shim) -and (Test-Path -LiteralPath $shim)
+    $content = if ($shimPresent) { Get-DgmShimContent $shim } else { 'absent' }
+    $modFiles = @(Get-DgmPluginDlls -LoaderRoot $GameDir).Count -gt 0
+    if (-not $modFiles) {
+        $root = Get-DgmLoaderRootFromIniText $iniText
+        if ($root) { $modFiles = @(Get-DgmPluginDlls -LoaderRoot $root).Count -gt 0 }
+    }
+    $claim = Get-DgmShimClaim -IniPresent $iniPresent -IniIsOurs $iniIsOurs `
+        -ShimContent $content -ModFilesSeen $modFiles
+
+    return [pscustomobject]@{
+        GameDir        = $GameDir
+        IniPath        = $ini
+        IniPresent     = $iniPresent
+        IniOwnership   = $ownership
+        IniIsOurs      = $iniIsOurs
+        IniMarker      = Get-DgmIniMarker $iniText
+        ShimPath       = $shim
+        ShimPresent    = $shimPresent
+        ShimContent    = $content
+        ModFilesSeen   = $modFiles
+        ShimClaim      = $claim
+        LoaderIsOurs   = (Get-DgmLoaderIsOurs $content)
+        Installed      = ($iniIsOurs -and (Get-DgmLoaderIsOurs $content))
+        ShimLeftBehind = ($shimPresent -and ($claim -eq 'ours-leftover'))
+        LoaderRoot     = Get-DgmLoaderRootFromIniText $iniText
+    }
+}
+
+# ---- what loads through a loader ---------------------------------------------------------------
+
+# Every plugin dll BepInEx would load from a loader root: its plugin folder, subfolders included,
+# plus the dll renamed aside by a disable. $OwnFiles names the dlls that belong to the mod asking,
+# so "what else is on this loader" is answered by the caller rather than assumed here.
+function Get-DgmPluginDlls {
+    param([string]$LoaderRoot, [string[]]$OwnFiles = @())
+    if ([string]::IsNullOrEmpty($LoaderRoot)) { return @() }
+    $plugins = DgmPath $LoaderRoot 'BepInEx\plugins'
+    if (-not (Test-Path -LiteralPath $plugins)) { return @() }
+    $own = @($OwnFiles | ForEach-Object { $_.ToLowerInvariant() })
+    $found = @()
+    foreach ($file in @(Get-ChildItem -LiteralPath $plugins -Filter '*.dll*' -File -Recurse -ErrorAction SilentlyContinue)) {
+        if ($file.Extension -ne '.dll') {
+            if ($file.Extension -ne '.disabled') { continue }
+        }
+        if ($own -contains $file.Name.ToLowerInvariant()) { continue }
+        if ($own -contains [System.IO.Path]::GetFileNameWithoutExtension($file.Name).ToLowerInvariant()) { continue }
+        $pluginName = [System.IO.Path]::GetFileNameWithoutExtension($file.Name)
+        if ($file.Extension -eq '.disabled') {
+            # X.dll.disabled is X.dll switched off, so it is named as X
+            $pluginName = [System.IO.Path]::GetFileNameWithoutExtension($pluginName)
+        }
+        $found += [pscustomobject]@{
+            Path     = $file.FullName
+            File     = $file.Name
+            Plugin   = $pluginName
+            Folder   = $file.Directory.FullName
+            InFolder = ($file.Directory.FullName.TrimEnd('\').ToLowerInvariant() -ne $plugins.ToLowerInvariant())
+            Disabled = ($file.Extension -eq '.disabled')
+        }
+    }
+    return $found
+}
+
+# The names a person recognizes: a plugin standing in a folder of its own is named by that folder,
+# because that folder is where its data lives; a loose dll is named by its own file.
+function Format-DgmPluginNames([object[]]$Dlls) {
+    $names = @($Dlls | ForEach-Object { if ($_.InFolder) { Split-Path -Leaf $_.Folder } else { $_.File } }) |
+        Where-Object { $_ } | Select-Object -Unique
+    return ($names -join ', ')
+}
+
+# ---- where the loader is, and where it goes ----------------------------------------------------
+
+# The loader root in the order that tells the truth: what the game folder's own ini points at,
+# then a BepInEx standing in the game folder (the in-game layout), then a folder handed to it,
+# then nothing. $DefaultRoot is only used when there is no loader at all yet, which is the
+# install case, not the status case.
+function Resolve-DgmLoaderRoot {
+    param([string]$GameDir, [string]$Requested = '', [string]$DefaultRoot = '')
+
+    if ($Requested) { return [System.IO.Path]::GetFullPath($Requested.TrimEnd('\')) }
+    if ($GameDir) {
+        $ini = DgmPath $GameDir $IniName
+        if (Test-Path -LiteralPath $ini) {
+            $root = Get-DgmLoaderRootFromIniText (Get-Content -LiteralPath $ini -Raw -ErrorAction SilentlyContinue)
+            if ($root) { return $root }
+        }
+        if (Test-Path -LiteralPath (DgmPath $GameDir $CoreDllTail)) { return $GameDir }
+    }
+    if ($DefaultRoot) { return [System.IO.Path]::GetFullPath($DefaultRoot.TrimEnd('\')) }
+    return $null
+}
+
+# The ini every loader writes. enabled = true because installed means loaded: there is no switch
+# left to press. ignore_disable_switch = true because a DOORSTOP_DISABLE inherited from the
+# environment - what Steam hands a game started from its own process, and what a person's shell
+# can carry - would otherwise start no loader at all, silently. Neither key is optional, and no
+# Steam launch option and no environment variable is part of this design.
+function New-DgmLoaderIniText {
+    param([string]$LoaderRoot, [string]$BroughtInBy = '', [string]$Note = '')
+
+    $root = $LoaderRoot.TrimEnd('\')
+    $lines = @()
+    $lines += $LoaderMarker + ' (written by the mod loader; brought in by ' +
+              $(if ($BroughtInBy) { $BroughtInBy } else { 'a mod' }) + ')'
+    if ($Note) { $lines += ('# ' + $Note) }
+    $lines += '[General]'
+    $lines += 'enabled = true'
+    $lines += 'target_assembly=' + (DgmPath $root $CoreDllTail)
+    $lines += 'redirect_output_log = false'
+    $lines += 'boot_config_override ='
+    $lines += 'ignore_disable_switch = true'
+    $lines += '[UnityMono]'
+    $lines += 'dll_search_path_override ='
+    $lines += 'debug_enabled = false'
+    $lines += 'debug_address = 127.0.0.1:10000'
+    $lines += 'debug_suspend = false'
+    $lines += '[Il2Cpp]'
+    $lines += 'coreclr_path=' + (DgmPath $root $CoreclrTail)
+    $lines += 'corlib_dir=' + (DgmPath $root 'dotnet')
+    return (($lines -join "`r`n") + "`r`n")
+}
+
+# The two files the game folder is given, and nothing else. Returns the actions it took or would
+# take; -DryRun writes nothing.
+function Write-DgmLoaderSwitch {
+    param(
+        [string]$GameDir,
+        [string]$LoaderRoot,
+        [string]$SourceShim,
+        [string]$BroughtInBy = '',
+        [string]$Note = '',
+        [switch]$DryRun,
+        [switch]$Force
+    )
+    $actions = @()
+    $iniPath = DgmPath $GameDir $IniName
+    $shimPath = DgmPath $GameDir $ShimName
+    $text = New-DgmLoaderIniText -LoaderRoot $LoaderRoot -BroughtInBy $BroughtInBy -Note $Note
+
+    $existing = if (Test-Path -LiteralPath $iniPath) {
+        Get-Content -LiteralPath $iniPath -Raw -ErrorAction SilentlyContinue
+    } else { $null }
+    $ownership = Get-DgmIniOwnership $existing
+    # The header names who brought the loader in, which a later mod must not rewrite. What decides
+    # whether the ini needs writing at all is the two paths in it.
+    $pathsUnchanged = $false
+    if ($ownership -eq 'loader' -and $existing) {
+        $existingPaths = @(($existing -split "`r?`n" | Where-Object { $_ -match '^\s*(target_assembly|coreclr_path)\s*=' }) -join "`n")
+        $newPaths = @(($text -split "`r?`n" | Where-Object { $_ -match '^\s*(target_assembly|coreclr_path)\s*=' }) -join "`n")
+        $pathsUnchanged = ($existingPaths -eq $newPaths)
+    }
+    if (($ownership -eq 'foreign') -and (-not $Force)) {
+        throw "$iniPath carries no marker the loader knows, so it belongs to another mod framework. Nothing here overwrites it; remove it by hand, or say what it is."
+    }
+    if (($ownership -eq 'loader') -and $pathsUnchanged) {
+        # The same ini the loader already wrote: a second install changes nothing, not even the
+        # file's timestamp. The shim is still checked below, because Steam's verify can put its own
+        # winhttp.dll over the loader while leaving the ini untouched.
+        $actions += @{ Action = 'keep-ini'; Path = $iniPath }
+    } else {
+        if (($ownership -eq 'adopted') -or ($ownership -eq 'loader')) {
+            if (-not $DryRun) {
+                $bak = $iniPath + '.loader-backup'
+                if (-not (Test-Path -LiteralPath $bak)) {
+                    Copy-Item -LiteralPath $iniPath -Destination $bak -Force -ErrorAction SilentlyContinue
+                }
+            }
+            $actions += @{ Action = 'rewrite-ini'; Path = $iniPath; Adopted = ($ownership -eq 'adopted') }
+        } else {
+            $actions += @{ Action = 'write-ini'; Path = $iniPath }
+        }
+        if (-not $DryRun) { Set-Content -LiteralPath $iniPath -Value $text -Encoding ASCII -NoNewline }
+    }
+
+    if ((Test-Path -LiteralPath $shimPath) -and (-not $Force)) {
+        # A shim already there is the loader the ini beside it names; a foreign one is refused
+        # above, and an identical file needs no copy.
+        $actions += @{ Action = 'keep-shim'; Path = $shimPath }
+    } elseif ($SourceShim -and (Test-Path -LiteralPath $SourceShim)) {
+        $actions += @{ Action = 'write-shim'; Path = $shimPath }
+        if (-not $DryRun) { Copy-Item -LiteralPath $SourceShim -Destination $shimPath -Force }
+    }
+    return $actions
+}
+
+# A loader root that can start the game's IL2CPP domain.
+function Test-DgmLoaderRoot([string]$LoaderRoot) {
+    (-not [string]::IsNullOrEmpty($LoaderRoot)) -and
+        (Test-Path -LiteralPath (DgmPath $LoaderRoot $CoreDllTail)) -and
+        (Test-Path -LiteralPath (DgmPath $LoaderRoot $CoreclrTail))
+}
+
+# Put the loader where the game can find it: BepInEx core, the .NET coreclr, the shim in the game
+# folder, the ini pointing at them, and this tool's own file beside them so a mod can read the
+# registry the same way the command line does. Nothing is overwritten that belongs to a mod: only
+# the loader's own paths are written.
+function Install-DgmLoader {
+    param(
+        [string]$GameDir,
+        [string]$LoaderRoot,
+        [string]$SourceDir,
+        [string]$BroughtInBy = '',
+        [string]$ModulePath = '',
+        [switch]$DryRun,
+        [switch]$Force
+    )
+    if (-not (Test-DgmLoaderGame $GameDir)) {
+        throw "$GameDir is not a Disc Golf Masters IL2CPP install (it needs $GameExeName and $Il2CppName)."
+    }
+    if (Test-DgmGameRunning) {
+        throw 'Disc Golf Masters is running. Close it first: it holds the loader it loaded.'
+    }
+    if (Test-DgmReparsePath $LoaderRoot) {
+        throw "$LoaderRoot is a link or junction, which the loader will not write into or delete from."
+    }
+    foreach ($tail in @($ShimName, $CoreDllTail, $CoreclrTail)) {
+        if (-not $SourceDir) { break }
+        $p = DgmPath $SourceDir $tail
+        if (-not (Test-Path -LiteralPath $p)) {
+            throw "$SourceDir holds no $tail, so it cannot be the loader's files."
+        }
+    }
+    # A mod installing its plugin onto a loader that is already here passes no package: there is
+    # nothing to copy, only the plugin folder, the record and the two game-folder files.
+    if (-not $SourceDir -and -not (Test-DgmLoaderRoot $LoaderRoot)) {
+        throw "$LoaderRoot has no loader in it and no -SourceDir was given to bring one."
+    }
+
+    $actions = @()
+    if ($SourceDir) {
+        foreach ($tail in @($CoreDllTail, $CoreclrTail)) {
+            $dest = DgmPath $LoaderRoot $tail
+            $actions += @{ Action = 'copy-loader-file'; Path = $dest; Source = DgmPath $SourceDir $tail }
+            if (-not $DryRun) {
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+                Copy-Item -LiteralPath (DgmPath $SourceDir $tail) -Destination $dest -Force
+            }
+        }
+        # Everything else the loader package carries: BepInEx core's other dlls and the runtime
+        # files. A file already there is left as it stands, which is what makes a second run change
+        # nothing.
+        foreach ($sub in @('BepInEx\core', 'dotnet')) {
+            $src = DgmPath $SourceDir $sub
+            if (-not (Test-Path -LiteralPath $src)) { continue }
+            foreach ($file in @(Get-ChildItem -LiteralPath $src -File -Recurse -ErrorAction SilentlyContinue)) {
+                $tail = $file.FullName.Substring($src.Length).TrimStart('\')
+                $dest = DgmPath $LoaderRoot ($sub + '\' + $tail)
+                if (Test-Path -LiteralPath $dest) { continue }
+                $actions += @{ Action = 'copy-loader-file'; Path = $dest; Source = $file.FullName }
+                if (-not $DryRun) {
+                    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+                    Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
+                }
+            }
+        }
+    }
+    if (-not $DryRun) {
+        New-Item -ItemType Directory -Force -Path (DgmPath $LoaderRoot 'BepInEx\plugins') | Out-Null
+    }
+    if (-not $SourceDir) {
+        # Nothing to copy: say so rather than reporting a copy that never happened.
+        $actions += @{ Action = 'loader-present'; Path = $LoaderRoot }
+    }
+
+    $tool = DgmPath $LoaderRoot (DgmPath $LoaderDirName 'ModLoader.ps1')
+    if ($ModulePath -and (Test-Path -LiteralPath $ModulePath)) {
+        $actions += @{ Action = 'copy-loader-tool'; Path = $tool }
+        if (-not $DryRun) {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $tool) | Out-Null
+            Copy-Item -LiteralPath $ModulePath -Destination $tool -Force
+        }
+    }
+
+    # The shim that goes into the game folder: from the package when one was handed over, otherwise
+    # from the loader folder itself, which is where a deploy folder keeps doorstop's copy. Without
+    # that second source, a mod installing onto a loader that is already on disk would write the ini
+    # and leave no shim, and nothing would load.
+    $shimSource = if ($SourceDir -and (Test-Path -LiteralPath (DgmPath $SourceDir $ShimName) -PathType Leaf)) {
+        DgmPath $SourceDir $ShimName
+    }
+    elseif ((DgmPath $LoaderRoot $ShimName) -ne (DgmPath $GameDir $ShimName) -and
+            (Test-Path -LiteralPath (DgmPath $LoaderRoot $ShimName) -PathType Leaf)) {
+        DgmPath $LoaderRoot $ShimName
+    } else { '' }
+    if (-not $shimSource -and (Get-DgmShimContent (DgmPath $GameDir $ShimName)) -eq 'absent') {
+        throw "There is no doorstop shim to put in $GameDir and none to copy: pass -SourceDir <folder holding $($ShimName)>, or install the loader where its own $($ShimName) sits."
+    }
+
+    $actions += Write-DgmLoaderSwitch -GameDir $GameDir -LoaderRoot $LoaderRoot `
+        -SourceShim $shimSource -BroughtInBy $BroughtInBy `
+        -DryRun:$DryRun -Force:$Force
+
+    return [pscustomobject]@{ LoaderRoot = $LoaderRoot; GameDir = $GameDir; Actions = $actions }
+}
+
+# ---- the registry ------------------------------------------------------------------------------
+
+function Get-DgmRegistryPath([string]$LoaderRoot) { DgmPath $LoaderRoot $RegistryName }
+
+# A JSON node as nested hashtables and arrays, so a record can be edited without depending on the
+# differences between PowerShell 5.1's and 7's ConvertFrom-Json switches.
+function Convert-DgmJsonNode([object]$Node) {
+    if ($null -eq $Node) { return $null }
+    if ($Node -is [System.Management.Automation.PSCustomObject]) {
+        $hash = @{}
+        foreach ($p in $Node.PSObject.Properties) { $hash[$p.Name] = Convert-DgmJsonNode $p.Value }
+        return $hash
+    }
+    # a dictionary before an enumerable: a hashtable is enumerable, and enumerating one turns keys
+    # into entries the registry never had
+    if ($Node -is [System.Collections.IDictionary]) {
+        $hash = @{}
+        foreach ($key in $Node.Keys) { $hash[$key.ToString()] = Convert-DgmJsonNode $Node[$key] }
+        return $hash
+    }
+    if ($Node -is [System.Collections.IEnumerable] -and $Node -isnot [string]) {
+        $out = New-Object System.Collections.ArrayList
+        foreach ($item in $Node) { [void]$out.Add((Convert-DgmJsonNode $item)) }
+        return ,@($out)
+    }
+    return $Node
+}
+
+function Get-DgmModRegistry([string]$LoaderRoot) {
+    $path = Get-DgmRegistryPath $LoaderRoot
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    try {
+        return Convert-DgmJsonNode (Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json)
+    } catch {
+        return $null
+    }
+}
+
+function Set-DgmModRegistry([string]$LoaderRoot, [hashtable]$Registry, [switch]$DryRun) {
+    $path = Get-DgmRegistryPath $LoaderRoot
+    if ($DryRun) { return @{ Action = 'write-registry'; Path = $path } }
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
+    Set-Content -LiteralPath $path -Value (ConvertTo-Json -InputObject $Registry -Depth 20) -Encoding ASCII
+    return @{ Action = 'wrote-registry'; Path = $path }
+}
+
+function New-DgmModRegistry {
+    param([string]$GameDir, [string]$LoaderRoot, [string]$LoaderOwner = '')
+    return [ordered]@{
+        schema        = 1
+        loaderVersion = $LoaderToolVersion
+        gameDir       = $GameDir
+        loaderRoot    = $LoaderRoot
+        pluginDir     = DgmPath $LoaderRoot 'BepInEx\plugins'
+        loaderOwner   = $LoaderOwner
+        adopted       = $false
+        mods          = @()
+    }
+}
+
+function Get-DgmRegistryMods([hashtable]$Registry) {
+    if (-not $Registry) { return @() }
+    if (-not $Registry.Contains('mods')) { return @() }
+    return @($Registry['mods'])
+}
+
+function Get-DgmRegistryMod([hashtable]$Registry, [string]$ModId) {
+    foreach ($mod in (Get-DgmRegistryMods $Registry)) {
+        if ($mod -is [hashtable] -and $mod.Contains('id') -and
+            ($mod['id'].ToString() -eq $ModId)) { return $mod }
+    }
+    return $null
+} 
+
+# Add or update one mod's record. An install run twice changes nothing: the record is replaced
+# with the same values and no file is touched twice.
+function Register-DgmMod {
+    param(
+        [string]$GameDir,
+        [string]$LoaderRoot,
+        [string]$ModId,
+        [string]$Name,
+        [string]$Version = '',
+        [string]$PluginPath = '',
+        [string[]]$Files = @(),
+        [string[]]$Keep = @(),
+        [string]$Installer = '',
+        [string]$RecordFile = '',
+        [switch]$DryRun
+    )
+    if (-not $ModId) { throw 'A mod record needs an id.' }
+    $registry = Get-DgmModRegistry $LoaderRoot
+    if (-not $registry) { $registry = New-DgmModRegistry -GameDir $GameDir -LoaderRoot $LoaderRoot -LoaderOwner $Name }
+    $registry['gameDir'] = $GameDir
+    $registry['loaderRoot'] = $LoaderRoot
+    $registry['pluginDir'] = DgmPath $LoaderRoot 'BepInEx\plugins'
+
+    $existing = Get-DgmRegistryMod $registry $ModId
+    $record = [ordered]@{
+        id         = $ModId
+        name       = if ($Name) { $Name } else { $ModId }
+        version    = $Version
+        pluginPath = $PluginPath
+        enabled    = $(if ($existing -and $existing.Contains('enabled')) { [bool]$existing['enabled'] } else { $true })
+        installedAt = $(if ($existing -and $existing.Contains('installedAt')) { $existing['installedAt'] } else { (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss') })
+        installer  = $Installer
+        recordFile = $RecordFile
+        files      = @($Files)
+        keep       = @($Keep)
+    }
+    $mods = New-Object System.Collections.ArrayList
+    foreach ($m in (Get-DgmRegistryMods $registry)) {
+        if ($m -is [hashtable] -and $m.Contains('id') -and ($m['id'] -eq $ModId)) { continue }
+        [void]$mods.Add($m)
+    }
+    [void]$mods.Add($record)
+    $registry['mods'] = @($mods)
+    $write = Set-DgmModRegistry -LoaderRoot $LoaderRoot -Registry $registry -DryRun:$DryRun
+    return [pscustomobject]@{ Mod = $record; Write = $write; Registry = $registry }
+}
+
+function Unregister-DgmMod {
+    param([string]$LoaderRoot, [string]$ModId, [switch]$DryRun)
+    $registry = Get-DgmModRegistry $LoaderRoot
+    if (-not $registry) { return $null }
+    $mods = New-Object System.Collections.ArrayList
+    foreach ($m in (Get-DgmRegistryMods $registry)) {
+        if ($m -is [hashtable] -and $m.Contains('id') -and ($m['id'] -eq $ModId)) { continue }
+        [void]$mods.Add($m)
+    }
+    $registry['mods'] = @($mods)
+    $write = Set-DgmModRegistry -LoaderRoot $LoaderRoot -Registry $registry -DryRun:$DryRun
+    return [pscustomobject]@{ Write = $write; Registry = $registry }
+}
+
+# One plugin off and on again without disturbing the other mod or the loader. The dll is renamed
+# where it stands: BepInEx loads a dll by name, and a folder rename fails while the game runs and
+# would take a mod's courses and maps with it.
+function Set-DgmModEnabled {
+    param(
+        [string]$LoaderRoot,
+        [string]$ModId,
+        [bool]$Enabled,
+        [switch]$DryRun
+    )
+    $registry = Get-DgmModRegistry $LoaderRoot
+    if (-not $registry) { throw "No mod registry in $LoaderRoot, so nothing is installed on this loader." }
+    $mod = Get-DgmRegistryMod $registry $ModId
+    if (-not $mod) { throw "No mod '$ModId' is registered in $(Get-DgmRegistryPath $LoaderRoot)." }
+    $plugin = if ($mod.Contains('pluginPath')) { $mod['pluginPath'] } else { $null }
+    if (-not $plugin) { throw "$ModId records no plugin dll, so it cannot be switched." }
+    if (Test-DgmGameRunning) { throw 'Disc Golf Masters is running; it holds the plugin dll.' }
+
+    $live = $plugin
+    $off = $plugin + '.disabled'
+    $actions = @()
+    if ($Enabled) {
+        if (Test-Path -LiteralPath $live) {
+            $actions += @{ Action = 'already-enabled'; Path = $live }
+        } elseif (Test-Path -LiteralPath $off) {
+            $actions += @{ Action = 'rename-back'; From = $off; To = $live }
+            if (-not $DryRun) { Move-Item -LiteralPath $off -Destination $live -Force }
+        } else {
+            throw "$live is not in the plugin folder, and neither is $off, so $ModId is not installed here."
+        }
+    } else {
+        if (Test-Path -LiteralPath $off) {
+            $actions += @{ Action = 'already-disabled'; Path = $off }
+        } elseif (Test-Path -LiteralPath $live) {
+            $actions += @{ Action = 'rename-aside'; From = $live; To = $off }
+            if (-not $DryRun) { Move-Item -LiteralPath $live -Destination $off -Force }
+        } else {
+            throw "$live is not in the plugin folder, and neither is $off, so $ModId is not installed here."
+        }
+    }
+    $mod['enabled'] = $Enabled
+    Set-DgmModRegistry -LoaderRoot $LoaderRoot -Registry $registry -DryRun:$DryRun | Out-Null
+    return [pscustomobject]@{ ModId = $ModId; Enabled = $Enabled; Actions = $actions }
+}
+
+# Is a file inside a directory the person filled themselves? Uninstall never deletes under one of
+# these names, and never deletes one of them, whatever a mod's record says.
+function Test-DgmProtectedFile([string]$Path) {
+    if ([string]::IsNullOrEmpty($Path)) { return $false }
+    $full = try { [System.IO.Path]::GetFullPath($Path) } catch { return $true }
+    # split on the separator character rather than a regex, where a backslash would need escaping
+    $parts = $full.Split([char]92)
+    foreach ($name in $ProtectedDirNames) {
+        foreach ($part in $parts) {
+            if ($part -eq $name) { return $true }
+        }
+    }
+    return $false
+}
+
+# Delete one file, reporting what happened rather than assuming it. A file another process holds,
+# or a file that is not there, is said by name; the record of what remains is what the next run
+# finishes.
+function Remove-DgmTrackedFile {
+    param([string]$Path, [string]$Label = '', [switch]$DryRun)
+    if ([string]::IsNullOrEmpty($Path)) { return @{ Action = 'skip'; Reason = 'no path' } }
+    if (Test-DgmProtectedFile $Path) { return @{ Action = 'kept'; Path = $Path; Reason = 'player data' } }
+    if (-not (Test-Path -LiteralPath $Path)) { return @{ Action = 'absent'; Path = $Path } }
+    if (Test-DgmReparsePath $Path) { return @{ Action = 'kept'; Path = $Path; Reason = 'a link' } }
+    if ($DryRun) { return @{ Action = 'would-delete'; Path = $Path } }
+    try {
+        Remove-Item -LiteralPath $Path -Force -ErrorAction Stop
+        return @{ Action = 'deleted'; Path = $Path }
+    } catch {
+        return @{ Action = 'failed'; Path = $Path; Reason = $_.Exception.Message }
+    }
+}
+
+# A directory that the loader created and is now empty is removed; a folder with anything in it is
+# left, and no folder is ever deleted by folder. When the loader root is the game folder, that rule
+# is what keeps the game's own files.
+function Remove-DgmEmptyDir {
+    param([string]$Path, [switch]$DryRun)
+    if ([string]::IsNullOrEmpty($Path) -or (-not (Test-Path -LiteralPath $Path))) {
+        return @{ Action = 'absent'; Path = $Path }
+    }
+    if (Test-DgmProtectedFile $Path) { return @{ Action = 'kept'; Path = $Path; Reason = 'player data' } }
+    if (Test-DgmReparsePath $Path) { return @{ Action = 'kept'; Path = $Path; Reason = 'a link' } }
+    $left = @(Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue)
+    if (@($left).Count -gt 0) { return @{ Action = 'kept'; Path = $Path; Reason = 'not empty' } }
+    if ($DryRun) { return @{ Action = 'would-remove-empty-dir'; Path = $Path } }
+    try {
+        Remove-Item -LiteralPath $Path -Force -ErrorAction Stop
+        return @{ Action = 'removed-empty-dir'; Path = $Path }
+    } catch {
+        return @{ Action = 'failed'; Path = $Path; Reason = $_.Exception.Message }
+    }
+}
+
+# Take one mod out: the files its record names, file by file, and its record. Nothing else on the
+# loader is touched - the other mod's plugin, its courses and its imported maps stay exactly where
+# they are, and the loader stays so the other mod still loads.
+function Remove-DgmModInstall {
+    param(
+        [string]$LoaderRoot,
+        [string]$ModId,
+        [string]$GameDir = '',
+        [switch]$DryRun
+    )
+    $registry = Get-DgmModRegistry $LoaderRoot
+    if (-not $registry) { throw "No mod registry in $LoaderRoot." }
+    $mod = Get-DgmRegistryMod $registry $ModId
+    if (-not $mod) { throw "No mod '$ModId' is registered here." }
+
+    $files = @()
+    if ($mod.Contains('files')) { $files += @($mod['files']) }
+    if ($mod.Contains('pluginPath') -and $mod['pluginPath']) { $files += @($mod['pluginPath']) }
+    $files = @($files | Where-Object { $_ } | Select-Object -Unique)
+
+    $actions = @()
+    foreach ($file in $files) {
+        # a disabled plugin is the same file under its other name; both are this mod's
+        $actions += Remove-DgmTrackedFile -Path $file -DryRun:$DryRun
+        if (Test-Path -LiteralPath ($file + '.disabled')) {
+            $actions += Remove-DgmTrackedFile -Path ($file + '.disabled') -DryRun:$DryRun
+        }
+    }
+    # a plugin that lives in a folder of its own keeps that folder when anything is left in it: the
+    # dll was this mod's, the courses and imported maps beside it are the person's.
+    if ($mod.Contains('pluginPath') -and $mod['pluginPath']) {
+        $folder = Split-Path -Parent $mod['pluginPath']
+        $pluginsRoot = (DgmPath $LoaderRoot 'BepInEx\plugins').ToLowerInvariant()
+        if ($folder -and ($folder.ToLowerInvariant() -ne $pluginsRoot) -and (Test-Path -LiteralPath $folder)) {
+            $left = @(Get-ChildItem -LiteralPath $folder -Force -Recurse -ErrorAction SilentlyContinue)
+            if (@($left).Count -gt 0) {
+                $actions += @{ Action = 'kept'; Path = $folder; Reason = 'player data' }
+            } elseif (-not $DryRun) {
+                $actions += Remove-DgmEmptyDir -Path $folder -DryRun:$DryRun
+            }
+        }
+    }
+    $kept = @($actions | Where-Object { $_.Action -eq 'kept' })
+    $failed = @($actions | Where-Object { $_.Action -eq 'failed' })
+
+    $unreg = Unregister-DgmMod -LoaderRoot $LoaderRoot -ModId $ModId -DryRun:$DryRun
+    $result = [pscustomobject]@{
+        ModId     = $ModId
+        Actions   = $actions
+        Kept      = $kept
+        Failed    = $failed
+        Registry  = if ($unreg) { $unreg.Registry } else { $null }
+        Remaining = if ($unreg) { @(Get-DgmRegistryMods $unreg.Registry) } else { @(Get-DgmRegistryMods $registry) }
+    }
+    $loaderGone = Remove-DgmLoader -LoaderRoot $LoaderRoot -GameDir $GameDir `
+        -Registry $result.Registry -DryRun:$DryRun
+    $result | Add-Member -NotePropertyName Loader -NotePropertyValue $loaderGone
+    return $result
+}
+
+# The loader is taken out only when nothing loads through it any more: no registered mod, and no
+# plugin dll in the plugin folder - renamed aside included. Its own files go by name; the folders
+# it made go only when empty; the game folder keeps everything but the two files the loader wrote.
+function Remove-DgmLoader {
+    param(
+        [string]$LoaderRoot,
+        [string]$GameDir = '',
+        [hashtable]$Registry = $null,
+        [switch]$DryRun
+    )
+    if (-not $Registry) { $Registry = Get-DgmModRegistry $LoaderRoot }
+    $mods = @(Get-DgmRegistryMods $Registry)
+    $dlls = @(Get-DgmPluginDlls -LoaderRoot $LoaderRoot)
+    if (@($mods).Count -gt 0 -or @($dlls).Count -gt 0) {
+        return [pscustomobject]@{
+            Removed = $false
+            Reason  = 'still in use'
+            Mods    = @($mods | ForEach-Object { if ($_ -is [hashtable]) { $_['id'] } else { $_.id } })
+            Dlls    = @($dlls | ForEach-Object { $_.Path })
+        }
+    }
+    if (Test-DgmGameRunning) { throw 'Disc Golf Masters is running; it holds the loader it loaded.' }
+
+    $actions = @()
+    $actions += Remove-DgmTrackedFile -Path (Get-DgmRegistryPath $LoaderRoot) -DryRun:$DryRun
+    $actions += Remove-DgmTrackedFile -Path (DgmPath $LoaderRoot (DgmPath $LoaderDirName 'ModLoader.ps1')) -DryRun:$DryRun
+    $actions += Remove-DgmEmptyDir -Path (DgmPath $LoaderRoot $LoaderDirName) -DryRun:$DryRun
+    foreach ($tail in @('BepInEx\core', 'BepInEx\plugins', 'BepInEx\config', 'BepInEx\interop', 'BepInEx\cache',
+                        'BepInEx\patchers', 'BepInEx', 'dotnet')) {
+        $dir = DgmPath $LoaderRoot $tail
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
+        foreach ($file in @(Get-ChildItem -LiteralPath $dir -File -Recurse -Force -ErrorAction SilentlyContinue)) {
+            if (Test-DgmProtectedFile $file.FullName) {
+                $actions += @{ Action = 'kept'; Path = $file.FullName; Reason = 'player data' }
+                continue
+            }
+            $actions += Remove-DgmTrackedFile -Path $file.FullName -DryRun:$DryRun
+        }
+        # deepest folders first, so a plugin's folder goes when it is empty and its parent can go
+        # with it - and a folder with anything in it stays, which is the rule that protects a mod's
+        # courses and imported maps.
+        foreach ($sub in @(Get-ChildItem -LiteralPath $dir -Directory -Recurse -Force -ErrorAction SilentlyContinue |
+                           Sort-Object { $_.FullName.Length } -Descending)) {
+            $actions += Remove-DgmEmptyDir -Path $sub.FullName -DryRun:$DryRun
+        }
+        $actions += Remove-DgmEmptyDir -Path $dir -DryRun:$DryRun
+    }
+    $actions += Remove-DgmEmptyDir -Path $LoaderRoot -DryRun:$DryRun
+
+    if ($GameDir -and ($GameDir.TrimEnd('\').ToLowerInvariant() -ne $LoaderRoot.TrimEnd('\').ToLowerInvariant())) {
+        $state = Get-DgmGameFolderState -GameDir $GameDir
+        if ($state.IniPresent -and $state.IniIsOurs) {
+            $actions += Remove-DgmTrackedFile -Path $state.IniPath -DryRun:$DryRun
+        }
+        if ($state.ShimPresent -and $state.LoaderIsOurs -and
+            (($state.ShimClaim -eq 'ours') -or ($state.ShimClaim -eq 'ours-leftover'))) {
+            $actions += Remove-DgmTrackedFile -Path $state.ShimPath -DryRun:$DryRun
+        }
+    }
+
+    $failed = @($actions | Where-Object { $_.Action -eq 'failed' })
+    return [pscustomobject]@{
+        Removed = (@($failed).Count -eq 0)
+        Reason  = $(if (@($failed).Count -gt 0) { 'a file would not delete' } else { 'nothing loads here any more' })
+        Actions = $actions
+        Failed  = $failed
+    }
+}
+
+# ---- taking over an install made before this repo ----------------------------------------------
+
+# What adoption answers, without changing anything: the loader root an existing ini points at,
+# whether that ini is one the loader adopts, and which plugin dlls are already loading through it.
+function Get-DgmAdoptionPlan {
+    param([string]$GameDir, [string]$LoaderRoot = '')
+
+    $state = Get-DgmGameFolderState -GameDir $GameDir
+    $root = if ($LoaderRoot) { $LoaderRoot } elseif ($state.LoaderRoot) { $state.LoaderRoot }
+           elseif (Test-Path -LiteralPath (DgmPath $GameDir $CoreDllTail)) { $GameDir } else { $null }
+    $dlls = @(Get-DgmPluginDlls -LoaderRoot $root)
+    $registry = if ($root) { Get-DgmModRegistry $root } else { $null }
+    return [pscustomobject]@{
+        GameDir    = $GameDir
+        LoaderRoot = $root
+        IniOwnership = $state.IniOwnership
+        IniMarker  = $state.IniMarker
+        Adopted    = ($state.IniOwnership -eq 'adopted')
+        Foreign    = ($state.IniOwnership -eq 'foreign')
+        PluginDlls = $dlls
+        Registry   = $registry
+        Registered = @(Get-DgmRegistryMods $registry | ForEach-Object { if ($_ -is [hashtable]) { $_['id'] } else { $_.id } })
+        Unregistered = @(foreach ($d in $dlls) {
+            $seen = $false
+            foreach ($m in @(Get-DgmRegistryMods $registry)) {
+                if ($m -is [hashtable] -and $m.Contains('pluginPath') -and
+                    ($m['pluginPath'] -eq $d.Path)) { $seen = $true; break }
+            }
+            if (-not $seen) { $d.Path }
+        })
+    }
+}
+
+# Register what already loads here, then rewrite the ini as the loader's own. Nothing is copied,
+# moved or deleted: the paths in the ini are kept, a backup of the file it replaces is kept, and
+# every plugin found here becomes a record a mod can switch off and on.
+# The plugin dll names that name a mod, for an install made before this repo existed. One source of
+# truth: a mod that knows more about its own dll (its version, the files it owns) merges its entry
+# over this one rather than replacing it.
+function Get-DgmKnownMods {
+    return @{
+        'techdiscinput.il2cpp' = @{ id = 'techdiscmod'; name = 'TechDiscMod' }
+        'customcourseloader'   = @{ id = 'coursestudio'; name = 'Course Studio' }
+    }
+}
+
+function Merge-DgmKnownMods([hashtable]$Over) {
+    $known = Get-DgmKnownMods
+    foreach ($key in @($Over.Keys)) {
+        $normalized = $key.ToLowerInvariant()
+        if ($normalized.EndsWith('.dll')) { $normalized = $normalized.Substring(0, $normalized.Length - 4) }
+        if (-not $known.ContainsKey($normalized)) { $known[$normalized] = @{} }
+        foreach ($field in @($Over[$key].Keys)) { $known[$normalized][$field] = $Over[$key][$field] }
+    }
+    return $known
+}
+
+function Initialize-DgmLoaderAdoption {
+    param(
+        [string]$GameDir,
+        [string]$LoaderRoot = '',
+        [string]$BroughtInBy = '',
+        # plugin dll name -> mod record, for the dlls a repo knows the names of
+        [hashtable]$KnownMods = @{},
+        [string]$SourceShim = '',
+        [switch]$DryRun
+    )
+    $plan = Get-DgmAdoptionPlan -GameDir $GameDir -LoaderRoot $LoaderRoot
+    if (-not $plan.LoaderRoot) { throw "Nothing says where the loader for $GameDir is: no doorstop_config.ini pointing at one, and no BepInEx in the game folder." }
+    if ($plan.Foreign) { throw "$(DgmPath $GameDir $IniName) carries a marker the loader does not know, so it is another mod framework's and adoption refuses it." }
+    if (Test-DgmGameRunning) { throw 'Disc Golf Masters is running; the loader cannot be rewritten under it.' }
+
+    $root = $plan.LoaderRoot
+    $registry = $plan.Registry
+    if (-not $registry) { $registry = New-DgmModRegistry -GameDir $GameDir -LoaderRoot $root -LoaderOwner $BroughtInBy }
+    $registry['gameDir'] = $GameDir
+    $registry['loaderRoot'] = $root
+    $registry['pluginDir'] = DgmPath $root 'BepInEx\plugins'
+    $registry['adopted'] = $true
+
+    $knownMods = Merge-DgmKnownMods $KnownMods
+    $added = @()
+    foreach ($dll in $plan.PluginDlls) {
+        $key = $dll.Plugin.ToLowerInvariant()
+        if ($key.EndsWith('.dll')) { $key = $key.Substring(0, $key.Length - 4) }
+        $known = if ($knownMods.ContainsKey($key)) { $knownMods[$key] } else { $null }
+        $id = if ($known) { $known['id'] } else { $key }
+        if (Get-DgmRegistryMod $registry $id) { continue }
+        $record = [ordered]@{
+            id          = $id
+            name        = $(if ($known -and $known.Contains('name')) { $known['name'] } else { $dll.Plugin })
+            version     = $(if ($known -and $known.Contains('version')) { $known['version'] } else { '' })
+            pluginPath  = $(if ($dll.Disabled) { $dll.Path.Substring(0, $dll.Path.Length - '.disabled'.Length) } else { $dll.Path })
+            enabled     = (-not $dll.Disabled)
+            installedAt = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
+            installer   = 'adopted'
+            recordFile  = $(if ($known -and $known.Contains('recordFile')) { $known['recordFile'] } else { '' })
+            files       = @($(if ($known -and $known.Contains('files')) { @($known['files']) } else { @($dll.Path) }))
+            keep        = @($(if ($known -and $known.Contains('keep')) { @($known['keep']) } else { @() }))
+        }
+        $mods = New-Object System.Collections.ArrayList
+        foreach ($m in (Get-DgmRegistryMods $registry)) { [void]$mods.Add($m) }
+        [void]$mods.Add($record)
+        $registry['mods'] = @($mods)
+        $added += $id
+    }
+    Set-DgmModRegistry -LoaderRoot $root -Registry $registry -DryRun:$DryRun | Out-Null
+
+    $switch = $null
+    if ($plan.IniOwnership -eq 'adopted') {
+        $switch = Write-DgmLoaderSwitch -GameDir $GameDir -LoaderRoot $root -BroughtInBy $BroughtInBy `
+            -Note $(if ($plan.IniMarker) { "adopted from an install made before the mod loader repo existed; that install wrote: $($plan.IniMarker)" }
+                    else { 'adopted from an install made before the mod loader repo existed' }) `
+            -SourceShim $SourceShim -DryRun:$DryRun
+    }
+    return [pscustomobject]@{
+        LoaderRoot = $root
+        Added      = $added
+        Registry   = $registry
+        Switch     = $switch
+    }
+}
+
+# ---- what a person sees ------------------------------------------------------------------------
+
+# Everything R5 asks for in one object: the game folder and what is in it, the loader root and who
+# brought it in, every mod with its version and enabled state, where plugins load from, the plugin
+# dlls that no record names (a mod installed by hand, or a record that was lost), and what each
+# mod's uninstall would remove.
+function Get-DgmLoaderStatus {
+    param([string]$GameDir, [string]$LoaderRoot = '')
+
+    $state = Get-DgmGameFolderState -GameDir $GameDir
+    $root = Resolve-DgmLoaderRoot -GameDir $GameDir -Requested $LoaderRoot
+    $registry = if ($root) { Get-DgmModRegistry $root } else { $null }
+    $mods = @(foreach ($m in (Get-DgmRegistryMods $registry)) {
+        if ($m -isnot [hashtable]) { continue }
+        $plugin = if ($m.Contains('pluginPath')) { $m['pluginPath'] } else { $null }
+        [pscustomobject]@{
+            Id       = if ($m.Contains('id')) { $m['id'] } else { '' }
+            Name     = if ($m.Contains('name')) { $m['name'] } else { '' }
+            Version  = if ($m.Contains('version')) { $m['version'] } else { '' }
+            Enabled  = $(if ($m.Contains('enabled')) { [bool]$m['enabled'] } else { $true })
+            Plugin   = $plugin
+            # the state on disk, read rather than trusted: a record can say enabled and the file
+            # can be renamed aside, and it is the file that decides what loads
+            OnDisk   = $(if (-not $plugin) { 'none' }
+                        elseif (Test-Path -LiteralPath $plugin) { 'present' }
+                        elseif (Test-Path -LiteralPath ($plugin + '.disabled')) { 'disabled' }
+                        else { 'missing' })
+            Installer = if ($m.Contains('installer')) { $m['installer'] } else { '' }
+            Files    = @($(if ($m.Contains('files')) { @($m['files']) } else { @() }))
+            Keep     = @($(if ($m.Contains('keep')) { @($m['keep']) } else { @() }))
+        }
+    })
+    $dlls = @(Get-DgmPluginDlls -LoaderRoot $root)
+    $registryPath = if ($root) { Get-DgmRegistryPath $root } else { $null }
+    $registryPresent = $(if ($registryPath) { Test-Path -LiteralPath $registryPath } else { $false })
+    $named = @($mods | ForEach-Object { $_.Plugin })
+    $unrecorded = @(foreach ($d in $dlls) {
+        $live = if ($d.Disabled) { $d.Path.Substring(0, $d.Path.Length - '.disabled'.Length) } else { $d.Path }
+        if ($named -notcontains $live) { $d }
+    })
+
+    return [pscustomobject]@{
+        GameDir      = $GameDir
+        GameIsIl2Cpp = Test-DgmIl2Cpp $GameDir
+        IniPath      = $state.IniPath
+        IniPresent   = $state.IniPresent
+        IniOwnership = $state.IniOwnership
+        ShimPath     = $state.ShimPath
+        ShimPresent  = $state.ShimPresent
+        ShimContent  = $state.ShimContent
+        ShimClaim    = $state.ShimClaim
+        LoaderRoot   = $root
+        LoaderUsable = Test-DgmLoaderRoot $root
+        LoaderOwner  = $(if ($registry -and $registry.Contains('loaderOwner')) { $registry['loaderOwner'] } else { '' })
+        Adopted      = $(if ($registry -and $registry.Contains('adopted')) { [bool]$registry['adopted'] } else { $false })
+        LoaderVersion = $(if ($registry -and $registry.Contains('loaderVersion')) { $registry['loaderVersion'] } else { '' })
+        PluginDir    = if ($root) { DgmPath $root 'BepInEx\plugins' } else { $null }
+        Mods         = $mods
+        PluginDlls   = $dlls
+        Unrecorded   = $unrecorded
+        RegistryPath = $registryPath
+        RegistryPresent = $registryPresent
+        GameRunning  = Test-DgmGameRunning
+    }
+}

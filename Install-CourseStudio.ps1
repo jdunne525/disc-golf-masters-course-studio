@@ -148,6 +148,31 @@ if (-not (Test-Path -LiteralPath $destinationSampleCourse -PathType Leaf)) {
     Copy-Item -LiteralPath $sourceSampleCourse -Destination $destinationSampleCourse
 }
 
+# The shared mod loader keeps the record of which files belong to which mod. Register with it when
+# this game folder has a loader, so uninstalling Course Studio later removes only these files and
+# leaves the loader, the other mod, and everything under Courses\ and Maps\ alone.
+$loaderModule = Join-Path $packageRoot 'vendor\mod-loader\ModLoader.ps1'
+if (Test-Path -LiteralPath $loaderModule -PathType Leaf) {
+    . $loaderModule
+    $loaderState = Get-DgmGameFolderState -GameDir $gameRootFull
+    if ($loaderState.IniOwnership -eq 'foreign') {
+        Write-Warning 'doorstop_config.ini carries a marker the Disc Golf Masters mod loader does not know; Course Studio installed its plugin but changed no loader file.'
+    }
+    $loaderRoot = if ($loaderState.IniOwnership -eq 'loader' -or $loaderState.IniOwnership -eq 'adopted') {
+        Resolve-DgmLoaderRoot -GameDir $gameRootFull
+    } else { $null }
+    if ($loaderRoot) {
+        $installedDll = Resolve-ChildPath $destinationPluginRoot 'CustomCourseLoader.dll' 'Installed plugin DLL'
+        Register-DgmMod -GameDir $gameRootFull -LoaderRoot $loaderRoot -ModId 'coursestudio' -Name 'Course Studio' `
+            -Version ([string]$manifest.pluginVersion) -PluginPath $installedDll -Files @($installedDll) `
+            -Keep @($destinationCoursesRoot, $destinationMapsRoot, $destinationEditorRoot) `
+            -Installer 'Install-CourseStudio.ps1' -RecordFile (Join-Path $packageRoot 'game-root.txt') | Out-Host
+        Set-Content -LiteralPath (Join-Path $packageRoot 'game-root.txt') -Value $gameRootFull -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $packageRoot 'loader-root.txt') -Value $loaderRoot -Encoding ASCII
+        Write-Host "Registered in the mod loader registry: $loaderRoot\loader-mods.json"
+    }
+}
+
 Write-Host "Installed Course Studio $($manifest.pluginVersion) to $gameRootFull."
 Write-Host "Active plugin folder: $destinationPluginRoot"
 Write-Host "Updated $editorFilesCopied editor files; preserved existing course, map, card, generated catalog, map preview, and personal-best data."

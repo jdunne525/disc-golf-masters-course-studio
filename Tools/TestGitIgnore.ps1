@@ -52,13 +52,18 @@ try {
         'CourseEditor/catalog.js',
         'CourseEditor/assets/maps/TreeLand/scene.bundle',
         'deferred-install.log',
-        'notes.user'
+        'notes.user',
+        'loader-root.txt',
+        'game-root.txt',
+        'loader-repo.txt'
     )
     $includedPaths = @(
         'README.md',
         'docs/PORTING_GUIDE.md',
         'Runtime/Patches/CourseScenePatch.cs',
         'Tools/TestGitIgnore.ps1',
+        'vendor/mod-loader/ModLoader.ps1',
+        'vendor/mod-loader/pin.json',
         'Tools/Samples/SampleMeadowNine.json'
     )
 

@@ -106,7 +106,25 @@ if ($manifest.draft -and -not $AllowDraft) {
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('DgmCourseSetup-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temp | Out-Null
 try {
-    $bepInExRoot = Get-BepInExRoot $GameRoot
+    # The shared Disc Golf Masters mod loader owns the game folder's doorstop configuration when it
+    # is installed: Course Studio then adds its plugin to that loader and writes no loader file and
+    # no BepInEx of its own. An ini with a marker neither the loader nor our marker covers belongs to
+    # another framework and is refused rather than overwritten.
+    $loaderModule = Join-Path $PackageRoot 'vendor\mod-loader\ModLoader.ps1'
+    $loaderRoot = $null
+    if (Test-Path -LiteralPath $loaderModule -PathType Leaf) {
+        . $loaderModule
+        $loaderState = Get-DgmGameFolderState -GameDir $GameRoot
+        if ($loaderState.IniOwnership -eq 'foreign') {
+            throw "doorstop_config.ini carries a marker the Disc Golf Masters mod loader does not know, so it belongs to another mod framework. Course Studio will not overwrite it; no loader files were changed."
+        }
+        if ($loaderState.IniOwnership -eq 'loader' -or $loaderState.IniOwnership -eq 'adopted') {
+            $loaderRoot = Resolve-DgmLoaderRoot -GameDir $GameRoot
+            Write-Host "The Disc Golf Masters mod loader owns this game's startup hook; its loader is at $loaderRoot, and Course Studio adds only its own plugin to it."
+        }
+    }
+
+    $bepInExRoot = if ($loaderRoot) { Join-Path $loaderRoot 'BepInEx' } else { Get-BepInExRoot $GameRoot }
     $core = Join-Path $bepInExRoot 'core\BepInEx.Core.dll'
     $il2cpp = Join-Path $bepInExRoot 'core\BepInEx.Unity.IL2CPP.dll'
     $hasCore = Test-Path -LiteralPath $core -PathType Leaf
@@ -115,7 +133,7 @@ try {
     Assert-UnlinkedPath ([IO.Path]::GetPathRoot($bepInExRoot)) $il2cpp
     if ($hasCore -xor $hasIl2cpp) { throw 'An incomplete BepInEx installation was found. Please repair it before running setup.' }
     if (-not $hasCore -and $bepInExRoot -ine (Join-Path $GameRoot 'BepInEx')) { throw "Doorstop points to a missing external BepInEx installation at $bepInExRoot. Repair that mod's loader first. No loader files were changed." }
-    if (-not $hasCore) {
+    if (-not $hasCore -and -not $loaderRoot) {
         $archive = Join-Path $temp 'bepinex.zip'
         Get-VerifiedFile $BepInExArchive $bepUrl $archive $bepHash 'BepInEx'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -170,7 +188,24 @@ try {
         Get-VerifiedFile $NodeBinary $nodeUrl $newNode $nodeHash 'Node.js'
     }
     Write-Host 'Installing Course Studio and the custom map loader...'
+    $studioVersion = ''
+    $packageManifest = Join-Path $PackageRoot 'package-manifest.json'
+    if (Test-Path -LiteralPath $packageManifest -PathType Leaf) {
+        $studioVersion = [string]((Get-Content -LiteralPath $packageManifest -Raw | ConvertFrom-Json).pluginVersion)
+    }
     & (Join-Path $PackageRoot 'Install-CourseStudio.ps1') -GameRoot $GameRoot -BepInExRoot $bepInExRoot -AllowDraft:$AllowDraft
+    if ($loaderRoot) {
+        $pluginDll = Join-Path $bepInExRoot 'plugins\CustomCourseLoader\CustomCourseLoader.dll'
+        $pluginFolder = Split-Path -Parent $pluginDll
+        Register-DgmMod -GameDir $GameRoot -LoaderRoot $loaderRoot -ModId 'coursestudio' -Name 'Course Studio' `
+            -Version $studioVersion -PluginPath $pluginDll -Files @($pluginDll) `
+            -Keep @((Join-Path $pluginFolder 'Courses'), (Join-Path $pluginFolder 'Maps'), (Join-Path $pluginFolder 'CourseEditor')) `
+            -Installer 'Course Studio setup' -RecordFile (Join-Path $PackageRoot 'game-root.txt') | Out-Host
+        Set-Content -LiteralPath (Join-Path $PackageRoot 'game-root.txt') -Value $GameRoot -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $PackageRoot 'loader-root.txt') -Value $loaderRoot -Encoding ASCII
+        Write-Host "Course Studio is registered in the mod loader's registry at $loaderRoot\loader-mods.json; the other mod on that loader is untouched."
+    }
+
     $previousPlugin = Join-Path $GameRoot 'BepInEx\plugins\CustomCourseLoader'
     if ($bepInExRoot -ine (Join-Path $GameRoot 'BepInEx') -and (Test-Path -LiteralPath $previousPlugin -PathType Container)) {
         Write-Warning "An inactive Course Studio folder was preserved at $previousPlugin. Use the new desktop shortcut and import any courses/maps from that folder into the active plugin folder printed above."
