@@ -2037,6 +2037,48 @@ index 1947c2a..02bd29c 100644
              camera.targetTexture = target;
              camera.Render();
              var png = TexturePngEncoder.Encode(target, PreviewWidth);
+diff --git a/Services/CourseRegistry.Selection.cs b/Services/CourseRegistry.Selection.cs
+index fdc0e0b..197a8c3 100644
+--- a/Services/CourseRegistry.Selection.cs
++++ b/Services/CourseRegistry.Selection.cs
+@@ -45,7 +45,11 @@ internal sealed partial class CourseRegistry
+ 
+         if (CourseLoadingOverlay.SelectorLoading && _selectionLoadGate.TimedOut(Time.unscaledTime))
+         {
+-            _log.LogWarning("Course list loading timed out while waiting for its layout; releasing the selector.");
++            // Releasing the selector means letting the player use it, not dropping the courses: the
++            // entries this run has layouts for are added on the way out, so a list whose layout never
++            // settles to a stable height still ends up showing the imported courses.
++            _log.LogWarning("Course list loading timed out while waiting for its layout; adding what is registered and releasing the selector.");
++            PreparePendingCourseSelection();
+             FinishCourseSelectionLoading();
+         }
+     }
+diff --git a/Services/CourseRegistry.cs b/Services/CourseRegistry.cs
+index 6107625..11e89b8 100644
+--- a/Services/CourseRegistry.cs
++++ b/Services/CourseRegistry.cs
+@@ -157,14 +157,17 @@ internal sealed partial class CourseRegistry
+ 
+     public void AppendLayouts(Il2CppSystem.Collections.Generic.List<CourseLayout> loadedLayouts)
+     {
+-        if (_pendingCourseSelectionView != null && !_selectorBuilding)
+-            return;
+-
++        // Reading the game's layout list is not the risky half - adding to a game-owned list while
++        // the selector is building one is. The read happens even while a selector setup is pending,
++        // because the game hands its layout list over once: a run whose list arrived during that
++        // window registered nothing, and the selector's own fallback read does not always answer.
+         // Catalog/previews are optional editor output. A game API change here
+         // must not prevent playable custom layouts from being registered.
+         try { CourseCatalogExporter.ExportBuiltInCourses(loadedLayouts); }
+         catch (Exception ex) { _log.LogWarning($"Could not export the built-in catalog; continuing custom course registration: {ex.Message}"); }
+         RegisterLayouts(loadedLayouts);
++        if (_pendingCourseSelectionView != null && !_selectorBuilding)
++            return;
+         foreach (var record in _records)
+         {
+             if (record.Layout != null && !ContainsReference(loadedLayouts, record.Layout))
 diff --git a/Services/TexturePngEncoder.cs b/Services/TexturePngEncoder.cs
 index c88e581..1f3c690 100644
 --- a/Services/TexturePngEncoder.cs
@@ -2117,10 +2159,10 @@ index 3b5adfb..bc58c0b 100644
          Write-Warning "An inactive Course Studio folder was preserved at $previousPlugin. Use the new desktop shortcut and import any courses/maps from that folder into the active plugin folder printed above."
 diff --git a/Tools/Loader.ps1 b/Tools/Loader.ps1
 new file mode 100644
-index 0000000..a064038
+index 0000000..86a6532
 --- /dev/null
 +++ b/Tools/Loader.ps1
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,326 @@
 +# Loader.ps1 - Course Studio's side of the shared Disc Golf Masters mod loader.
 +#
 +#   powershell -File Tools\Loader.ps1 status
@@ -2386,8 +2428,34 @@ index 0000000..a064038
 +        $result = Remove-DgmModInstall -LoaderRoot $root -ModId $Mod -GameDir $game -DryRun:$DryRun
 +        Show-Actions $result
 +        foreach ($k in @($result.Kept)) { Write-Host ("  kept     {0}{1}" -f $k.Path, $(if ($k.Reason) { " ($($k.Reason))" } else { '' })) }
-+        $after = Get-DgmLoaderStatus -GameDir $game -LoaderRoot $root
-+        Write-Host ("loader still there for the other mods: {0}" -f $(if ($after.LoaderUsable) { 'yes' } else { 'no - the last mod is gone, the loader went with it' }))
++        # The loader's own answer about itself, said the same way in a dry run and in the real
++        # thing: what is still registered on it and what plugin dll is still in its folder. A dry
++        # run that promised a loader the real run then removes would be the sort of lie that leaves
++        # a person with no loader and no note saying why.
++        $loader = $result.Loader
++        # Where-Object on each list: a loader that has gone answers nothing at all, and @($null)
++        # counts as one item with no name - that miscounts what remains and binds a null to a path.
++        $modsLeft = @(@($loader.Mods) | Where-Object { $_ })
++        $dllsLeft = @(@($loader.Dlls) | Where-Object { $_ })
++        $holds = @(
++            $(if ($modsLeft.Count -gt 0) { 'still registered: ' + ($modsLeft -join ', ') } else { '' }),
++            $(if ($dllsLeft.Count -gt 0) {
++                  'still a plugin dll here: ' + (@($dllsLeft | ForEach-Object { Split-Path -Leaf $_ }) -join ', ')
++               } else { '' })
++        ) | Where-Object { $_ }
++        if ($DryRun) {
++            if ($loader.Removed) {
++                Write-Host 'loader afterwards: it would go - this mod is the last one registered and the last plugin dll here'
++            } else {
++                Write-Host ('loader afterwards: it would stay - ' + ($holds -join '; '))
++            }
++        } else {
++            if ($loader.Removed) {
++                Write-Host 'loader afterwards: gone - this mod was the last one registered and the last plugin dll here'
++            } else {
++                Write-Host ('loader afterwards: still there - ' + ($holds -join '; '))
++            }
++        }
 +        exit 0
 +    }
 +
@@ -2936,10 +3004,10 @@ index 0000000..1673785
 +Say "== $script:pass passed, $script:fail failed =="
 +if ($script:fail -gt 0) { exit 1 } else { exit 0 }
 diff --git a/build.ps1 b/build.ps1
-index 3443edd..17012a6 100644
+index 3443edd..76e9073 100644
 --- a/build.ps1
 +++ b/build.ps1
-@@ -1,9 +1,43 @@
+@@ -1,9 +1,51 @@
  param(
      [string]$GameRoot,
 -    [string]$Configuration = 'Release'
@@ -2952,7 +3020,15 @@ index 3443edd..17012a6 100644
 +    function Get-FileHash {
 +        param([string]$LiteralPath, [string]$Algorithm = 'SHA256')
 +        $bytes = [System.IO.File]::ReadAllBytes($LiteralPath)
-+        $algorithm = [System.Security.Cryptography.HashAlgorithm]::Create($Algorithm)
++        # HashAlgorithm::Create(name) hands back a string on this machine's Windows PowerShell, which
++        # made the hash check below throw and be swallowed: the built dll and the installed dll then
++        # compared as two empty strings and every build passed. The algorithm type's own Create is
++        # what answers here.
++        $algorithm = switch ($Algorithm) {
++            'SHA1' { [System.Security.Cryptography.SHA1]::Create() }
++            'MD5' { [System.Security.Cryptography.MD5]::Create() }
++            default { [System.Security.Cryptography.SHA256]::Create() }
++        }
 +        $digest = $algorithm.ComputeHash($bytes)
 +        $text = New-Object System.Text.StringBuilder
 +        foreach ($b in $digest) { [void]$text.Append($b.ToString('x2')) }
@@ -2984,7 +3060,7 @@ index 3443edd..17012a6 100644
  $project = Join-Path $PSScriptRoot 'CustomCourseLoader.csproj'
  $pluginDir = Join-Path $GameRoot 'BepInEx\plugins\CustomCourseLoader'
  $coursesDir = Join-Path $pluginDir 'Courses'
-@@ -42,6 +76,14 @@ New-Item -ItemType Directory -Force -Path $coursesDir | Out-Null
+@@ -42,6 +84,14 @@ New-Item -ItemType Directory -Force -Path $coursesDir | Out-Null
  $builtDll = Join-Path $PSScriptRoot "bin\$Configuration\net6.0\CustomCourseLoader.dll"
  $installedDll = Join-Path $pluginDir 'CustomCourseLoader.dll'
  $builtHash = (Get-FileHash -LiteralPath $builtDll -Algorithm SHA256).Hash
@@ -2999,6 +3075,19 @@ index 3443edd..17012a6 100644
  $deferredInstall = $false
  try {
      Copy-Item -LiteralPath $builtDll -Destination $installedDll -Force -ErrorAction Stop
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 8580b9c..dfa4c9c 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -6,7 +6,7 @@ Course preview lookup supports both the original zero-argument API and EA 1.8's
+ 
+ `Plugin.Load` creates the course registry from the plugin `Courses` directory, loads and validates JSON definitions, and installs Harmony patches. DGM remains responsible for the built-in course scene, hole flow, and scoring.
+ 
+-The loader hooks the offline course selector to add custom course entries and PNG cards. It discovers the selector through `CourseSelectionViewController.Awake`, `SetupCourseSelection`, and built-in `SetupCourseEntry` view hooks. It avoids patching `SoloConfiguration.GetCourses`; that IL2CPP wrapper crashed even when the postfix only queued work. `CourseLoadingDriver` defers selector preparation until the loading overlay has had time to render; `CourseSelectionLoadGate` waits for the rebuilt list height to stabilize, then releases the overlay, with bounded timeout and error paths. Player scrolling ends automatic scroll correction. `MapSceneRuntime` loads imported scene AssetBundles and every declared dependency, maintains opted-in map camera settings while the round is active, and cleans it up afterward, without displaying the custom selector loading overlay. A missing or rejected dependency aborts setup so the map cannot silently load with incomplete assets. Imported-map setup requires a DGM hole entry and usable tee/basket objects for every configured hole; an ungrounded placement or incomplete layout fails the setup. If setup fails after changing scene state, it restores snapshots and unloads the failed scene and bundles. When a custom course starts, patches apply its active hole settings: par, nominal length, tee and basket offsets/positions, OB zones, marker visibility, shot limits, and tee-side card images. Imported-map placement refreshes the in-round hole information panel after changing the DGM hole objects, so the displayed par and distance follow the placed tee and basket.
++The loader hooks the offline course selector to add custom course entries and PNG cards. It discovers the selector through `CourseSelectionViewController.Awake`, `SetupCourseSelection`, and built-in `SetupCourseEntry` view hooks. It avoids patching `SoloConfiguration.GetCourses`; that IL2CPP wrapper crashed even when the postfix only queued work. `CourseLoadingDriver` defers selector preparation until the loading overlay has had time to render; `CourseSelectionLoadGate` waits for the rebuilt list height to stabilize, then releases the overlay, with bounded timeout and error paths. The release adds the entries whose layouts are registered rather than dropping them, and the game's layout list is read and registered even while a selector setup is pending: the game hands that list over once, and a run that discarded it during the pending window left the imported courses unregistered for the whole session. Player scrolling ends automatic scroll correction. `MapSceneRuntime` loads imported scene AssetBundles and every declared dependency, maintains opted-in map camera settings while the round is active, and cleans it up afterward, without displaying the custom selector loading overlay. A missing or rejected dependency aborts setup so the map cannot silently load with incomplete assets. Imported-map setup requires a DGM hole entry and usable tee/basket objects for every configured hole; an ungrounded placement or incomplete layout fails the setup. If setup fails after changing scene state, it restores snapshots and unloads the failed scene and bundles. When a custom course starts, patches apply its active hole settings: par, nominal length, tee and basket offsets/positions, OB zones, marker visibility, shot limits, and tee-side card images. Imported-map placement refreshes the in-round hole information panel after changing the DGM hole objects, so the displayed par and distance follow the placed tee and basket.
+ 
+ For completed, in-bounds throws on imported maps, the lie-position patch checks whether DGM's safety search selected a surface well above the settled disc. When the selected lie is nearby and imported physical ground is immediately below the disc, it returns that ground height. Water, penalty lies, unsupported discs, and ordinary course placement continue through DGM's normal logic. Runtime and multiplayer behavior require player verification.
+ 
 diff --git a/docs/BUILD_REFERENCE_BASELINE.md b/docs/BUILD_REFERENCE_BASELINE.md
 index 74ff4b6..746a428 100644
 --- a/docs/BUILD_REFERENCE_BASELINE.md
@@ -3025,10 +3114,10 @@ index 74ff4b6..746a428 100644
 +throw `System.MissingMethodException` out of its patch on `DiscBehaviour.FixedUpdate`.
 diff --git a/docs/MOD_LOADER.md b/docs/MOD_LOADER.md
 new file mode 100644
-index 0000000..97676bd
+index 0000000..ca3e738
 --- /dev/null
 +++ b/docs/MOD_LOADER.md
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,83 @@
 +# The shared Disc Golf Masters mod loader
 +
 +Course Studio loads through the same loader as TechDiscMod. That loader is its own repository,
@@ -3068,7 +3157,9 @@ index 0000000..97676bd
 +Uninstall removes Course Studio's own dll and editor files. `Courses\`, `Maps\`,
 +`CourseEditor\catalog.js`, `CourseEditor\assets\maps` and the previews are the person's data and stay
 +where they are; the loader and TechDiscMod are untouched. Uninstalling both mods removes the loader
-+last, and nothing deletes a folder by folder.
++last, and nothing deletes a folder by folder. The verb answers what the loader holds afterwards - the
++mods still registered on it and the plugin dlls still in its folder - in a dry run as well as in the
++real thing, so a `-DryRun` cannot promise a loader the real run then takes away.
 +
 +## Migrating an install made before the loader repo existed
 +
@@ -3415,10 +3506,10 @@ index 0000000..09c4b29
 +if (@($result.Missing).Count -gt 0) { exit 1 } else { exit 0 }
 diff --git a/vendor/mod-loader/ModLoader.ps1 b/vendor/mod-loader/ModLoader.ps1
 new file mode 100644
-index 0000000..50ca61f
+index 0000000..6d69815
 --- /dev/null
 +++ b/vendor/mod-loader/ModLoader.ps1
-@@ -0,0 +1,1204 @@
+@@ -0,0 +1,1238 @@
 +# ModLoader.ps1 - the loader a Disc Golf Masters mod loads through, and the record of the mods
 +# installed on it.
 +#
@@ -4321,8 +4412,9 @@ index 0000000..50ca61f
 +        Registry  = if ($unreg) { $unreg.Registry } else { $null }
 +        Remaining = if ($unreg) { @(Get-DgmRegistryMods $unreg.Registry) } else { @(Get-DgmRegistryMods $registry) }
 +    }
++    $ignored = @($files) + @($files | ForEach-Object { $_ + '.disabled' })
 +    $loaderGone = Remove-DgmLoader -LoaderRoot $LoaderRoot -GameDir $GameDir `
-+        -Registry $result.Registry -DryRun:$DryRun
++        -Registry $result.Registry -Ignoring $ignored -DryRun:$DryRun
 +    $result | Add-Member -NotePropertyName Loader -NotePropertyValue $loaderGone
 +    return $result
 +}
@@ -4335,11 +4427,19 @@ index 0000000..50ca61f
 +        [string]$LoaderRoot,
 +        [string]$GameDir = '',
 +        [hashtable]$Registry = $null,
++        # The files whatever asked for this removal is taking out itself - a mod's own plugin dll
++        # among them. A dry run deletes nothing, so without this the dll a mod's uninstall would
++        # remove is still counted as a plugin holding the loader, and the dry run answers the
++        # opposite question to the one the real run answers.
++        [string[]]$Ignoring = @(),
 +        [switch]$DryRun
 +    )
 +    if (-not $Registry) { $Registry = Get-DgmModRegistry $LoaderRoot }
 +    $mods = @(Get-DgmRegistryMods $Registry)
-+    $dlls = @(Get-DgmPluginDlls -LoaderRoot $LoaderRoot)
++    $skip = @($Ignoring | ForEach-Object { $_.ToLowerInvariant() })
++    $dlls = @(Get-DgmPluginDlls -LoaderRoot $LoaderRoot |
++              Where-Object { (-not ($skip -contains $_.Path.ToLowerInvariant())) -and
++                             (-not ($skip -contains ($_.Path + '.disabled').ToLowerInvariant())) })
 +    if (@($mods).Count -gt 0 -or @($dlls).Count -gt 0) {
 +        return [pscustomobject]@{
 +            Removed = $false
@@ -4376,10 +4476,29 @@ index 0000000..50ca61f
 +    }
 +    $actions += Remove-DgmEmptyDir -Path $LoaderRoot -DryRun:$DryRun
 +
++    # A loader install put its own winhttp.dll beside its own BepInEx: that file is this
++    # loader's half of the thing being taken out, and the folder sweep above does not reach a
++    # file at the root. The game folder's own shim is settled below, and only when the loader
++    # is the one that wrote it.
++    $rootShim = DgmPath $LoaderRoot 'winhttp.dll'
++    if (Test-Path -LiteralPath $rootShim -PathType Leaf) {
++        if ($GameDir -and ($GameDir.TrimEnd('\').ToLowerInvariant() -ne $LoaderRoot.TrimEnd('\').ToLowerInvariant())) {
++            $actions += Remove-DgmTrackedFile -Path $rootShim -DryRun:$DryRun
++        }
++    }
++
 +    if ($GameDir -and ($GameDir.TrimEnd('\').ToLowerInvariant() -ne $LoaderRoot.TrimEnd('\').ToLowerInvariant())) {
 +        $state = Get-DgmGameFolderState -GameDir $GameDir
 +        if ($state.IniPresent -and $state.IniIsOurs) {
 +            $actions += Remove-DgmTrackedFile -Path $state.IniPath -DryRun:$DryRun
++            # The copy of the ini this loader replaced when it took the game folder's file
++            # over. With the loader gone the game runs unmodded, and that copy is a file the
++            # loader made inside a folder Steam owns - so it goes with the ini, which is what
++            # leaves the game folder as Steam installed it.
++            $bak = $state.IniPath + '.loader-backup'
++            if (Test-Path -LiteralPath $bak -PathType Leaf) {
++                $actions += Remove-DgmTrackedFile -Path $bak -DryRun:$DryRun
++            }
 +        }
 +        if ($state.ShimPresent -and $state.LoaderIsOurs -and
 +            (($state.ShimClaim -eq 'ours') -or ($state.ShimClaim -eq 'ours-leftover'))) {
@@ -4388,11 +4507,17 @@ index 0000000..50ca61f
 +    }
 +
 +    $failed = @($actions | Where-Object { $_.Action -eq 'failed' })
++    # Mods and Dlls are answered here too, empty: a caller that asks "what still holds the loader"
++    # of a loader that went gets an empty list, not a missing property. A missing property reads as
++    # @($null) - one item, of no name - and the caller printing the names of what remains then binds
++    # a null to a path.
 +    return [pscustomobject]@{
 +        Removed = (@($failed).Count -eq 0)
 +        Reason  = $(if (@($failed).Count -gt 0) { 'a file would not delete' } else { 'nothing loads here any more' })
 +        Actions = $actions
 +        Failed  = $failed
++        Mods    = @()
++        Dlls    = @()
 +    }
 +}
 +
@@ -4625,7 +4750,7 @@ index 0000000..50ca61f
 +}
 diff --git a/vendor/mod-loader/check-loader-sync.ps1 b/vendor/mod-loader/check-loader-sync.ps1
 new file mode 100644
-index 0000000..7a64c1c
+index 0000000..d82cc64
 --- /dev/null
 +++ b/vendor/mod-loader/check-loader-sync.ps1
 @@ -0,0 +1,95 @@
@@ -4717,7 +4842,7 @@ index 0000000..7a64c1c
 +    $upstream = Join-Path $checkout $source
 +    Check 'and the loader repo holds that file' (Test-Path -LiteralPath $upstream)
 +    if (Test-Path -LiteralPath $upstream) {
-+        Check 'and the pinned copy is the loader repo'"'"'s current file' ((Get-Sha256 $upstream) -eq (Get-Sha256 $lib))
++        Check 'and the pinned copy is the loader repo current file' ((Get-Sha256 $upstream) -eq (Get-Sha256 $lib))
 +    }
 +}
 +
@@ -4726,7 +4851,7 @@ index 0000000..7a64c1c
 +if ($script:fail -gt 0) { exit 1 } else { exit 0 }
 diff --git a/vendor/mod-loader/pin.json b/vendor/mod-loader/pin.json
 new file mode 100644
-index 0000000..c2396fb
+index 0000000..230c265
 --- /dev/null
 +++ b/vendor/mod-loader/pin.json
 @@ -0,0 +1,8 @@
@@ -4734,7 +4859,7 @@ index 0000000..c2396fb
 +    "loaderRepo":  "DiscGolfMasters_ModLoader",
 +    "version":  "1.0.0",
 +    "sourcePath":  "loader/ModLoader.ps1",
-+    "sha256":  "cc3efde508b5f1d89cb48dc85ebd6783eca6253cd4f7644ca2820ec30b399610",
++    "sha256":  "c298db7cef510202a36f093e1438216eb5cee8afc945d8253cf467b68d09e6b4",
 +    "pinnedAt":  "2026-12-11",
 +    "checkoutFile":  "loader-repo.txt"
 +}
