@@ -98,7 +98,9 @@ function Resolve-Game {
 }
 
 function Show-Actions($Result) {
-    foreach ($a in @($Result.Actions)) {
+    # 'kept' is said after the actions, with the reason the caller gives it: printing it here too
+    # said the same file twice, and an uninstall's reader could not count what actually stayed.
+    foreach ($a in @(@($Result.Actions) | Where-Object { $_.Action -ne 'kept' })) {
         Write-Host ('  {0,-10} {1}{2}' -f $a.Action, $a.Path, $(if ($a.Reason) { " ($($a.Reason))" } else { '' }))
     }
 }
@@ -181,8 +183,13 @@ switch ($Verb.ToLowerInvariant()) {
         }
 
         # the loader first: whichever mod installs first owns bringing it, and the ini it writes
-        # carries enabled = true and ignore_disable_switch = true
-        Install-DgmLoader -GameDir $game -LoaderRoot $root -SourceDir $SourceDir -BroughtInBy $modName `
+        # carries enabled = true and ignore_disable_switch = true. The package is handed over only
+        # when there is no loader yet - a mod installing onto a loader that exists copies its own
+        # plugin and nothing else, and this repo's folder is not a loader package: passing it there
+        # made the loader look for winhttp.dll in this checkout and refuse an install that had
+        # nothing to copy.
+        $loaderPackage = if (-not (Test-DgmLoaderRoot $root)) { $SourceDir } else { '' }
+        Install-DgmLoader -GameDir $game -LoaderRoot $root -SourceDir $loaderPackage -BroughtInBy $modName `
             -ModulePath $module | Out-Host
 
         New-Item -ItemType Directory -Force -Path $pluginDir | Out-Null
@@ -260,9 +267,20 @@ switch ($Verb.ToLowerInvariant()) {
         $root = Resolve-DgmLoaderRoot -GameDir $game -Requested $LoaderRoot
         Assert-Loader $root
         Assert-Mod $root $Mod
+        # Read before the removal: a real uninstall unregisters the mod, so the record is gone by the
+        # time the answer is printed, and reading it afterwards would throw or describe the wrong run.
+        $record = Get-DgmRegistryMod (Get-DgmModRegistry $root) $Mod
+        $keepList = @($(if ($record.Contains('keep')) { @($record['keep']) } else { @() }))
         $result = Remove-DgmModInstall -LoaderRoot $root -ModId $Mod -GameDir $game -DryRun:$DryRun
         Show-Actions $result
         foreach ($k in @($result.Kept)) { Write-Host ("  kept     {0}{1}" -f $k.Path, $(if ($k.Reason) { " ($($k.Reason))" } else { '' })) }
+        # What this mod's own record says is not its files, where those files still are: the courses,
+        # imported maps and editor a person made. A path that is gone is not named - saying it stayed
+        # would be a story about a file that does not exist.
+        $stayed = @(@($keepList) | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
+        if (@($stayed).Count -gt 0) {
+            Write-Host ('  not this mod''s files: ' + ($stayed -join '; '))
+        }
         # The loader's own answer about itself, said the same way in a dry run and in the real
         # thing: what is still registered on it and what plugin dll is still in its folder. A dry
         # run that promised a loader the real run then removes would be the sort of lie that leaves
