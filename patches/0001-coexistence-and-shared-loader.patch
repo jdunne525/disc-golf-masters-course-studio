@@ -1,7 +1,7 @@
 From 1ee6b82957b0ea824962736232ae8daec92cbce1 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 14:49:42 -0600
-Subject: [PATCH 01/12] Take the plugin out of the game's disc and throw
+Subject: [PATCH 01/13] Take the plugin out of the game's disc and throw
  lifecycle, and build against this build's interop
 
 Both mods loaded through one BepInEx and a thrown disc never landed: ImportedMapWaterCheckPatch was
@@ -2387,7 +2387,7 @@ index 0000000..97676bd
 From af08137dbdc70ce1e89580b62ccf902a7b114265 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 14:50:22 -0600
-Subject: [PATCH 02/12] Load through the shared Disc Golf Masters mod loader,
+Subject: [PATCH 02/13] Load through the shared Disc Golf Masters mod loader,
  and register what is installed on it
 
 The loader is its own repo (DiscGolfMasters_ModLoader) and owns the game folder's doorstop_config.ini
@@ -4842,7 +4842,7 @@ index 0000000..16598ca
 From 3db37856bfbc2f64926c781d07024aa196c4d96e Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 15:30:52 -0600
-Subject: [PATCH 03/12] Re-pin the loader copy: its plugin dlls now carry a
+Subject: [PATCH 03/13] Re-pin the loader copy: its plugin dlls now carry a
  name and a version
 
 Tools\Loader.ps1 prints the plugin dlls on the loader with $_.Name and $_.Version, and the pinned
@@ -4975,7 +4975,7 @@ index 16598ca..c2396fb 100644
 From 0121b36fea51715f86ea051d863bd230218a42d6 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 23:37:53 -0600
-Subject: [PATCH 04/12] Register an imported course whose layout list arrives
+Subject: [PATCH 04/13] Register an imported course whose layout list arrives
  while the selector is set up
 
 The offline selector holds a loading gate: Awake opens it, the list's height has to
@@ -5063,7 +5063,7 @@ index 8580b9c..dfa4c9c 100644
 From 9d68ac7242a29c9f4cc3f2e64af799c9f4dc73ed Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 00:08:53 -0600
-Subject: [PATCH 05/12] X0.(main).31 Hash the built plugin with the algorithm
+Subject: [PATCH 05/13] X0.(main).31 Hash the built plugin with the algorithm
  type's own Create
 
 build.ps1 carries a Get-FileHash shim for a Windows PowerShell without Get-FileHash,
@@ -5105,7 +5105,7 @@ index 17012a6..76e9073 100644
 From d9481e5970588795d81de2450a0573027d0b26ba Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 00:09:40 -0600
-Subject: [PATCH 06/12] X0.(main).32 Re-pin the loader copy, and say what a
+Subject: [PATCH 06/13] X0.(main).32 Re-pin the loader copy, and say what a
  loader holds after an uninstall
 
 The loader library gained the last-mod removal: the last mod off a loader takes the
@@ -5297,7 +5297,7 @@ index c2396fb..230c265 100644
 From 7f106f1083a950e5723307d52c4ded21d4cbbf40 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 01:06:55 -0600
-Subject: [PATCH 07/12] X0.(main).34 Install onto a loader that exists hands
+Subject: [PATCH 07/13] X0.(main).34 Install onto a loader that exists hands
  over no loader package
 
 Tools/Loader.ps1 defaulted -SourceDir to this repo's folder and passed it to the
@@ -5372,7 +5372,7 @@ index 86a6532..31f2972 100644
 From 142108a0d8b37a137d367b9658c0f1ddfd15ea35 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 03:15:27 -0600
-Subject: [PATCH 08/12] X0.(main).36 Name the hash shim's algorithm object so
+Subject: [PATCH 08/13] X0.(main).36 Name the hash shim's algorithm object so
  it is not the parameter
 
 The first fix to this shim named its algorithm object $algorithm, and PowerShell names are
@@ -5507,7 +5507,7 @@ index 230c265..063ba58 100644
 From e981f8598cd6507767a6d4af27c976363861ab36 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 05:05:28 -0600
-Subject: [PATCH 09/12] X0.(main).37 one dll per mod, and the loader's answer
+Subject: [PATCH 09/13] X0.(main).37 one dll per mod, and the loader's answer
  said as lines
 
 An install over a Course Studio that is switched off copied the dll to its live name while the
@@ -5769,7 +5769,7 @@ index 063ba58..55fa83a 100644
 From f39a662164630279280d76ccf46b14891eccf5b8 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 06:16:20 -0600
-Subject: [PATCH 10/12] X0.(main).39 A build records what it installed, on the
+Subject: [PATCH 10/13] X0.(main).39 A build records what it installed, on the
  loader it installed into
 
 build.ps1 copies the plugin straight into the plugin folder, which left the
@@ -6004,7 +6004,7 @@ index 55fa83a..81c7168 100644
 From 8e692076dbd16bc5b3340ce707af84b6fb2ca38f Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 11:26:54 -0600
-Subject: [PATCH 11/12] X0.(main).41 Install brings the loader from the loader
+Subject: [PATCH 11/13] X0.(main).41 Install brings the loader from the loader
  repo's package, and a build in a folder of its own registers on the loader
 
 _Branch:main
@@ -6351,7 +6351,7 @@ index 81c7168..c5ca54d 100644
 From c242829d30e6ae60c3eb2ee953407fbcc5795e2e Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 11:27:10 -0600
-Subject: [PATCH 12/12] X0.(main).42 One Get-FileHash for the tools that need
+Subject: [PATCH 12/13] X0.(main).42 One Get-FileHash for the tools that need
  it, and setup hands the BepInEx it brings to the mod loader
 
 _Branch:main
@@ -6673,6 +6673,164 @@ index 82e6850..6575ffb 100644
  
  function Find-SteamGame {
      $steam = (Get-ItemProperty -Path 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
+-- 
+2.55.0.windows.3
+
+
+From 309ecf007268f6a3d25d9cf5b1d6791a0ac38e10 Mon Sep 17 00:00:00 2001
+From: jdunne <jdunne525@hotmail.com>
+Date: Sat, 12 Dec 2026 14:03:25 -0600
+Subject: [PATCH 13/13] X0.(main).44 The version the loader records is this
+ plugin's release version, from Plugin.cs, on both install paths
+
+_Branch:main
+---
+ Tools/Loader.ps1                | 11 +++++++++
+ build.ps1                       | 12 ++++++---
+ vendor/mod-loader/ModLoader.ps1 | 43 ++++++++++++++++++++++++++++++++-
+ vendor/mod-loader/pin.json      |  2 +-
+ 4 files changed, 63 insertions(+), 5 deletions(-)
+
+diff --git a/Tools/Loader.ps1 b/Tools/Loader.ps1
+index 114ab18..bbe455b 100644
+--- a/Tools/Loader.ps1
++++ b/Tools/Loader.ps1
+@@ -253,6 +253,17 @@ switch ($Verb.ToLowerInvariant()) {
+                 $Version = [string]((Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).pluginVersion)
+             }
+         }
++        if (-not $Version) {
++            # the version this plugin is released under, read from the same Plugin.cs the release
++            # packager reads: a player sees this in the loader's status, and an assembly stamp of
++            # 1.0.0+<commit> says nothing about which Course Studio is installed
++            $pluginSource = Join-Path $repoRoot 'Plugin.cs'
++            if (Test-Path -LiteralPath $pluginSource -PathType Leaf) {
++                $found = Select-String -LiteralPath $pluginSource -Pattern 'PluginVersion\s*=\s*"([^"]+)"' |
++                         Select-Object -First 1
++                if ($found) { $Version = $found.Matches[0].Groups[1].Value }
++            }
++        }
+         if (-not $Version) { $Version = (Get-DgmPluginDlls -LoaderRoot $root | Where-Object { $_.Name -eq $pluginDllName }).Version }
+ 
+         $recordFile = if ($SkipRecord) { '' } else { Join-Path $repoRoot 'game-root.txt' }
+diff --git a/build.ps1 b/build.ps1
+index dc03a0d..6819ab7 100644
+--- a/build.ps1
++++ b/build.ps1
+@@ -180,9 +180,15 @@ if (Test-Path -LiteralPath $loaderModule -PathType Leaf) {
+                 }
+             }
+             if ($recordedGame) {
+-                # the version the dll carries, or what this plugin's own file in that folder already
+-                # said, which is how the record keeps its version when a build stamps none
+-                $builtVersion = [string](Get-Item -LiteralPath $builtDll).VersionInfo.FileVersion
++                # the version the plugin is released under, read from the same Plugin.cs the release
++                # packager reads: a player sees this line in the loader's status, and an assembly's
++                # default file version of 1.0.0.0 says nothing about which Course Studio is installed.
++                $pluginVersionSource = Join-Path $PSScriptRoot 'Plugin.cs'
++                $versionMatch = if (Test-Path -LiteralPath $pluginVersionSource -PathType Leaf) {
++                    Select-String -LiteralPath $pluginVersionSource -Pattern 'PluginVersion\s*=\s*"([^"]+)"' | Select-Object -First 1
++                } else { $null }
++                $builtVersion = if ($versionMatch) { $versionMatch.Matches[0].Groups[1].Value }
++                                 else { [string](Get-Item -LiteralPath $builtDll).VersionInfo.FileVersion }
+                 if ([string]::IsNullOrWhiteSpace($builtVersion)) {
+                     $builtVersion = [string](Get-DgmPluginDlls -LoaderRoot $loaderRoot | Where-Object { $_.Name -eq 'CustomCourseLoader.dll' }).Version
+                 }
+diff --git a/vendor/mod-loader/ModLoader.ps1 b/vendor/mod-loader/ModLoader.ps1
+index b4b77b4..bf467c8 100644
+--- a/vendor/mod-loader/ModLoader.ps1
++++ b/vendor/mod-loader/ModLoader.ps1
+@@ -551,6 +551,9 @@ function Copy-DgmLoaderPackage {
+         [string]$From,
+         [string]$To,
+         [string]$ModulePath = '',
++        # the doorstop shim, from a folder other than $From: an external loader's own copy of the
++        # shim can be missing while the game folder carries one, and a package needs that file
++        [string]$Shim = '',
+         [switch]$DryRun
+     )
+     $From = Resolve-DgmFullPath $From
+@@ -561,7 +564,11 @@ function Copy-DgmLoaderPackage {
+     $runtimeSrc = if (Test-Path -LiteralPath (DgmPath $From $RuntimeCoreLibTail)) { DgmPath $From 'dotnet' }
+                   elseif (Test-Path -LiteralPath (DgmPath $From 'dotnet\dotnet\System.Private.CoreLib.dll')) { DgmPath $From 'dotnet\dotnet' }
+                   else { '' }
+-    $shimSrc = if (Test-Path -LiteralPath (DgmPath $From $ShimName)) { DgmPath $From $ShimName } else { '' }
++    $shimSrc = if ($Shim -and (Test-Path -LiteralPath $Shim -PathType Leaf)) { (Resolve-DgmFullPath $Shim) }
++               elseif (Test-Path -LiteralPath (DgmPath $From $ShimName)) { DgmPath $From $ShimName } else { '' }
++    if ($Shim -and -not (Test-Path -LiteralPath $Shim -PathType Leaf)) {
++        throw "-Shim names no doorstop shim to stage: $Shim"
++    }
+     if (-not $coreSrc) { throw "$From has no ${CoreDllTail}: it is neither a loader root nor a loader package." }
+     if (-not $runtimeSrc) { throw "$From has no ${RuntimeCoreLibTail}: the .NET coreclr that starts the game's domain is not in it." }
+     $actions = @()
+@@ -996,6 +1003,22 @@ function Test-DgmProtectedFile([string]$Path) {
+     return $false
+ }
+ 
++# Whether a file under the loader is one the loader never shipped: a plugin's config in
++# BepInEx\config, or any log. BepInEx writes the config folder and its log when the game runs, and
++# a mod's own uninstall keeps its config and its log so that a reinstall comes back to the settings
++# the player left - including the play token, which is pasted once. If the loader's own removal
++# deleted them, uninstalling both mods would cost that token and the fix would be invisible until
++# someone reinstalled. The loader takes the runtime it installed and the folders that end up empty;
++# it does not answer for a mod's settings.
++function Test-DgmNotLoaderFile([string]$Path) {
++    if ([string]::IsNullOrEmpty($Path)) { return $false }
++    $full = try { [System.IO.Path]::GetFullPath($Path) } catch { return $true }
++    foreach ($part in $full.Split([char]92)) {
++        if ($part -ieq 'config') { return $true }
++    }
++    return $full.EndsWith('.log', [System.StringComparison]::OrdinalIgnoreCase)
++}
++
+ # Delete one file, reporting what happened rather than assuming it. A file another process holds,
+ # or a file that is not there, is said by name; the record of what remains is what the next run
+ # finishes.
+@@ -1150,6 +1173,10 @@ function Remove-DgmLoader {
+                 $actions += @{ Action = 'kept'; Path = $file.FullName; Reason = 'player data' }
+                 continue
+             }
++            if (Test-DgmNotLoaderFile $file.FullName) {
++                $actions += @{ Action = 'kept'; Path = $file.FullName; Reason = 'a mod''s settings, not the loader''s' }
++                continue
++            }
+             $actions += Remove-DgmTrackedFile -Path $file.FullName -DryRun:$DryRun
+         }
+         # deepest folders first, so a plugin's folder goes when it is empty and its parent can go
+@@ -1383,6 +1410,20 @@ function Initialize-DgmLoaderAdoption {
+                     else { 'adopted from an install made before the mod loader repo existed' }) `
+             -SourceShim $SourceShim -DryRun:$DryRun
+     }
++    # An external loader keeps its own copy of the shim beside its BepInEx, the same rule install
++    # keeps: it is what a later install or a re-adopt has to put back in the game folder when Steam's
++    # verify replaced the game's own winhttp.dll. An adopt that only rewrote the ini left an adopted
++    # loader without it, and the mod's setup program then had no shim to carry.
++    $rootShim = DgmPath $root $ShimName
++    if (($root -ne $GameDir) -and (-not (Test-Path -LiteralPath $rootShim -PathType Leaf))) {
++        $rootShimSource = if ($SourceShim -and (Test-Path -LiteralPath $SourceShim -PathType Leaf)) { $SourceShim }
++                         elseif (Test-Path -LiteralPath (DgmPath $GameDir $ShimName) -PathType Leaf) { DgmPath $GameDir $ShimName }
++                         else { '' }
++        if ($rootShimSource) {
++            if (-not $DryRun) { Copy-Item -LiteralPath $rootShimSource -Destination $rootShim -Force }
++            $switch = @($switch) + @{ Action = 'copy-loader-shim'; Path = $rootShim; Source = $rootShimSource }
++        }
++    }
+     return [pscustomobject]@{
+         LoaderRoot = $root
+         Added      = $added
+diff --git a/vendor/mod-loader/pin.json b/vendor/mod-loader/pin.json
+index c5ca54d..5f8b33c 100644
+--- a/vendor/mod-loader/pin.json
++++ b/vendor/mod-loader/pin.json
+@@ -2,7 +2,7 @@
+     "loaderRepo":  "DiscGolfMasters_ModLoader",
+     "version":  "1.0.0",
+     "sourcePath":  "loader/ModLoader.ps1",
+-    "sha256":  "e7edd709167074dcd9d62e4a8fb198cda3ec1dfccb7ad69d899802b28538fec9",
++    "sha256":  "ff4e62553126e459d6b4af11ea6d5a5b5c8e9ccadb461018084357c583cb7e0a",
+     "pinnedAt":  "2026-12-12",
+     "checkoutFile":  "loader-repo.txt"
+ }
 -- 
 2.55.0.windows.3
 

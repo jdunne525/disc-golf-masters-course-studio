@@ -2304,10 +2304,10 @@ index 4960358..438aab6 100644
  $manifestPath = Join-Path $packageRoot 'manifest.json'
 diff --git a/Tools/Loader.ps1 b/Tools/Loader.ps1
 new file mode 100644
-index 0000000..114ab18
+index 0000000..bbe455b
 --- /dev/null
 +++ b/Tools/Loader.ps1
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,409 @@
 +# Loader.ps1 - Course Studio's side of the shared Disc Golf Masters mod loader.
 +#
 +#   powershell -File Tools\Loader.ps1 status
@@ -2561,6 +2561,17 @@ index 0000000..114ab18
 +            $manifest = Join-Path $SourceDir 'package-manifest.json'
 +            if (Test-Path -LiteralPath $manifest -PathType Leaf) {
 +                $Version = [string]((Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).pluginVersion)
++            }
++        }
++        if (-not $Version) {
++            # the version this plugin is released under, read from the same Plugin.cs the release
++            # packager reads: a player sees this in the loader's status, and an assembly stamp of
++            # 1.0.0+<commit> says nothing about which Course Studio is installed
++            $pluginSource = Join-Path $repoRoot 'Plugin.cs'
++            if (Test-Path -LiteralPath $pluginSource -PathType Leaf) {
++                $found = Select-String -LiteralPath $pluginSource -Pattern 'PluginVersion\s*=\s*"([^"]+)"' |
++                         Select-Object -First 1
++                if ($found) { $Version = $found.Matches[0].Groups[1].Value }
 +            }
 +        }
 +        if (-not $Version) { $Version = (Get-DgmPluginDlls -LoaderRoot $root | Where-Object { $_.Name -eq $pluginDllName }).Version }
@@ -3407,7 +3418,7 @@ index 82e6850..6575ffb 100644
  function Find-SteamGame {
      $steam = (Get-ItemProperty -Path 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
 diff --git a/build.ps1 b/build.ps1
-index 3443edd..dc03a0d 100644
+index 3443edd..6819ab7 100644
 --- a/build.ps1
 +++ b/build.ps1
 @@ -1,9 +1,37 @@
@@ -3464,7 +3475,7 @@ index 3443edd..dc03a0d 100644
  $deferredInstall = $false
  try {
      Copy-Item -LiteralPath $builtDll -Destination $installedDll -Force -ErrorAction Stop
-@@ -91,3 +127,89 @@ Write-Host "Installed CustomCourseLoader and Course Editor to $pluginDir"
+@@ -91,3 +127,95 @@ Write-Host "Installed CustomCourseLoader and Course Editor to $pluginDir"
  if ($deferredInstall) {
      Write-Host "The game can keep running; the updated loader DLL will be installed after it releases the file."
  }
@@ -3521,9 +3532,15 @@ index 3443edd..dc03a0d 100644
 +                }
 +            }
 +            if ($recordedGame) {
-+                # the version the dll carries, or what this plugin's own file in that folder already
-+                # said, which is how the record keeps its version when a build stamps none
-+                $builtVersion = [string](Get-Item -LiteralPath $builtDll).VersionInfo.FileVersion
++                # the version the plugin is released under, read from the same Plugin.cs the release
++                # packager reads: a player sees this line in the loader's status, and an assembly's
++                # default file version of 1.0.0.0 says nothing about which Course Studio is installed.
++                $pluginVersionSource = Join-Path $PSScriptRoot 'Plugin.cs'
++                $versionMatch = if (Test-Path -LiteralPath $pluginVersionSource -PathType Leaf) {
++                    Select-String -LiteralPath $pluginVersionSource -Pattern 'PluginVersion\s*=\s*"([^"]+)"' | Select-Object -First 1
++                } else { $null }
++                $builtVersion = if ($versionMatch) { $versionMatch.Matches[0].Groups[1].Value }
++                                 else { [string](Get-Item -LiteralPath $builtDll).VersionInfo.FileVersion }
 +                if ([string]::IsNullOrWhiteSpace($builtVersion)) {
 +                    $builtVersion = [string](Get-DgmPluginDlls -LoaderRoot $loaderRoot | Where-Object { $_.Name -eq 'CustomCourseLoader.dll' }).Version
 +                }
@@ -3985,10 +4002,10 @@ index 0000000..09c4b29
 +if (@($result.Missing).Count -gt 0) { exit 1 } else { exit 0 }
 diff --git a/vendor/mod-loader/ModLoader.ps1 b/vendor/mod-loader/ModLoader.ps1
 new file mode 100644
-index 0000000..b4b77b4
+index 0000000..bf467c8
 --- /dev/null
 +++ b/vendor/mod-loader/ModLoader.ps1
-@@ -0,0 +1,1459 @@
+@@ -0,0 +1,1500 @@
 +# ModLoader.ps1 - the loader a Disc Golf Masters mod loads through, and the record of the mods
 +# installed on it.
 +#
@@ -4542,6 +4559,9 @@ index 0000000..b4b77b4
 +        [string]$From,
 +        [string]$To,
 +        [string]$ModulePath = '',
++        # the doorstop shim, from a folder other than $From: an external loader's own copy of the
++        # shim can be missing while the game folder carries one, and a package needs that file
++        [string]$Shim = '',
 +        [switch]$DryRun
 +    )
 +    $From = Resolve-DgmFullPath $From
@@ -4552,7 +4572,11 @@ index 0000000..b4b77b4
 +    $runtimeSrc = if (Test-Path -LiteralPath (DgmPath $From $RuntimeCoreLibTail)) { DgmPath $From 'dotnet' }
 +                  elseif (Test-Path -LiteralPath (DgmPath $From 'dotnet\dotnet\System.Private.CoreLib.dll')) { DgmPath $From 'dotnet\dotnet' }
 +                  else { '' }
-+    $shimSrc = if (Test-Path -LiteralPath (DgmPath $From $ShimName)) { DgmPath $From $ShimName } else { '' }
++    $shimSrc = if ($Shim -and (Test-Path -LiteralPath $Shim -PathType Leaf)) { (Resolve-DgmFullPath $Shim) }
++               elseif (Test-Path -LiteralPath (DgmPath $From $ShimName)) { DgmPath $From $ShimName } else { '' }
++    if ($Shim -and -not (Test-Path -LiteralPath $Shim -PathType Leaf)) {
++        throw "-Shim names no doorstop shim to stage: $Shim"
++    }
 +    if (-not $coreSrc) { throw "$From has no ${CoreDllTail}: it is neither a loader root nor a loader package." }
 +    if (-not $runtimeSrc) { throw "$From has no ${RuntimeCoreLibTail}: the .NET coreclr that starts the game's domain is not in it." }
 +    $actions = @()
@@ -4987,6 +5011,22 @@ index 0000000..b4b77b4
 +    return $false
 +}
 +
++# Whether a file under the loader is one the loader never shipped: a plugin's config in
++# BepInEx\config, or any log. BepInEx writes the config folder and its log when the game runs, and
++# a mod's own uninstall keeps its config and its log so that a reinstall comes back to the settings
++# the player left - including the play token, which is pasted once. If the loader's own removal
++# deleted them, uninstalling both mods would cost that token and the fix would be invisible until
++# someone reinstalled. The loader takes the runtime it installed and the folders that end up empty;
++# it does not answer for a mod's settings.
++function Test-DgmNotLoaderFile([string]$Path) {
++    if ([string]::IsNullOrEmpty($Path)) { return $false }
++    $full = try { [System.IO.Path]::GetFullPath($Path) } catch { return $true }
++    foreach ($part in $full.Split([char]92)) {
++        if ($part -ieq 'config') { return $true }
++    }
++    return $full.EndsWith('.log', [System.StringComparison]::OrdinalIgnoreCase)
++}
++
 +# Delete one file, reporting what happened rather than assuming it. A file another process holds,
 +# or a file that is not there, is said by name; the record of what remains is what the next run
 +# finishes.
@@ -5139,6 +5179,10 @@ index 0000000..b4b77b4
 +        foreach ($file in @(Get-ChildItem -LiteralPath $dir -File -Recurse -Force -ErrorAction SilentlyContinue)) {
 +            if (Test-DgmProtectedFile $file.FullName) {
 +                $actions += @{ Action = 'kept'; Path = $file.FullName; Reason = 'player data' }
++                continue
++            }
++            if (Test-DgmNotLoaderFile $file.FullName) {
++                $actions += @{ Action = 'kept'; Path = $file.FullName; Reason = 'a mod''s settings, not the loader''s' }
 +                continue
 +            }
 +            $actions += Remove-DgmTrackedFile -Path $file.FullName -DryRun:$DryRun
@@ -5374,6 +5418,20 @@ index 0000000..b4b77b4
 +                    else { 'adopted from an install made before the mod loader repo existed' }) `
 +            -SourceShim $SourceShim -DryRun:$DryRun
 +    }
++    # An external loader keeps its own copy of the shim beside its BepInEx, the same rule install
++    # keeps: it is what a later install or a re-adopt has to put back in the game folder when Steam's
++    # verify replaced the game's own winhttp.dll. An adopt that only rewrote the ini left an adopted
++    # loader without it, and the mod's setup program then had no shim to carry.
++    $rootShim = DgmPath $root $ShimName
++    if (($root -ne $GameDir) -and (-not (Test-Path -LiteralPath $rootShim -PathType Leaf))) {
++        $rootShimSource = if ($SourceShim -and (Test-Path -LiteralPath $SourceShim -PathType Leaf)) { $SourceShim }
++                         elseif (Test-Path -LiteralPath (DgmPath $GameDir $ShimName) -PathType Leaf) { DgmPath $GameDir $ShimName }
++                         else { '' }
++        if ($rootShimSource) {
++            if (-not $DryRun) { Copy-Item -LiteralPath $rootShimSource -Destination $rootShim -Force }
++            $switch = @($switch) + @{ Action = 'copy-loader-shim'; Path = $rootShim; Source = $rootShimSource }
++        }
++    }
 +    return [pscustomobject]@{
 +        LoaderRoot = $root
 +        Added      = $added
@@ -5551,7 +5609,7 @@ index 0000000..d82cc64
 +if ($script:fail -gt 0) { exit 1 } else { exit 0 }
 diff --git a/vendor/mod-loader/pin.json b/vendor/mod-loader/pin.json
 new file mode 100644
-index 0000000..c5ca54d
+index 0000000..5f8b33c
 --- /dev/null
 +++ b/vendor/mod-loader/pin.json
 @@ -0,0 +1,8 @@
@@ -5559,7 +5617,7 @@ index 0000000..c5ca54d
 +    "loaderRepo":  "DiscGolfMasters_ModLoader",
 +    "version":  "1.0.0",
 +    "sourcePath":  "loader/ModLoader.ps1",
-+    "sha256":  "e7edd709167074dcd9d62e4a8fb198cda3ec1dfccb7ad69d899802b28538fec9",
++    "sha256":  "ff4e62553126e459d6b4af11ea6d5a5b5c8e9ccadb461018084357c583cb7e0a",
 +    "pinnedAt":  "2026-12-12",
 +    "checkoutFile":  "loader-repo.txt"
 +}
