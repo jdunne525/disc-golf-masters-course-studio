@@ -11,6 +11,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); the shim
+# is one definition for every tool here, and it defines itself only when the cmdlet is absent.
+$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
+    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if ($hashShim) { . $hashShim }
 $pluginRoot = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $PluginDirectory).Path).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
 $coursesRoot = [IO.Path]::GetFullPath((Join-Path $pluginRoot 'Courses')).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
 $courseFullPath = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $CoursePath).Path)

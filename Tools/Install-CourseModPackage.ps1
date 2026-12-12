@@ -6,6 +6,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $packageRoot = [IO.Path]::GetFullPath($PSScriptRoot)
+# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); in the
+# repo the shim sits beside this script, and in an extracted course package it is simply absent.
+$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
+    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if ($hashShim) { . $hashShim }
 $gameRootFull = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $GameRoot).Path).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
 $pluginRoot = [IO.Path]::GetFullPath((Join-Path $gameRootFull 'BepInEx\plugins\CustomCourseLoader')).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
 $manifestPath = Join-Path $packageRoot 'manifest.json'

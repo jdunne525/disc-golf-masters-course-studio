@@ -9,6 +9,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them). In the
+# repo the shim sits under Tools; in an extracted release package it is absent and the machine's own
+# cmdlet is what runs, so this is looked for rather than required.
+$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
+    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if ($hashShim) { . $hashShim }
 if ([string]::IsNullOrWhiteSpace($PackageRoot)) { $PackageRoot = $PSScriptRoot }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $bepUrl = 'https://builds.bepinex.dev/projects/bepinex_be/791/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.791%2Bb782da4.zip'
@@ -112,8 +118,11 @@ try {
     # another framework and is refused rather than overwritten.
     $loaderModule = Join-Path $PackageRoot 'vendor\mod-loader\ModLoader.ps1'
     $loaderRoot = $null
+    $loaderLoaded = $false
+    $broughtBepInEx = $false
     if (Test-Path -LiteralPath $loaderModule -PathType Leaf) {
         . $loaderModule
+        $loaderLoaded = $true
         $loaderState = Get-DgmGameFolderState -GameDir $GameRoot
         if ($loaderState.IniOwnership -eq 'foreign') {
             throw "doorstop_config.ini carries a marker the Disc Golf Masters mod loader does not know, so it belongs to another mod framework. Course Studio will not overwrite it; no loader files were changed."
@@ -134,6 +143,7 @@ try {
     if ($hasCore -xor $hasIl2cpp) { throw 'An incomplete BepInEx installation was found. Please repair it before running setup.' }
     if (-not $hasCore -and $bepInExRoot -ine (Join-Path $GameRoot 'BepInEx')) { throw "Doorstop points to a missing external BepInEx installation at $bepInExRoot. Repair that mod's loader first. No loader files were changed." }
     if (-not $hasCore -and -not $loaderRoot) {
+        $broughtBepInEx = $true
         $archive = Join-Path $temp 'bepinex.zip'
         Get-VerifiedFile $BepInExArchive $bepUrl $archive $bepHash 'BepInEx'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -194,6 +204,19 @@ try {
         $studioVersion = [string]((Get-Content -LiteralPath $packageManifest -Raw | ConvertFrom-Json).pluginVersion)
     }
     & (Join-Path $PackageRoot 'Install-CourseStudio.ps1') -GameRoot $GameRoot -BepInExRoot $bepInExRoot -AllowDraft:$AllowDraft
+    # This setup put BepInEx into the game folder itself, so this folder is now a loader. The mod
+    # loader owns those two game-folder files, and the ini it writes says enabled = true and
+    # ignore_disable_switch = true - a DOORSTOP_DISABLE inherited from Steam would otherwise start
+    # no loader and the plugin would never load. Adoption is the loader's own verb: it registers
+    # every plugin found here and marks the ini as the loader's, copying and deleting nothing.
+    if (-not $loaderRoot -and $loaderLoaded -and $broughtBepInEx -and (Test-Path -LiteralPath $il2cpp -PathType Leaf)) {
+        $adoption = Initialize-DgmLoaderAdoption -GameDir $GameRoot -LoaderRoot $GameRoot -BroughtInBy 'Course Studio'
+        $switchActions = @(Write-DgmLoaderSwitch -GameDir $GameRoot -LoaderRoot $GameRoot `
+            -SourceShim (Join-Path $GameRoot 'winhttp.dll') -BroughtInBy 'Course Studio')
+        foreach ($action in $switchActions) { Write-Host "  $($action.Action): $($action.Path)" }
+        $loaderRoot = $GameRoot
+        Write-Host "Course Studio brought the mod loader in at $GameRoot; its ini carries enabled = true and ignore_disable_switch = true."
+    }
     if ($loaderRoot) {
         $pluginDll = Join-Path $bepInExRoot 'plugins\CustomCourseLoader\CustomCourseLoader.dll'
         $pluginFolder = Split-Path -Parent $pluginDll

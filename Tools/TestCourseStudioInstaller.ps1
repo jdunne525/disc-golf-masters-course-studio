@@ -2,6 +2,11 @@
 param([string]$ArchivePath)
 
 $ErrorActionPreference = 'Stop'
+# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); the shim
+# is one definition for every tool here, and it defines itself only when the cmdlet is absent.
+$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
+    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if ($hashShim) { . $hashShim }
 $projectRoot = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $buildDll = Join-Path $projectRoot 'bin\Release\net6.0\CustomCourseLoader.dll'
 $installerSource = Join-Path $projectRoot 'Install-CourseStudio.ps1'
