@@ -86,7 +86,7 @@ if (-not $checkout -or -not (Test-Path -LiteralPath $checkout)) {
     $upstream = Join-Path $checkout $source
     Check 'and the loader repo holds that file' (Test-Path -LiteralPath $upstream)
     if (Test-Path -LiteralPath $upstream) {
-        Check 'and the pinned copy is the loader repo'"'"'s current file' ((Get-Sha256 $upstream) -eq (Get-Sha256 $lib))
+        Check 'and the pinned copy is the loader repo current file' ((Get-Sha256 $upstream) -eq (Get-Sha256 $lib))
     }
 }
 

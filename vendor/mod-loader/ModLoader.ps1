@@ -900,8 +900,9 @@ function Remove-DgmModInstall {
         Registry  = if ($unreg) { $unreg.Registry } else { $null }
         Remaining = if ($unreg) { @(Get-DgmRegistryMods $unreg.Registry) } else { @(Get-DgmRegistryMods $registry) }
     }
+    $ignored = @($files) + @($files | ForEach-Object { $_ + '.disabled' })
     $loaderGone = Remove-DgmLoader -LoaderRoot $LoaderRoot -GameDir $GameDir `
-        -Registry $result.Registry -DryRun:$DryRun
+        -Registry $result.Registry -Ignoring $ignored -DryRun:$DryRun
     $result | Add-Member -NotePropertyName Loader -NotePropertyValue $loaderGone
     return $result
 }
@@ -914,11 +915,19 @@ function Remove-DgmLoader {
         [string]$LoaderRoot,
         [string]$GameDir = '',
         [hashtable]$Registry = $null,
+        # The files whatever asked for this removal is taking out itself - a mod's own plugin dll
+        # among them. A dry run deletes nothing, so without this the dll a mod's uninstall would
+        # remove is still counted as a plugin holding the loader, and the dry run answers the
+        # opposite question to the one the real run answers.
+        [string[]]$Ignoring = @(),
         [switch]$DryRun
     )
     if (-not $Registry) { $Registry = Get-DgmModRegistry $LoaderRoot }
     $mods = @(Get-DgmRegistryMods $Registry)
-    $dlls = @(Get-DgmPluginDlls -LoaderRoot $LoaderRoot)
+    $skip = @($Ignoring | ForEach-Object { $_.ToLowerInvariant() })
+    $dlls = @(Get-DgmPluginDlls -LoaderRoot $LoaderRoot |
+              Where-Object { (-not ($skip -contains $_.Path.ToLowerInvariant())) -and
+                             (-not ($skip -contains ($_.Path + '.disabled').ToLowerInvariant())) })
     if (@($mods).Count -gt 0 -or @($dlls).Count -gt 0) {
         return [pscustomobject]@{
             Removed = $false
@@ -955,10 +964,29 @@ function Remove-DgmLoader {
     }
     $actions += Remove-DgmEmptyDir -Path $LoaderRoot -DryRun:$DryRun
 
+    # A loader install put its own winhttp.dll beside its own BepInEx: that file is this
+    # loader's half of the thing being taken out, and the folder sweep above does not reach a
+    # file at the root. The game folder's own shim is settled below, and only when the loader
+    # is the one that wrote it.
+    $rootShim = DgmPath $LoaderRoot 'winhttp.dll'
+    if (Test-Path -LiteralPath $rootShim -PathType Leaf) {
+        if ($GameDir -and ($GameDir.TrimEnd('\').ToLowerInvariant() -ne $LoaderRoot.TrimEnd('\').ToLowerInvariant())) {
+            $actions += Remove-DgmTrackedFile -Path $rootShim -DryRun:$DryRun
+        }
+    }
+
     if ($GameDir -and ($GameDir.TrimEnd('\').ToLowerInvariant() -ne $LoaderRoot.TrimEnd('\').ToLowerInvariant())) {
         $state = Get-DgmGameFolderState -GameDir $GameDir
         if ($state.IniPresent -and $state.IniIsOurs) {
             $actions += Remove-DgmTrackedFile -Path $state.IniPath -DryRun:$DryRun
+            # The copy of the ini this loader replaced when it took the game folder's file
+            # over. With the loader gone the game runs unmodded, and that copy is a file the
+            # loader made inside a folder Steam owns - so it goes with the ini, which is what
+            # leaves the game folder as Steam installed it.
+            $bak = $state.IniPath + '.loader-backup'
+            if (Test-Path -LiteralPath $bak -PathType Leaf) {
+                $actions += Remove-DgmTrackedFile -Path $bak -DryRun:$DryRun
+            }
         }
         if ($state.ShimPresent -and $state.LoaderIsOurs -and
             (($state.ShimClaim -eq 'ours') -or ($state.ShimClaim -eq 'ours-leftover'))) {
@@ -967,11 +995,17 @@ function Remove-DgmLoader {
     }
 
     $failed = @($actions | Where-Object { $_.Action -eq 'failed' })
+    # Mods and Dlls are answered here too, empty: a caller that asks "what still holds the loader"
+    # of a loader that went gets an empty list, not a missing property. A missing property reads as
+    # @($null) - one item, of no name - and the caller printing the names of what remains then binds
+    # a null to a path.
     return [pscustomobject]@{
         Removed = (@($failed).Count -eq 0)
         Reason  = $(if (@($failed).Count -gt 0) { 'a file would not delete' } else { 'nothing loads here any more' })
         Actions = $actions
         Failed  = $failed
+        Mods    = @()
+        Dlls    = @()
     }
 }
 

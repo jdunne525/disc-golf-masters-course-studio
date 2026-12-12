@@ -263,8 +263,34 @@ switch ($Verb.ToLowerInvariant()) {
         $result = Remove-DgmModInstall -LoaderRoot $root -ModId $Mod -GameDir $game -DryRun:$DryRun
         Show-Actions $result
         foreach ($k in @($result.Kept)) { Write-Host ("  kept     {0}{1}" -f $k.Path, $(if ($k.Reason) { " ($($k.Reason))" } else { '' })) }
-        $after = Get-DgmLoaderStatus -GameDir $game -LoaderRoot $root
-        Write-Host ("loader still there for the other mods: {0}" -f $(if ($after.LoaderUsable) { 'yes' } else { 'no - the last mod is gone, the loader went with it' }))
+        # The loader's own answer about itself, said the same way in a dry run and in the real
+        # thing: what is still registered on it and what plugin dll is still in its folder. A dry
+        # run that promised a loader the real run then removes would be the sort of lie that leaves
+        # a person with no loader and no note saying why.
+        $loader = $result.Loader
+        # Where-Object on each list: a loader that has gone answers nothing at all, and @($null)
+        # counts as one item with no name - that miscounts what remains and binds a null to a path.
+        $modsLeft = @(@($loader.Mods) | Where-Object { $_ })
+        $dllsLeft = @(@($loader.Dlls) | Where-Object { $_ })
+        $holds = @(
+            $(if ($modsLeft.Count -gt 0) { 'still registered: ' + ($modsLeft -join ', ') } else { '' }),
+            $(if ($dllsLeft.Count -gt 0) {
+                  'still a plugin dll here: ' + (@($dllsLeft | ForEach-Object { Split-Path -Leaf $_ }) -join ', ')
+               } else { '' })
+        ) | Where-Object { $_ }
+        if ($DryRun) {
+            if ($loader.Removed) {
+                Write-Host 'loader afterwards: it would go - this mod is the last one registered and the last plugin dll here'
+            } else {
+                Write-Host ('loader afterwards: it would stay - ' + ($holds -join '; '))
+            }
+        } else {
+            if ($loader.Removed) {
+                Write-Host 'loader afterwards: gone - this mod was the last one registered and the last plugin dll here'
+            } else {
+                Write-Host ('loader afterwards: still there - ' + ($holds -join '; '))
+            }
+        }
         exit 0
     }
 

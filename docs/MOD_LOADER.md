@@ -37,7 +37,9 @@ powershell -File Tools\Loader.ps1 adopt             # an install made before the
 Uninstall removes Course Studio's own dll and editor files. `Courses\`, `Maps\`,
 `CourseEditor\catalog.js`, `CourseEditor\assets\maps` and the previews are the person's data and stay
 where they are; the loader and TechDiscMod are untouched. Uninstalling both mods removes the loader
-last, and nothing deletes a folder by folder.
+last, and nothing deletes a folder by folder. The verb answers what the loader holds afterwards - the
+mods still registered on it and the plugin dlls still in its folder - in a dry run as well as in the
+real thing, so a `-DryRun` cannot promise a loader the real run then takes away.
 
 ## Migrating an install made before the loader repo existed
 
