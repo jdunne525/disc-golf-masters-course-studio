@@ -200,7 +200,15 @@ try {
         Register-DgmMod -GameDir $GameRoot -LoaderRoot $loaderRoot -ModId 'coursestudio' -Name 'Course Studio' `
             -Version $studioVersion -PluginPath $pluginDll -Files @($pluginDll) `
             -Keep @((Join-Path $pluginFolder 'Courses'), (Join-Path $pluginFolder 'Maps'), (Join-Path $pluginFolder 'CourseEditor')) `
-            -Installer 'Course Studio setup' -RecordFile (Join-Path $PackageRoot 'game-root.txt') | Out-Host
+            -Installer 'Course Studio setup' -RecordFile (Join-Path $PackageRoot 'game-root.txt') | ForEach-Object {
+                Write-Host "  registered $($_.Mod['id']) v$($_.Mod['version'])"
+                Write-Host "  registry $($_.Registry)"
+            }
+        # The switch is the player's: a dll copied over a Course Studio that is switched off stays
+        # switched off, and one file is left rather than a dll beside its own renamed copy.
+        foreach ($switchAction in @(Sync-DgmPluginSwitch -LoaderRoot $loaderRoot -ModId 'coursestudio' -PluginPath $pluginDll)) {
+            Write-Host "  $($switchAction.Action): $(if ($switchAction.From) { "$($switchAction.From) -> $($switchAction.To)" } else { $switchAction.Path })"
+        }
         Set-Content -LiteralPath (Join-Path $PackageRoot 'game-root.txt') -Value $GameRoot -Encoding ASCII
         Set-Content -LiteralPath (Join-Path $PackageRoot 'loader-root.txt') -Value $loaderRoot -Encoding ASCII
         Write-Host "Course Studio is registered in the mod loader's registry at $loaderRoot\loader-mods.json; the other mod on that loader is untouched."

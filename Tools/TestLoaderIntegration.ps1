@@ -197,6 +197,23 @@ Check 'and it changed no file list' (($before -join '|') -eq ($after -join '|'))
 Check 'and it left the ini as it was' ((Read-Text (Join-Path $gameB 'doorstop_config.ini')) -eq $iniBefore)
 Check 'and one mod record is in the registry' (@(Get-DgmRegistryMods (Get-DgmModRegistry $rootB)).Count -eq 1)
 
+# ---------------------------------------------------------------- an update over a switched-off mod
+Say '- installing again while Course Studio is switched off keeps it off and leaves one dll'
+$ownDll = Join-Path $rootB 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll'
+$null = Run-Loader @('-Verb', 'disable', '-Mod', 'coursestudio', '-GameRoot', $gameB, '-LoaderRoot', $rootB)
+$run = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $gameB, '-LoaderRoot', $rootB, '-SourceDir', $packageB)
+Check 'and the install reported success' ($run.Code -eq 0)
+Check 'and the switch stayed off' ((-not (Test-Path -LiteralPath $ownDll)) -and
+    (Test-Path -LiteralPath ($ownDll + '.disabled')))
+Check 'and one dll is left, not a dll beside its own renamed copy' `
+    (@(Get-ChildItem -LiteralPath (Join-Path $rootB 'BepInEx\plugins\CustomCourseLoader') -Filter 'CustomCourseLoader.dll*' -File).Count -eq 1)
+$offState = @(Get-DgmLoaderStatus -GameDir $gameB -LoaderRoot $rootB).Mods | Where-Object { $_.Id -eq 'coursestudio' }
+Check 'and status reads that mod as switched off' `
+    ((@($offState).Count -eq 1) -and (@($offState)[0].OnDisk -eq 'disabled') -and (-not (@($offState)[0].Enabled)))
+$run = Run-Loader @('-Verb', 'enable', '-Mod', 'coursestudio', '-GameRoot', $gameB, '-LoaderRoot', $rootB)
+Check 'and one command brings it back' (($run.Code -eq 0) -and (Test-Path -LiteralPath $ownDll) -and
+    (-not (Test-Path -LiteralPath ($ownDll + '.disabled'))))
+
 # ---------------------------------------------------------------- DryRun
 Say '- a dry run says what it would do and does none of it'
 $gameC = New-GameFolder (Join-Path $scratch 'dryrun\game')

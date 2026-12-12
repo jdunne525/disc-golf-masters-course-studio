@@ -190,7 +190,9 @@ switch ($Verb.ToLowerInvariant()) {
         # nothing to copy.
         $loaderPackage = if (-not (Test-DgmLoaderRoot $root)) { $SourceDir } else { '' }
         Install-DgmLoader -GameDir $game -LoaderRoot $root -SourceDir $loaderPackage -BroughtInBy $modName `
-            -ModulePath $module | Out-Host
+            -ModulePath $module | ForEach-Object { $_.Actions } | ForEach-Object {
+                Write-Host "  $($_.Action) $($_.Path)$(if ($_.Reason) { " ($($_.Reason))" } else { '' })"
+            }
 
         New-Item -ItemType Directory -Force -Path $pluginDir | Out-Null
         if ($sourcePlugin -eq $built) {
@@ -217,17 +219,30 @@ switch ($Verb.ToLowerInvariant()) {
         $recordFile = if ($SkipRecord) { '' } else { Join-Path $repoRoot 'game-root.txt' }
         Register-DgmMod -GameDir $game -LoaderRoot $root -ModId $modId -Name $modName -Version $Version `
             -PluginPath $targetDll -Files $tracked -Keep @((DgmPath $pluginDir 'Courses'), (DgmPath $pluginDir 'Maps'), (DgmPath $pluginDir 'CourseEditor')) `
-            -Installer 'Course Studio' -RecordFile $recordFile | Out-Host
+            -Installer 'Course Studio' -RecordFile $recordFile | ForEach-Object {
+                Write-Host "  registered $($_.Mod['id']) v$($_.Mod['version'])"
+                Write-Host "  registry $($_.Registry)"
+            }
         if (-not $SkipRecord) {
             Set-Content -LiteralPath (Join-Path $repoRoot 'game-root.txt') -Value $game -Encoding ASCII
             Set-Content -LiteralPath (Join-Path $repoRoot 'loader-root.txt') -Value $root -Encoding ASCII
         }
 
+        # A dll copied over a mod that is switched off lands at the live name while the record still
+        # says switched off. The switch is the player's and it survives an update, so the disk is
+        # made to match the record and one dll is left, not a dll beside its own renamed copy.
+        foreach ($a in @(Sync-DgmPluginSwitch -LoaderRoot $root -ModId $modId -PluginPath $targetDll -DryRun:$DryRun)) {
+            Write-Host "  $(if ($DryRun) { 'would ' } else { '' })$($a.Action): $(if ($a.From) { "$($a.From) -> $($a.To)" } else { $a.Path })"
+        }
+        $auditDll = if (Test-Path -LiteralPath $targetDll) { $targetDll }
+                    elseif (Test-Path -LiteralPath ($targetDll + '.disabled')) { $targetDll + '.disabled' }
+                    else { $targetDll }
+
         # the release gate on the dll that is now sitting in the plugin folder; 3 means there is no
         # generated interop to check against yet, which is true on a fresh install and not a failure
         $audit = Join-Path $PSScriptRoot 'TestInteropCompatibility.ps1'
         if (Test-Path -LiteralPath $audit -PathType Leaf) {
-            & $audit -Dll $targetDll -LoaderRoot $root -Quiet | Out-Host
+            & $audit -Dll $auditDll -LoaderRoot $root -Quiet | Out-Host
             if ($LASTEXITCODE -eq 7) {
                 Write-Host 'The plugin installed here asks this build for a member its interop does not answer. Uninstall it, or fix the call site, before starting the game.'
                 exit 7

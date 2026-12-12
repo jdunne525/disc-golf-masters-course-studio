@@ -784,6 +784,10 @@ function Set-DgmModEnabled {
     if ($Enabled) {
         if (Test-Path -LiteralPath $live) {
             $actions += @{ Action = 'already-enabled'; Path = $live }
+            # A dll beside its own renamed copy is two files for one plugin: an install over a
+            # switched-off mod leaves exactly that, and an uninstall then has to take both. One
+            # file is kept, under the name the switch says, and it is the dll written last.
+            $actions += Set-DgmOnePluginFile -Live $live -Off $off -Enabled $true -DryRun:$DryRun
         } elseif (Test-Path -LiteralPath $off) {
             $actions += @{ Action = 'rename-back'; From = $off; To = $live }
             if (-not $DryRun) { Move-Item -LiteralPath $off -Destination $live -Force }
@@ -793,6 +797,9 @@ function Set-DgmModEnabled {
     } else {
         if (Test-Path -LiteralPath $off) {
             $actions += @{ Action = 'already-disabled'; Path = $off }
+            # The same on the way off: a live dll beside the renamed one would load while the
+            # record says switched off.
+            $actions += Set-DgmOnePluginFile -Live $live -Off $off -Enabled $false -DryRun:$DryRun
         } elseif (Test-Path -LiteralPath $live) {
             $actions += @{ Action = 'rename-aside'; From = $live; To = $off }
             if (-not $DryRun) { Move-Item -LiteralPath $live -Destination $off -Force }
@@ -803,6 +810,75 @@ function Set-DgmModEnabled {
     $mod['enabled'] = $Enabled
     Set-DgmModRegistry -LoaderRoot $LoaderRoot -Registry $registry -DryRun:$DryRun | Out-Null
     return [pscustomobject]@{ ModId = $ModId; Enabled = $Enabled; Actions = $actions }
+}
+
+# One plugin dll, under the name its switch says. Two names for one dll - a live file beside a
+# renamed one - is what an install leaves when it copies a dll over a mod that is switched off, and
+# it reads to status as a contradiction and to an uninstall as two files. The dll written last is
+# what this install brought, so that is the one kept, and it is kept under whichever name the
+# switch wants: newest bytes, one file, the state the record says.
+function Set-DgmOnePluginFile {
+    param([string]$Live, [string]$Off, [bool]$Enabled, [switch]$DryRun)
+    if (-not ((Test-Path -LiteralPath $Live) -and (Test-Path -LiteralPath $Off))) { return @() }
+    $liveItem = Get-Item -LiteralPath $Live
+    $offItem = Get-Item -LiteralPath $Off
+    $newer = $(if ($liveItem.LastWriteTimeUtc -ge $offItem.LastWriteTimeUtc) { $liveItem } else { $offItem })
+    $target = $(if ($Enabled) { $Live } else { $Off })
+    $other = $(if ($Enabled) { $Off } else { $Live })
+    if ($DryRun) {
+        return @(@{ Action = 'would-merge-duplicate-dll'; From = $other; To = $target; Keep = $newer.FullName })
+    }
+    try {
+        if ($newer.FullName.ToLowerInvariant() -ne $target.ToLowerInvariant()) {
+            Copy-Item -LiteralPath $newer.FullName -Destination $target -Force
+        }
+        Remove-Item -LiteralPath $other -Force -ErrorAction Stop
+        return @(@{ Action = 'merged-duplicate-dll'; From = $other; To = $target; Keep = $newer.FullName })
+    } catch {
+        return @(@{ Action = 'failed'; Path = $other; Reason = $_.Exception.Message })
+    }
+}
+
+# An install that copies a dll into a plugin folder where the same mod is switched off puts the new
+# dll at the live name while the record still says switched off. The switch is the player's and it
+# survives an update, so the disk is made to match the record: the new dll ends up renamed aside, or
+# the renamed copy goes when the record says on. One file either way, and running the install twice
+# changes nothing the second time.
+function Sync-DgmPluginSwitch {
+    param([string]$LoaderRoot, [string]$ModId, [string]$PluginPath = '', [switch]$DryRun)
+    $registry = Get-DgmModRegistry $LoaderRoot
+    $mod = if ($registry) { Get-DgmRegistryMod $registry $ModId } else { $null }
+    if (-not $mod) { return @() }
+    $plugin = if ($PluginPath) { $PluginPath }
+              elseif ($mod.Contains('pluginPath')) { $mod['pluginPath'] } else { $null }
+    if (-not $plugin) { return @() }
+    $enabled = $(if ($mod.Contains('enabled')) { [bool]$mod['enabled'] } else { $true })
+    $off = $plugin + '.disabled'
+    if ($enabled) {
+        if ((Test-Path -LiteralPath $plugin) -and (Test-Path -LiteralPath $off)) {
+            return Set-DgmOnePluginFile -Live $plugin -Off $off -Enabled $true -DryRun:$DryRun
+        }
+        if ((-not (Test-Path -LiteralPath $plugin)) -and (Test-Path -LiteralPath $off)) {
+            # the dll is there, switched off, and the record says on: put it back where it loads
+            if ($DryRun) { return @(@{ Action = 'would-rename-back'; From = $off; To = $plugin }) }
+            try {
+                Move-Item -LiteralPath $off -Destination $plugin -Force
+                return @(@{ Action = 'rename-back'; From = $off; To = $plugin })
+            } catch { return @(@{ Action = 'failed'; Path = $off; Reason = $_.Exception.Message }) }
+        }
+        return @()
+    }
+    if ((Test-Path -LiteralPath $plugin) -and (Test-Path -LiteralPath $off)) {
+        return Set-DgmOnePluginFile -Live $plugin -Off $off -Enabled $false -DryRun:$DryRun
+    }
+    if ((Test-Path -LiteralPath $plugin) -and -not (Test-Path -LiteralPath $off)) {
+        if ($DryRun) { return @(@{ Action = 'would-rename-aside'; From = $plugin; To = $off }) }
+        try {
+            Move-Item -LiteralPath $plugin -Destination $off -Force
+            return @(@{ Action = 'rename-aside'; From = $plugin; To = $off })
+        } catch { return @(@{ Action = 'failed'; Path = $plugin; Reason = $_.Exception.Message }) }
+    }
+    return @()
 }
 
 # Is a file inside a directory the person filled themselves? Uninstall never deletes under one of

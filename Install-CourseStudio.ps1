@@ -166,7 +166,15 @@ if (Test-Path -LiteralPath $loaderModule -PathType Leaf) {
         Register-DgmMod -GameDir $gameRootFull -LoaderRoot $loaderRoot -ModId 'coursestudio' -Name 'Course Studio' `
             -Version ([string]$manifest.pluginVersion) -PluginPath $installedDll -Files @($installedDll) `
             -Keep @($destinationCoursesRoot, $destinationMapsRoot, $destinationEditorRoot) `
-            -Installer 'Install-CourseStudio.ps1' -RecordFile (Join-Path $packageRoot 'game-root.txt') | Out-Host
+            -Installer 'Install-CourseStudio.ps1' -RecordFile (Join-Path $packageRoot 'game-root.txt') | ForEach-Object {
+                Write-Host "  registered $($_.Mod['id']) v$($_.Mod['version'])"
+                Write-Host "  registry $($_.Registry)"
+            }
+        # The switch is the player's: a dll copied over a Course Studio that is switched off stays
+        # switched off, and one file is left rather than a dll beside its own renamed copy.
+        foreach ($switchAction in @(Sync-DgmPluginSwitch -LoaderRoot $loaderRoot -ModId 'coursestudio' -PluginPath $installedDll)) {
+            Write-Host "  $($switchAction.Action): $(if ($switchAction.From) { "$($switchAction.From) -> $($switchAction.To)" } else { $switchAction.Path })"
+        }
         Set-Content -LiteralPath (Join-Path $packageRoot 'game-root.txt') -Value $gameRootFull -Encoding ASCII
         Set-Content -LiteralPath (Join-Path $packageRoot 'loader-root.txt') -Value $loaderRoot -Encoding ASCII
         Write-Host "Registered in the mod loader registry: $loaderRoot\loader-mods.json"
