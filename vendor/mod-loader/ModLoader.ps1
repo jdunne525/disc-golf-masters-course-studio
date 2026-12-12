@@ -721,6 +721,17 @@ function Register-DgmMod {
     $registry['gameDir'] = $GameDir
     $registry['loaderRoot'] = $LoaderRoot
     $registry['pluginDir'] = DgmPath $LoaderRoot 'BepInEx\plugins'
+    # A record is a promise about a file this loader loads. A plugin named outside this loader's own
+    # plugin folder - a scratch build folder, another game's loader - is a record that cannot be
+    # switched, read or uninstalled, and one run of a build script wrote exactly that onto a real
+    # loader, pointing the machine's record at a temporary folder. Refuse it and say what was meant.
+    if ($PluginPath) {
+        $pluginFull = [System.IO.Path]::GetFullPath($PluginPath)
+        $pluginDirFull = [System.IO.Path]::GetFullPath((DgmPath $LoaderRoot 'BepInEx\plugins')).TrimEnd('\', '/')
+        if (-not $pluginFull.ToLowerInvariant().StartsWith($pluginDirFull.ToLowerInvariant() + [System.IO.Path]::DirectorySeparatorChar)) {
+            throw "A mod record cannot name a plugin this loader does not load: $pluginFull is not under $pluginDirFull. Point the install at that loader's plugin folder, or register it on the loader that owns it."
+        }
+    }
 
     $existing = Get-DgmRegistryMod $registry $ModId
     $record = [ordered]@{
@@ -1218,6 +1229,36 @@ function Initialize-DgmLoaderAdoption {
             if ((-not $existing.Contains('keep')) -or (@($existing['keep']).Count -eq 0)) {
                 if ($known -and $known.Contains('keep')) {
                     $existing['keep'] = @($(foreach ($tail in @($known['keep'])) { DgmPath $root $tail }))
+                    if (-not ($refreshed -contains $id)) { $refreshed += $id }
+                }
+            }
+            # A record whose plugin is not where it says is a record no switch, no status and no
+            # uninstall can act on: one build run wrote this machine's Course Studio record with a
+            # plugin path under a temporary folder, and the dll that actually loads sat beside it with
+            # no record. Adoption is the moment the disk is the truth, so the record moves onto the dll
+            # this loader loads - by name, because a record that names a different file of the same
+            # name is the same mistake.
+            $recorded = [string]$existing['pluginPath']
+            if ($recorded -and (-not (Test-Path -LiteralPath $recorded)) -and
+                (-not (Test-Path -LiteralPath ($recorded + '.disabled')))) {
+                $leaf = [System.IO.Path]::GetFileName($recorded)
+                $found = @(foreach ($d in $plan.PluginDlls) {
+                    $name = [System.IO.Path]::GetFileName($d.Path)
+                    if ($name.ToLowerInvariant().EndsWith('.disabled')) {
+                        $name = $name.Substring(0, $name.Length - '.disabled'.Length)
+                    }
+                    if ($name.ToLowerInvariant() -eq $leaf.ToLowerInvariant()) { $d }
+                }) | Select-Object -First 1
+                if ($found) {
+                    $livePath = $(if ($found.Disabled) {
+                        $found.Path.Substring(0, $found.Path.Length - '.disabled'.Length) } else { $found.Path })
+                    $existing['pluginPath'] = $livePath
+                    $existing['enabled'] = (-not $found.Disabled)
+                    $existing['files'] = @($(foreach ($f in @($existing['files'])) {
+                        if (([System.IO.Path]::GetFileName($f)).ToLowerInvariant() -eq $leaf.ToLowerInvariant()) {
+                            $livePath
+                        } else { $f }
+                    }) | Select-Object -Unique)
                     if (-not ($refreshed -contains $id)) { $refreshed += $id }
                 }
             }

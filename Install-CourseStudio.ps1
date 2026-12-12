@@ -168,7 +168,7 @@ if (Test-Path -LiteralPath $loaderModule -PathType Leaf) {
             -Keep @($destinationCoursesRoot, $destinationMapsRoot, $destinationEditorRoot) `
             -Installer 'Install-CourseStudio.ps1' -RecordFile (Join-Path $packageRoot 'game-root.txt') | ForEach-Object {
                 Write-Host "  registered $($_.Mod['id']) v$($_.Mod['version'])"
-                Write-Host "  registry $($_.Registry)"
+                Write-Host "  $($_.Write['Action']) $($_.Write['Path'])"
             }
         # The switch is the player's: a dll copied over a Course Studio that is switched off stays
         # switched off, and one file is left rather than a dll beside its own renamed copy.

@@ -221,7 +221,7 @@ switch ($Verb.ToLowerInvariant()) {
             -PluginPath $targetDll -Files $tracked -Keep @((DgmPath $pluginDir 'Courses'), (DgmPath $pluginDir 'Maps'), (DgmPath $pluginDir 'CourseEditor')) `
             -Installer 'Course Studio' -RecordFile $recordFile | ForEach-Object {
                 Write-Host "  registered $($_.Mod['id']) v$($_.Mod['version'])"
-                Write-Host "  registry $($_.Registry)"
+                Write-Host "  $($_.Write['Action']) $($_.Write['Path'])"
             }
         if (-not $SkipRecord) {
             Set-Content -LiteralPath (Join-Path $repoRoot 'game-root.txt') -Value $game -Encoding ASCII

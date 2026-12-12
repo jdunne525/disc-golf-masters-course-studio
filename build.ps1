@@ -143,3 +143,85 @@ Write-Host "Installed CustomCourseLoader and Course Editor to $pluginDir"
 if ($deferredInstall) {
     Write-Host "The game can keep running; the updated loader DLL will be installed after it releases the file."
 }
+
+# The loader keeps the record of which files belong to which mod, so a contributor's build - which
+# installs straight into the plugin folder - registers with it too. A plugin that is in the folder
+# with no record is a file the loader's status cannot account for and its uninstall cannot take out,
+# and the other mod's status would read it as a stranger.
+#
+# What decides the record is the folder this build installed into, not whatever install this checkout
+# happens to have a record of: a build aimed at a scratch game folder must not write a record onto a
+# real loader, which is how one run of TestBuildInstall once pointed the machine's Course Studio
+# record at a temporary folder. The folder built into is a loader root when it holds BepInEx\plugins,
+# and when it is also a game folder its own ini says where its loader is.
+$loaderModule = Join-Path $PSScriptRoot 'vendor\mod-loader\ModLoader.ps1'
+if (Test-Path -LiteralPath $loaderModule -PathType Leaf) {
+    . $loaderModule
+    $loaderRoot = ''
+    $buildFolderIni = Join-Path $GameRoot 'doorstop_config.ini'
+    if (Test-Path -LiteralPath $buildFolderIni -PathType Leaf) {
+        $folderState = Get-DgmGameFolderState -GameDir $GameRoot
+        if ($folderState.IniOwnership -eq 'foreign') {
+            Write-Warning "$GameRoot\doorstop_config.ini carries a marker the mod loader does not know; this build installed its plugin and registered nothing."
+        }
+        else {
+            $loaderRoot = Resolve-DgmLoaderRoot -GameDir $GameRoot
+        }
+    }
+    elseif (Test-Path -LiteralPath (Join-Path $GameRoot 'BepInEx\plugins') -PathType Container) {
+        # $GameRoot is a loader root of its own - an external deploy folder, which is where
+        # Tools\Resolve-LoaderRoot.ps1 points a build when the loader sits outside the game
+        $loaderRoot = $GameRoot
+    }
+    if ($loaderRoot) {
+        $loaderPluginDir = [IO.Path]::GetFullPath((Join-Path $loaderRoot 'BepInEx\plugins')).TrimEnd('\', '/')
+        $installedPluginDir = [IO.Path]::GetFullPath($pluginDir).TrimEnd('\', '/')
+        if ($loaderPluginDir -ieq $installedPluginDir) {
+            $registry = Get-DgmModRegistry $loaderRoot
+            $recordedGame = $GameRoot
+            if (-not (Test-Path -LiteralPath (Join-Path $GameRoot 'Disc Golf Masters.exe') -PathType Leaf)) {
+                # an external loader root names no game of its own: the registry it already holds does
+                $recordedGame = $(if ($registry -and $registry.Contains('gameDir')) { [string]$registry['gameDir'] } else { '' })
+                if (-not $recordedGame) {
+                    try {
+                        $recordedGame = Find-DgmInstallDir -Chosen '' -FromDir $PSScriptRoot `
+                            -RecordFiles @((Join-Path $PSScriptRoot 'game-root.txt'))
+                    } catch {
+                        $recordedGame = ''
+                    }
+                }
+            }
+            if ($recordedGame) {
+                # the version the dll carries, or what this plugin's own file in that folder already
+                # said, which is how the record keeps its version when a build stamps none
+                $builtVersion = [string](Get-Item -LiteralPath $builtDll).VersionInfo.FileVersion
+                if ([string]::IsNullOrWhiteSpace($builtVersion)) {
+                    $builtVersion = [string](Get-DgmPluginDlls -LoaderRoot $loaderRoot | Where-Object { $_.Name -eq 'CustomCourseLoader.dll' }).Version
+                }
+                if ([string]::IsNullOrWhiteSpace($builtVersion)) { $builtVersion = '0.0.0' }
+                Register-DgmMod -GameDir $recordedGame -LoaderRoot $loaderRoot -ModId 'coursestudio' -Name 'Course Studio' `
+                    -Version $builtVersion `
+                    -PluginPath $installedDll -Files @($installedDll) `
+                    -Keep @($coursesDir, $editorDir, (Join-Path $pluginDir 'Maps')) `
+                    -Installer 'build.ps1' -RecordFile (Join-Path $PSScriptRoot 'game-root.txt') | ForEach-Object {
+                        Write-Host "  registered $($_.Mod['id']) v$($_.Mod['version']) on the loader at $loaderRoot"
+                        Write-Host "  $($_.Write['Action']) $($_.Write['Path'])"
+                    }
+                # the switch is the player's: a build over a switched-off Course Studio leaves one dll,
+                # under the name the record says
+                foreach ($switchAction in @(Sync-DgmPluginSwitch -LoaderRoot $loaderRoot -ModId 'coursestudio' -PluginPath $installedDll)) {
+                    Write-Host "  $($switchAction.Action): $(if ($switchAction.From) { "$($switchAction.From) -> $($switchAction.To)" } else { $switchAction.Path })"
+                }
+            }
+            else {
+                Write-Host "Nothing names which game the loader at $loaderRoot belongs to, so this build's plugin is installed unrecorded; Tools\Loader.ps1 adopt reads the plugin folder and writes the record."
+            }
+        }
+        else {
+            Write-Host "  $pluginDir is not that loader's plugin folder ($loaderPluginDir), so nothing was registered on it."
+        }
+    }
+    else {
+        Write-Host "No mod loader is at $GameRoot, so this build's plugin is installed with no loader record; installing either mod through the loader brings one, and Tools\Loader.ps1 adopt then records what is here."
+    }
+}
