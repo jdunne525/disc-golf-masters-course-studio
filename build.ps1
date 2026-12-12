@@ -9,7 +9,15 @@ if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
     function Get-FileHash {
         param([string]$LiteralPath, [string]$Algorithm = 'SHA256')
         $bytes = [System.IO.File]::ReadAllBytes($LiteralPath)
-        $algorithm = [System.Security.Cryptography.HashAlgorithm]::Create($Algorithm)
+        # HashAlgorithm::Create(name) hands back a string on this machine's Windows PowerShell, which
+        # made the hash check below throw and be swallowed: the built dll and the installed dll then
+        # compared as two empty strings and every build passed. The algorithm type's own Create is
+        # what answers here.
+        $algorithm = switch ($Algorithm) {
+            'SHA1' { [System.Security.Cryptography.SHA1]::Create() }
+            'MD5' { [System.Security.Cryptography.MD5]::Create() }
+            default { [System.Security.Cryptography.SHA256]::Create() }
+        }
         $digest = $algorithm.ComputeHash($bytes)
         $text = New-Object System.Text.StringBuilder
         foreach ($b in $digest) { [void]$text.Append($b.ToString('x2')) }
