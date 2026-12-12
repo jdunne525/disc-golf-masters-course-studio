@@ -1,7 +1,7 @@
 From 1ee6b82957b0ea824962736232ae8daec92cbce1 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 14:49:42 -0600
-Subject: [PATCH 01/13] Take the plugin out of the game's disc and throw
+Subject: [PATCH 01/14] Take the plugin out of the game's disc and throw
  lifecycle, and build against this build's interop
 
 Both mods loaded through one BepInEx and a thrown disc never landed: ImportedMapWaterCheckPatch was
@@ -2387,7 +2387,7 @@ index 0000000..97676bd
 From af08137dbdc70ce1e89580b62ccf902a7b114265 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 14:50:22 -0600
-Subject: [PATCH 02/13] Load through the shared Disc Golf Masters mod loader,
+Subject: [PATCH 02/14] Load through the shared Disc Golf Masters mod loader,
  and register what is installed on it
 
 The loader is its own repo (DiscGolfMasters_ModLoader) and owns the game folder's doorstop_config.ini
@@ -4842,7 +4842,7 @@ index 0000000..16598ca
 From 3db37856bfbc2f64926c781d07024aa196c4d96e Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 15:30:52 -0600
-Subject: [PATCH 03/13] Re-pin the loader copy: its plugin dlls now carry a
+Subject: [PATCH 03/14] Re-pin the loader copy: its plugin dlls now carry a
  name and a version
 
 Tools\Loader.ps1 prints the plugin dlls on the loader with $_.Name and $_.Version, and the pinned
@@ -4975,7 +4975,7 @@ index 16598ca..c2396fb 100644
 From 0121b36fea51715f86ea051d863bd230218a42d6 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 23:37:53 -0600
-Subject: [PATCH 04/13] Register an imported course whose layout list arrives
+Subject: [PATCH 04/14] Register an imported course whose layout list arrives
  while the selector is set up
 
 The offline selector holds a loading gate: Awake opens it, the list's height has to
@@ -5063,7 +5063,7 @@ index 8580b9c..dfa4c9c 100644
 From 9d68ac7242a29c9f4cc3f2e64af799c9f4dc73ed Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 00:08:53 -0600
-Subject: [PATCH 05/13] X0.(main).31 Hash the built plugin with the algorithm
+Subject: [PATCH 05/14] X0.(main).31 Hash the built plugin with the algorithm
  type's own Create
 
 build.ps1 carries a Get-FileHash shim for a Windows PowerShell without Get-FileHash,
@@ -5105,7 +5105,7 @@ index 17012a6..76e9073 100644
 From d9481e5970588795d81de2450a0573027d0b26ba Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 00:09:40 -0600
-Subject: [PATCH 06/13] X0.(main).32 Re-pin the loader copy, and say what a
+Subject: [PATCH 06/14] X0.(main).32 Re-pin the loader copy, and say what a
  loader holds after an uninstall
 
 The loader library gained the last-mod removal: the last mod off a loader takes the
@@ -5297,7 +5297,7 @@ index c2396fb..230c265 100644
 From 7f106f1083a950e5723307d52c4ded21d4cbbf40 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 01:06:55 -0600
-Subject: [PATCH 07/13] X0.(main).34 Install onto a loader that exists hands
+Subject: [PATCH 07/14] X0.(main).34 Install onto a loader that exists hands
  over no loader package
 
 Tools/Loader.ps1 defaulted -SourceDir to this repo's folder and passed it to the
@@ -5372,7 +5372,7 @@ index 86a6532..31f2972 100644
 From 142108a0d8b37a137d367b9658c0f1ddfd15ea35 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 03:15:27 -0600
-Subject: [PATCH 08/13] X0.(main).36 Name the hash shim's algorithm object so
+Subject: [PATCH 08/14] X0.(main).36 Name the hash shim's algorithm object so
  it is not the parameter
 
 The first fix to this shim named its algorithm object $algorithm, and PowerShell names are
@@ -5507,7 +5507,7 @@ index 230c265..063ba58 100644
 From e981f8598cd6507767a6d4af27c976363861ab36 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 05:05:28 -0600
-Subject: [PATCH 09/13] X0.(main).37 one dll per mod, and the loader's answer
+Subject: [PATCH 09/14] X0.(main).37 one dll per mod, and the loader's answer
  said as lines
 
 An install over a Course Studio that is switched off copied the dll to its live name while the
@@ -5769,7 +5769,7 @@ index 063ba58..55fa83a 100644
 From f39a662164630279280d76ccf46b14891eccf5b8 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 06:16:20 -0600
-Subject: [PATCH 10/13] X0.(main).39 A build records what it installed, on the
+Subject: [PATCH 10/14] X0.(main).39 A build records what it installed, on the
  loader it installed into
 
 build.ps1 copies the plugin straight into the plugin folder, which left the
@@ -6004,7 +6004,7 @@ index 55fa83a..81c7168 100644
 From 8e692076dbd16bc5b3340ce707af84b6fb2ca38f Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 11:26:54 -0600
-Subject: [PATCH 11/13] X0.(main).41 Install brings the loader from the loader
+Subject: [PATCH 11/14] X0.(main).41 Install brings the loader from the loader
  repo's package, and a build in a folder of its own registers on the loader
 
 _Branch:main
@@ -6351,7 +6351,7 @@ index 81c7168..c5ca54d 100644
 From c242829d30e6ae60c3eb2ee953407fbcc5795e2e Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 11:27:10 -0600
-Subject: [PATCH 12/13] X0.(main).42 One Get-FileHash for the tools that need
+Subject: [PATCH 12/14] X0.(main).42 One Get-FileHash for the tools that need
  it, and setup hands the BepInEx it brings to the mod loader
 
 _Branch:main
@@ -6680,7 +6680,7 @@ index 82e6850..6575ffb 100644
 From 309ecf007268f6a3d25d9cf5b1d6791a0ac38e10 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 14:03:25 -0600
-Subject: [PATCH 13/13] X0.(main).44 The version the loader records is this
+Subject: [PATCH 13/14] X0.(main).44 The version the loader records is this
  plugin's release version, from Plugin.cs, on both install paths
 
 _Branch:main
@@ -6831,6 +6831,78 @@ index c5ca54d..5f8b33c 100644
      "pinnedAt":  "2026-12-12",
      "checkoutFile":  "loader-repo.txt"
  }
+-- 
+2.55.0.windows.3
+
+
+From c83de6df4ce8cf30ea0f82f79ca9d53cd0ce86cc Mon Sep 17 00:00:00 2001
+From: jdunne <jdunne525@hotmail.com>
+Date: Sat, 12 Dec 2026 14:35:33 -0600
+Subject: [PATCH 14/14] X0.(main).46 The pinned mod loader is checked before a
+ build and before a verb that changes what loads
+
+_Branch:main
+---
+ Tools/Loader.ps1 | 20 ++++++++++++++++++++
+ build.ps1        | 14 ++++++++++++++
+ 2 files changed, 34 insertions(+)
+
+diff --git a/Tools/Loader.ps1 b/Tools/Loader.ps1
+index bbe455b..daa2212 100644
+--- a/Tools/Loader.ps1
++++ b/Tools/Loader.ps1
+@@ -45,6 +45,26 @@ if (-not (Test-Path -LiteralPath $module)) {
+ 
+ . $module
+ 
++# The pinned loader library has to be in sync: the copy this script runs is the loader repo's file, and
++# a copy that drifted from its pin - edited here, or refreshed upstream without re-pinning - means this
++# repo is running loader code its own record does not describe. The check is pinned in beside the copy
++# and compares it with the recorded hash and with the loader repo's current file. A verb that changes
++# what loads stops on drift; a read-only verb says so and carries on with the copy in hand.
++$syncCheck = Join-Path $repoRoot 'vendor\mod-loader\check-loader-sync.ps1'
++if (Test-Path -LiteralPath $syncCheck -PathType Leaf) {
++    $syncOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $syncCheck -Quiet 2>&1 |
++        ForEach-Object { "$_" }) -join "`n"
++    if ($LASTEXITCODE -ne 0) {
++        Write-Host "the pinned mod loader is not in sync: $syncOut"
++        Write-Host 'Re-pin it with tools\pin-loader.ps1 in the mod loader repo, which writes the copy and the hash together.'
++        if ($Verb -in @('install', 'uninstall', 'enable', 'disable', 'adopt')) {
++            Write-Host 'refused: that verb changes what loads, and it would be changed by code this repo cannot vouch for.'
++            exit 1
++        }
++        Write-Host "running '$Verb' on the copy in hand, because it changes nothing."
++    }
++}
++
+ # Where the loader's files come from when a game has no loader yet, in the order a person would
+ # reach them: what they named, what they pointed the environment at, the loader repo cloned beside
+ # this one, and this repo's release folder if it happens to carry the loader itself. The folder has
+diff --git a/build.ps1 b/build.ps1
+index 6819ab7..073abf8 100644
+--- a/build.ps1
++++ b/build.ps1
+@@ -11,6 +11,20 @@ $hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScript
+     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+ if ($hashShim) { . $hashShim }
+ 
++# The mod loader library this repo runs is pinned by hash, and the copy is checked against that pin and
++# against the loader repo's current file before anything is compiled: a build on a copy that drifted
++# would install against loader code this repo cannot vouch for. The check is pinned in beside the copy
++# (vendor\mod-loader\check-loader-sync.ps1), and tools\pin-loader.ps1 in the loader repo writes the
++# copy and the recorded hash together.
++$syncCheck = Join-Path $PSScriptRoot 'vendor\mod-loader\check-loader-sync.ps1'
++if (Test-Path -LiteralPath $syncCheck -PathType Leaf) {
++    $syncOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $syncCheck 2>&1 |
++        ForEach-Object { "$_" }) -join "`n"
++    if ($LASTEXITCODE -ne 0) {
++        throw "the pinned mod loader is not in sync, so this build stops: `n$syncOut`nRe-pin it with tools\pin-loader.ps1 in the mod loader repo."
++    }
++}
++
+ # Build against the interop the installed game generated, which is the only reference set that
+ # means anything: a member Unity's own assemblies carry but this build's interop does not compiles
+ # here and throws MissingMethodException in the game. The mod loader says where that interop is.
 -- 
 2.55.0.windows.3
 
