@@ -2,6 +2,7 @@
 #
 #   powershell -File Tools\Loader.ps1 status
 #   powershell -File Tools\Loader.ps1 install   [-SourceDir <release folder>] [-GameRoot <install>]
+#                                    [-LoaderPackage <loader repo's package>]   (only when no loader exists yet)
 #   powershell -File Tools\Loader.ps1 enable|disable -Mod coursestudio
 #   powershell -File Tools\Loader.ps1 uninstall -Mod coursestudio [-DryRun]
 #   powershell -File Tools\Loader.ps1 adopt
@@ -23,6 +24,10 @@ param(
     [string]$LoaderRoot = '',
     [string]$Mod = 'coursestudio',
     [string]$SourceDir = '',
+    # where the loader's own files come from when there is no loader yet: the loader
+    # repo's staged package, which tools\stage-package.ps1 assembles. This repo ships no BepInEx and
+    # no .NET coreclr, so a Course Studio install that has to bring a loader reads that folder.
+    [string]$LoaderPackage = '',
     [string]$Dll = '',
     [string]$Version = '',
     [switch]$SkipRecord,
@@ -37,7 +42,33 @@ if (-not (Test-Path -LiteralPath $module)) {
     Write-Host 'vendor\mod-loader\ModLoader.ps1 is missing: pin it with tools\pin-loader.ps1 from the loader repo.'
     exit 1
 }
+
 . $module
+
+# Where the loader's files come from when a game has no loader yet, in the order a person would
+# reach them: what they named, what they pointed the environment at, the loader repo cloned beside
+# this one, and this repo's release folder if it happens to carry the loader itself. The folder has
+# to be a loader package - BepInEx core, a flat coreclr runtime and the doorstop shim - or it is not
+# an answer.
+function Resolve-LoaderPackage([string]$Chosen) {
+    # A package named and not one is an error, not a hint to go looking elsewhere: the caller said
+    # where the loader's files are, and quietly using another folder would install something they
+    # did not ask for.
+    if ($Chosen) {
+        $named = [System.IO.Path]::GetFullPath($Chosen)
+        if (Test-DgmLoaderPackage $named) { return $named }
+        Write-Host "$named is not a loader package: it needs $CoreDllTail, $CoreclrTail, $RuntimeCoreLibTail and $ShimName. tools\stage-package.ps1 in the loader repo assembles one from a folder that already carries a loader."
+        return ''
+    }
+    $candidates = @()
+    if ($env:DGM_MOD_LOADER_PACKAGE) { $candidates += [System.IO.Path]::GetFullPath($env:DGM_MOD_LOADER_PACKAGE) }
+    if ($env:DGM_MOD_LOADER_REPO) { $candidates += [System.IO.Path]::GetFullPath((Join-Path $env:DGM_MOD_LOADER_REPO 'package')) }
+    $candidates += [System.IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $repoRoot) 'DiscGolfMasters_ModLoader\package'))
+    $candidates += [System.IO.Path]::GetFullPath((Join-Path $repoRoot 'package'))
+    if ($SourceDir) { $candidates += [System.IO.Path]::GetFullPath($SourceDir) }
+    foreach ($c in $candidates) { if (Test-DgmLoaderPackage $c) { return $c } }
+    return ''
+}
 
 $modId = 'coursestudio'
 $modName = 'Course Studio'
@@ -185,11 +216,19 @@ switch ($Verb.ToLowerInvariant()) {
         # the loader first: whichever mod installs first owns bringing it, and the ini it writes
         # carries enabled = true and ignore_disable_switch = true. The package is handed over only
         # when there is no loader yet - a mod installing onto a loader that exists copies its own
-        # plugin and nothing else, and this repo's folder is not a loader package: passing it there
-        # made the loader look for winhttp.dll in this checkout and refuse an install that had
-        # nothing to copy.
-        $loaderPackage = if (-not (Test-DgmLoaderRoot $root)) { $SourceDir } else { '' }
-        Install-DgmLoader -GameDir $game -LoaderRoot $root -SourceDir $loaderPackage -BroughtInBy $modName `
+        # plugin and nothing else. This repo's folder is not a loader package: it ships no BepInEx
+        # core and no .NET coreclr, so what brings a loader is the loader repo's staged package.
+        # (the local is not spelled like the parameter: PowerShell names are not case-sensitive,
+        # and a variable that answers to both would read back as empty on its own first line.)
+        $bringFrom = ''
+        if (-not (Test-DgmLoaderRoot $root)) {
+            $bringFrom = Resolve-LoaderPackage $LoaderPackage
+            if (-not $bringFrom) {
+                Write-Host "no loader at $root and no loader package to bring one from: stage the loader repo's package with its tools\stage-package.ps1 -From <a folder that carries a loader>, clone that repo beside this one, or pass -LoaderPackage <folder>. Nothing was changed."
+                exit 3
+            }
+        }
+        Install-DgmLoader -GameDir $game -LoaderRoot $root -SourceDir $bringFrom -BroughtInBy $modName `
             -ModulePath $module | ForEach-Object { $_.Actions } | ForEach-Object {
                 Write-Host "  $($_.Action) $($_.Path)$(if ($_.Reason) { " ($($_.Reason))" } else { '' })"
             }

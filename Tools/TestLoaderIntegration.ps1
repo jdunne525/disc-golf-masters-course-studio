@@ -55,6 +55,7 @@ function New-LoaderPackage([string]$Dir) {
     Write-File (Join-Path $Dir 'BepInEx\core\BepInEx.Unity.IL2CPP.dll') 'core'
     Write-File (Join-Path $Dir 'BepInEx\core\0Harmony.dll') 'harmony'
     Write-File (Join-Path $Dir 'dotnet\coreclr.dll') 'runtime'
+    Write-File (Join-Path $Dir 'dotnet\System.Private.CoreLib.dll') 'corlib'
     [System.IO.File]::WriteAllBytes((Join-Path $Dir 'winhttp.dll'),
         [System.Text.Encoding]::ASCII.GetBytes('PE stub Doorstop.Entrypoint:Start hands the process to doorstop.dll'))
     $Dir
@@ -127,6 +128,36 @@ $mapsDir = Join-Path $root 'BepInEx\plugins\CustomCourseLoader\Maps'
 Write-File (Join-Path $coursesDir 'HoodCornerDGC.json') 'imported course'
 Write-File (Join-Path $mapsDir 'hood.bundle') 'imported map'
 Check 'and installing did not copy the package sample course over the folder''s own content' ((Get-ChildItem -LiteralPath $coursesDir -File | ForEach-Object { $_.Name }) -contains 'HoodCornerDGC.json')
+
+# ------------------------------------------- what brings a loader when there is none
+Say '- a Course Studio release folder is not a loader package, and says so rather than half-installing'
+$gameP = New-GameFolder (Join-Path $scratch 'pkg\game')
+$rootP = Join-Path $scratch 'pkg\loader'
+$releaseOnly = Join-Path $scratch 'pkg\release'
+
+$pluginSrc = Join-Path $releaseOnly 'BepInEx\plugins\CustomCourseLoader'
+Write-File (Join-Path $pluginSrc 'CustomCourseLoader.dll') 'plugin'
+Write-File (Join-Path $pluginSrc 'Courses\SampleMeadowNine.json') 'sample course'
+$noLoader = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $gameP, '-LoaderRoot', $rootP,
+                         '-SourceDir', $releaseOnly, '-LoaderPackage', (Join-Path $scratch 'pkg\absent'))
+Check 'and an install with nothing to bring a loader exits 3' ($noLoader.Code -eq 3)
+Check 'and it names the loader repo's stage-package.ps1 as the way to get one' ($noLoader.Text.Contains('stage-package.ps1'))
+Check 'and it left no loader behind' (-not (Test-Path -LiteralPath (Join-Path $rootP 'BepInEx\core\BepInEx.Unity.IL2CPP.dll')))
+Check 'and it left no doorstop configuration in the game folder' (-not (Test-Path -LiteralPath (Join-Path $gameP 'doorstop_config.ini')))
+
+Say '- and the same install goes through when the loader package is named'
+$loaderPackage = New-LoaderPackage (Join-Path $scratch 'pkg\loader-package')
+$withPackage = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $gameP, '-LoaderRoot', $rootP,
+                            '-SourceDir', $releaseOnly, '-LoaderPackage', $loaderPackage)
+Check 'and the named package brings the loader' (($withPackage.Code -eq 0) -and
+        (Test-Path -LiteralPath (Join-Path $rootP 'BepInEx\core\BepInEx.Unity.IL2CPP.dll')) -and
+        (Test-Path -LiteralPath (Join-Path $rootP 'dotnet\coreclr.dll')))
+Check 'and the plugin came from the release folder, not from the package' `
+    ((Test-Path -LiteralPath (Join-Path $rootP 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll')) -and
+     (Test-Path -LiteralPath (Join-Path $rootP 'BepInEx\plugins\CustomCourseLoader\Courses\SampleMeadowNine.json')))
+Check 'and the game folder's ini carries enabled and ignore_disable_switch' `
+    ((Read-Text (Join-Path $gameP 'doorstop_config.ini')).Contains('enabled = true') -and
+     (Read-Text (Join-Path $gameP 'doorstop_config.ini')).Contains('ignore_disable_switch = true'))
 
 # ---------------------------------------------------------------- TechDiscMod second (A8)
 Say '- the other mod installs onto that loader and adds only its own plugin'
@@ -245,6 +276,7 @@ $gameE = New-GameFolder (Join-Path $scratch 'adopt\game')
 $rootE = Join-Path $scratch 'adopt\loader'
 Write-File (Join-Path $rootE 'BepInEx\core\BepInEx.Unity.IL2CPP.dll') 'core'
 Write-File (Join-Path $rootE 'dotnet\coreclr.dll') 'runtime'
+Write-File (Join-Path $rootE 'dotnet\System.Private.CoreLib.dll') 'corlib'
 Write-File (Join-Path $rootE 'BepInEx\plugins\TechDiscInput.Il2Cpp.dll') 'techdisc'
 Write-File (Join-Path $rootE 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll') 'plugin'
 Write-File (Join-Path $rootE 'BepInEx\plugins\CustomCourseLoader\Courses\HoodCornerDGC.json') 'course'

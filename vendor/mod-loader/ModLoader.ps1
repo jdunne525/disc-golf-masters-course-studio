@@ -36,6 +36,10 @@ $ProcessName = 'Disc Golf Masters'
 $LoaderDirName = 'loader'
 $CoreDllTail = 'BepInEx\core\BepInEx.Unity.IL2CPP.dll'
 $CoreclrTail = 'dotnet\coreclr.dll'
+# The runtime's own core library: a dotnet folder with coreclr.dll and nothing beside it is a loader
+# someone stopped writing half way through, and a game started under it exits at once with nothing in
+# the log - which is how one machine was left after an install that copied only coreclr.dll.
+$RuntimeCoreLibTail = 'dotnet\System.Private.CoreLib.dll'
 
 # A mod's player data. Uninstall removes the files a mod recorded, file by file; a directory of
 # these names is never deleted and nothing under one is deleted, because that is where a mod's
@@ -74,6 +78,22 @@ function DgmPath([string]$Base, [string]$Tail) {
     if ([string]::IsNullOrEmpty($Base)) { return $null }
     if ([string]::IsNullOrEmpty($Tail)) { return $Base }
     $Base.TrimEnd('\') + '\' + $Tail
+}
+
+# A folder as an absolute path, resolved against where PowerShell is standing rather than where the
+# process started: Windows PowerShell keeps those two apart, so `[IO.Path]::GetFullPath('.')` answers
+# the launch folder and a caller that ran `Set-Location <package>` and passed `.` means the package.
+function Resolve-DgmFullPath([string]$Path) {
+    if ([string]::IsNullOrEmpty($Path)) { return '' }
+    try {
+        if ([System.IO.Path]::IsPathRooted($Path)) { return [System.IO.Path]::GetFullPath($Path) }
+        # `.Path`, not `.Provider.Path`: the provider's own path answers nothing for a plain location.
+        $here = (Get-Location -PSProvider FileSystem).Path
+        if (-not $here) { $here = [System.IO.Directory]::GetCurrentDirectory() }
+        return [System.IO.Path]::GetFullPath((DgmPath $here $Path))
+    } catch {
+        return $Path
+    }
 }
 
 function Get-DgmSteamInstallPaths {
@@ -506,7 +526,68 @@ function Write-DgmLoaderSwitch {
 function Test-DgmLoaderRoot([string]$LoaderRoot) {
     (-not [string]::IsNullOrEmpty($LoaderRoot)) -and
         (Test-Path -LiteralPath (DgmPath $LoaderRoot $CoreDllTail)) -and
-        (Test-Path -LiteralPath (DgmPath $LoaderRoot $CoreclrTail))
+        (Test-Path -LiteralPath (DgmPath $LoaderRoot $CoreclrTail)) -and
+        (Test-Path -LiteralPath (DgmPath $LoaderRoot $RuntimeCoreLibTail))
+}
+
+# A folder the loader can be brought FROM: the loader's files as a package, ready to be copied into
+# a loader root. The shim is with it, because a package is what a setup program or a mod's deploy
+# folder holds, and the shim is the loader's own file that goes into the game folder.
+function Test-DgmLoaderPackage([string]$Dir) {
+    (-not [string]::IsNullOrEmpty($Dir)) -and
+        (Test-Path -LiteralPath (DgmPath $Dir $CoreDllTail)) -and
+        (Test-Path -LiteralPath (DgmPath $Dir $CoreclrTail)) -and
+        (Test-Path -LiteralPath (DgmPath $Dir $RuntimeCoreLibTail)) -and
+        (Test-Path -LiteralPath (DgmPath $Dir $ShimName))
+}
+
+# Assemble a loader package from a folder that already carries a loader - a loader root, a mod's
+# deploy folder, a backup of a machine that had one. The binaries are not in this repo: BepInEx and
+# the .NET coreclr are third-party and hundreds of megabytes, so the package is staged beside the
+# tool that reads it, and placing them is still this repo's job. A backup nests its runtime as
+# dotnet\dotnet\; a package is always flat, so an install reads one shape.
+function Copy-DgmLoaderPackage {
+    param(
+        [string]$From,
+        [string]$To,
+        [string]$ModulePath = '',
+        [switch]$DryRun
+    )
+    $From = Resolve-DgmFullPath $From
+    $To = Resolve-DgmFullPath $To
+    if (-not (Test-Path -LiteralPath $From)) { throw "no folder to stage a loader package from: $From" }
+    if (Test-DgmReparsePath $From) { throw "$From is a link or junction; staging from it would copy what it points at." }
+    $coreSrc = if (Test-Path -LiteralPath (DgmPath $From $CoreDllTail)) { DgmPath $From 'BepInEx\core' } else { '' }
+    $runtimeSrc = if (Test-Path -LiteralPath (DgmPath $From $RuntimeCoreLibTail)) { DgmPath $From 'dotnet' }
+                  elseif (Test-Path -LiteralPath (DgmPath $From 'dotnet\dotnet\System.Private.CoreLib.dll')) { DgmPath $From 'dotnet\dotnet' }
+                  else { '' }
+    $shimSrc = if (Test-Path -LiteralPath (DgmPath $From $ShimName)) { DgmPath $From $ShimName } else { '' }
+    if (-not $coreSrc) { throw "$From has no ${CoreDllTail}: it is neither a loader root nor a loader package." }
+    if (-not $runtimeSrc) { throw "$From has no ${RuntimeCoreLibTail}: the .NET coreclr that starts the game's domain is not in it." }
+    $actions = @()
+    $actions += @{ Action = 'stage-core-dir'; Path = (DgmPath $To 'BepInEx\core') }
+    $actions += @{ Action = 'stage-runtime-dir'; Path = (DgmPath $To 'dotnet') }
+    if ($shimSrc) { $actions += @{ Action = 'stage-shim'; Path = (DgmPath $To $ShimName) } }
+    else { $actions += @{ Action = 'no-shim'; Path = $From } }
+    if (-not $DryRun) {
+        New-Item -ItemType Directory -Force -Path (DgmPath $To 'BepInEx\core'), (DgmPath $To 'dotnet') | Out-Null
+        foreach ($file in @(Get-ChildItem -LiteralPath $coreSrc -File -Recurse)) {
+            $dest = DgmPath (DgmPath $To 'BepInEx\core') ($file.FullName.Substring($coreSrc.Length).TrimStart(''))
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+            Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
+        }
+        foreach ($file in @(Get-ChildItem -LiteralPath $runtimeSrc -File -Recurse)) {
+            $dest = DgmPath (DgmPath $To 'dotnet') ($file.FullName.Substring($runtimeSrc.Length).TrimStart(''))
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+            Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
+        }
+        if ($shimSrc) { Copy-Item -LiteralPath $shimSrc -Destination (DgmPath $To $ShimName) -Force }
+        if ($ModulePath) {
+            New-Item -ItemType Directory -Force -Path (DgmPath $To 'loader') | Out-Null
+            Copy-Item -LiteralPath $ModulePath -Destination (DgmPath $To 'loader\ModLoader.ps1') -Force
+        }
+    }
+    @{ PackageDir = $To; Actions = $actions; IsPackage = (Test-DgmLoaderPackage $To) }
 }
 
 # Put the loader where the game can find it: BepInEx core, the .NET coreclr, the shim in the game
@@ -523,6 +604,14 @@ function Install-DgmLoader {
         [switch]$DryRun,
         [switch]$Force
     )
+    # A package named relative to the folder the caller runs from is joined twice over: a file's own
+    # full path, minus that relative prefix, names a tail that is not a tail, and the copies land
+    # under a mangled path inside the loader root - which is how one install wrote
+    # BepInEx\core\cMod\_sandbox\deploy-il2cpp\BepInEx\core\... into a real loader. Every folder here
+    # is answered as a full path.
+    if ($GameDir) { $GameDir = Resolve-DgmFullPath $GameDir }
+    if ($LoaderRoot) { $LoaderRoot = Resolve-DgmFullPath $LoaderRoot }
+    if ($SourceDir) { $SourceDir = Resolve-DgmFullPath $SourceDir }
     if (-not (Test-DgmLoaderGame $GameDir)) {
         throw "$GameDir is not a Disc Golf Masters IL2CPP install (it needs $GameExeName and $Il2CppName)."
     }

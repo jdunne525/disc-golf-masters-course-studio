@@ -4,28 +4,12 @@ param(
     [switch]$SkipInteropGate
 )
 
-# Get-FileHash is missing from this machine's Windows PowerShell; SHA-256 is a .NET call.
-if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
-    function Get-FileHash {
-        param([string]$LiteralPath, [string]$Algorithm = 'SHA256')
-        $bytes = [System.IO.File]::ReadAllBytes($LiteralPath)
-        # Two things made this shim answer nothing. HashAlgorithm::Create(name) hands back a string
-        # on this machine's Windows PowerShell, and PowerShell names are case-insensitive, so
-        # `$algorithm` IS the [string] $Algorithm parameter: whatever was assigned there came back a
-        # string and ComputeHash threw. The throw was not terminating, both hashes came out empty and
-        # the check that the installed dll equals the build output passed on every build. The
-        # algorithm type's own Create, under a name that does not collide with the parameter.
-        $hasher = switch ($Algorithm) {
-            'SHA1' { [System.Security.Cryptography.SHA1]::Create() }
-            'MD5' { [System.Security.Cryptography.MD5]::Create() }
-            default { [System.Security.Cryptography.SHA256]::Create() }
-        }
-        $digest = $hasher.ComputeHash($bytes)
-        $text = New-Object System.Text.StringBuilder
-        foreach ($b in $digest) { [void]$text.Append($b.ToString('x2')) }
-        return [pscustomobject]@{ Path = $LiteralPath; Algorithm = $Algorithm; Hash = $text.ToString().ToUpperInvariant() }
-    }
-}
+# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); the shim
+# is one definition for every tool here (Tools\FileHashShim.ps1), and it defines itself only when the
+# cmdlet is absent.
+$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
+    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if ($hashShim) { . $hashShim }
 
 # Build against the interop the installed game generated, which is the only reference set that
 # means anything: a member Unity's own assemblies carry but this build's interop does not compiles
@@ -176,7 +160,11 @@ if (Test-Path -LiteralPath $loaderModule -PathType Leaf) {
     if ($loaderRoot) {
         $loaderPluginDir = [IO.Path]::GetFullPath((Join-Path $loaderRoot 'BepInEx\plugins')).TrimEnd('\', '/')
         $installedPluginDir = [IO.Path]::GetFullPath($pluginDir).TrimEnd('\', '/')
-        if ($loaderPluginDir -ieq $installedPluginDir) {
+        # the plugin sits in a folder of its own under the loader's plugin folder, so the test is
+        # "under it", not "equal to it": Course Studio's dll lives in CustomCourseLoader\, and its
+        # courses and imported maps sit beside that dll
+        if ($installedPluginDir -ieq $loaderPluginDir -or
+            $installedPluginDir.ToLowerInvariant().StartsWith($loaderPluginDir.ToLowerInvariant() + '\')) {
             $registry = Get-DgmModRegistry $loaderRoot
             $recordedGame = $GameRoot
             if (-not (Test-Path -LiteralPath (Join-Path $GameRoot 'Disc Golf Masters.exe') -PathType Leaf)) {
