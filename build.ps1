@@ -180,9 +180,15 @@ if (Test-Path -LiteralPath $loaderModule -PathType Leaf) {
                 }
             }
             if ($recordedGame) {
-                # the version the dll carries, or what this plugin's own file in that folder already
-                # said, which is how the record keeps its version when a build stamps none
-                $builtVersion = [string](Get-Item -LiteralPath $builtDll).VersionInfo.FileVersion
+                # the version the plugin is released under, read from the same Plugin.cs the release
+                # packager reads: a player sees this line in the loader's status, and an assembly's
+                # default file version of 1.0.0.0 says nothing about which Course Studio is installed.
+                $pluginVersionSource = Join-Path $PSScriptRoot 'Plugin.cs'
+                $versionMatch = if (Test-Path -LiteralPath $pluginVersionSource -PathType Leaf) {
+                    Select-String -LiteralPath $pluginVersionSource -Pattern 'PluginVersion\s*=\s*"([^"]+)"' | Select-Object -First 1
+                } else { $null }
+                $builtVersion = if ($versionMatch) { $versionMatch.Matches[0].Groups[1].Value }
+                                 else { [string](Get-Item -LiteralPath $builtDll).VersionInfo.FileVersion }
                 if ([string]::IsNullOrWhiteSpace($builtVersion)) {
                     $builtVersion = [string](Get-DgmPluginDlls -LoaderRoot $loaderRoot | Where-Object { $_.Name -eq 'CustomCourseLoader.dll' }).Version
                 }

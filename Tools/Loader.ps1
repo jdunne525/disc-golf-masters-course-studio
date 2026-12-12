@@ -253,6 +253,17 @@ switch ($Verb.ToLowerInvariant()) {
                 $Version = [string]((Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).pluginVersion)
             }
         }
+        if (-not $Version) {
+            # the version this plugin is released under, read from the same Plugin.cs the release
+            # packager reads: a player sees this in the loader's status, and an assembly stamp of
+            # 1.0.0+<commit> says nothing about which Course Studio is installed
+            $pluginSource = Join-Path $repoRoot 'Plugin.cs'
+            if (Test-Path -LiteralPath $pluginSource -PathType Leaf) {
+                $found = Select-String -LiteralPath $pluginSource -Pattern 'PluginVersion\s*=\s*"([^"]+)"' |
+                         Select-Object -First 1
+                if ($found) { $Version = $found.Matches[0].Groups[1].Value }
+            }
+        }
         if (-not $Version) { $Version = (Get-DgmPluginDlls -LoaderRoot $root | Where-Object { $_.Name -eq $pluginDllName }).Version }
 
         $recordFile = if ($SkipRecord) { '' } else { Join-Path $repoRoot 'game-root.txt' }

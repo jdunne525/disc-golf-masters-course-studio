@@ -551,6 +551,9 @@ function Copy-DgmLoaderPackage {
         [string]$From,
         [string]$To,
         [string]$ModulePath = '',
+        # the doorstop shim, from a folder other than $From: an external loader's own copy of the
+        # shim can be missing while the game folder carries one, and a package needs that file
+        [string]$Shim = '',
         [switch]$DryRun
     )
     $From = Resolve-DgmFullPath $From
@@ -561,7 +564,11 @@ function Copy-DgmLoaderPackage {
     $runtimeSrc = if (Test-Path -LiteralPath (DgmPath $From $RuntimeCoreLibTail)) { DgmPath $From 'dotnet' }
                   elseif (Test-Path -LiteralPath (DgmPath $From 'dotnet\dotnet\System.Private.CoreLib.dll')) { DgmPath $From 'dotnet\dotnet' }
                   else { '' }
-    $shimSrc = if (Test-Path -LiteralPath (DgmPath $From $ShimName)) { DgmPath $From $ShimName } else { '' }
+    $shimSrc = if ($Shim -and (Test-Path -LiteralPath $Shim -PathType Leaf)) { (Resolve-DgmFullPath $Shim) }
+               elseif (Test-Path -LiteralPath (DgmPath $From $ShimName)) { DgmPath $From $ShimName } else { '' }
+    if ($Shim -and -not (Test-Path -LiteralPath $Shim -PathType Leaf)) {
+        throw "-Shim names no doorstop shim to stage: $Shim"
+    }
     if (-not $coreSrc) { throw "$From has no ${CoreDllTail}: it is neither a loader root nor a loader package." }
     if (-not $runtimeSrc) { throw "$From has no ${RuntimeCoreLibTail}: the .NET coreclr that starts the game's domain is not in it." }
     $actions = @()
@@ -996,6 +1003,22 @@ function Test-DgmProtectedFile([string]$Path) {
     return $false
 }
 
+# Whether a file under the loader is one the loader never shipped: a plugin's config in
+# BepInEx\config, or any log. BepInEx writes the config folder and its log when the game runs, and
+# a mod's own uninstall keeps its config and its log so that a reinstall comes back to the settings
+# the player left - including the play token, which is pasted once. If the loader's own removal
+# deleted them, uninstalling both mods would cost that token and the fix would be invisible until
+# someone reinstalled. The loader takes the runtime it installed and the folders that end up empty;
+# it does not answer for a mod's settings.
+function Test-DgmNotLoaderFile([string]$Path) {
+    if ([string]::IsNullOrEmpty($Path)) { return $false }
+    $full = try { [System.IO.Path]::GetFullPath($Path) } catch { return $true }
+    foreach ($part in $full.Split([char]92)) {
+        if ($part -ieq 'config') { return $true }
+    }
+    return $full.EndsWith('.log', [System.StringComparison]::OrdinalIgnoreCase)
+}
+
 # Delete one file, reporting what happened rather than assuming it. A file another process holds,
 # or a file that is not there, is said by name; the record of what remains is what the next run
 # finishes.
@@ -1148,6 +1171,10 @@ function Remove-DgmLoader {
         foreach ($file in @(Get-ChildItem -LiteralPath $dir -File -Recurse -Force -ErrorAction SilentlyContinue)) {
             if (Test-DgmProtectedFile $file.FullName) {
                 $actions += @{ Action = 'kept'; Path = $file.FullName; Reason = 'player data' }
+                continue
+            }
+            if (Test-DgmNotLoaderFile $file.FullName) {
+                $actions += @{ Action = 'kept'; Path = $file.FullName; Reason = 'a mod''s settings, not the loader''s' }
                 continue
             }
             $actions += Remove-DgmTrackedFile -Path $file.FullName -DryRun:$DryRun
@@ -1382,6 +1409,20 @@ function Initialize-DgmLoaderAdoption {
             -Note $(if ($plan.IniMarker) { "adopted from an install made before the mod loader repo existed; that install wrote: $($plan.IniMarker)" }
                     else { 'adopted from an install made before the mod loader repo existed' }) `
             -SourceShim $SourceShim -DryRun:$DryRun
+    }
+    # An external loader keeps its own copy of the shim beside its BepInEx, the same rule install
+    # keeps: it is what a later install or a re-adopt has to put back in the game folder when Steam's
+    # verify replaced the game's own winhttp.dll. An adopt that only rewrote the ini left an adopted
+    # loader without it, and the mod's setup program then had no shim to carry.
+    $rootShim = DgmPath $root $ShimName
+    if (($root -ne $GameDir) -and (-not (Test-Path -LiteralPath $rootShim -PathType Leaf))) {
+        $rootShimSource = if ($SourceShim -and (Test-Path -LiteralPath $SourceShim -PathType Leaf)) { $SourceShim }
+                         elseif (Test-Path -LiteralPath (DgmPath $GameDir $ShimName) -PathType Leaf) { DgmPath $GameDir $ShimName }
+                         else { '' }
+        if ($rootShimSource) {
+            if (-not $DryRun) { Copy-Item -LiteralPath $rootShimSource -Destination $rootShim -Force }
+            $switch = @($switch) + @{ Action = 'copy-loader-shim'; Path = $rootShim; Source = $rootShimSource }
+        }
     }
     return [pscustomobject]@{
         LoaderRoot = $root
