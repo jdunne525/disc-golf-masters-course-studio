@@ -157,14 +157,17 @@ internal sealed partial class CourseRegistry
 
     public void AppendLayouts(Il2CppSystem.Collections.Generic.List<CourseLayout> loadedLayouts)
     {
-        if (_pendingCourseSelectionView != null && !_selectorBuilding)
-            return;
-
+        // Reading the game's layout list is not the risky half - adding to a game-owned list while
+        // the selector is building one is. The read happens even while a selector setup is pending,
+        // because the game hands its layout list over once: a run whose list arrived during that
+        // window registered nothing, and the selector's own fallback read does not always answer.
         // Catalog/previews are optional editor output. A game API change here
         // must not prevent playable custom layouts from being registered.
         try { CourseCatalogExporter.ExportBuiltInCourses(loadedLayouts); }
         catch (Exception ex) { _log.LogWarning($"Could not export the built-in catalog; continuing custom course registration: {ex.Message}"); }
         RegisterLayouts(loadedLayouts);
+        if (_pendingCourseSelectionView != null && !_selectorBuilding)
+            return;
         foreach (var record in _records)
         {
             if (record.Layout != null && !ContainsReference(loadedLayouts, record.Layout))

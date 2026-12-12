@@ -45,7 +45,11 @@ internal sealed partial class CourseRegistry
 
         if (CourseLoadingOverlay.SelectorLoading && _selectionLoadGate.TimedOut(Time.unscaledTime))
         {
-            _log.LogWarning("Course list loading timed out while waiting for its layout; releasing the selector.");
+            // Releasing the selector means letting the player use it, not dropping the courses: the
+            // entries this run has layouts for are added on the way out, so a list whose layout never
+            // settles to a stable height still ends up showing the imported courses.
+            _log.LogWarning("Course list loading timed out while waiting for its layout; adding what is registered and releasing the selector.");
+            PreparePendingCourseSelection();
             FinishCourseSelectionLoading();
         }
     }
