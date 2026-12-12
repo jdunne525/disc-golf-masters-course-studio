@@ -179,6 +179,36 @@ index 24f23df..3934558 100644
  Write-Host "Installed Course Studio $($manifest.pluginVersion) to $gameRootFull."
  Write-Host "Active plugin folder: $destinationPluginRoot"
  Write-Host "Updated $editorFilesCopied editor files; preserved existing course, map, card, generated catalog, map preview, and personal-best data."
+diff --git a/InstallUpdateAfterExit.ps1 b/InstallUpdateAfterExit.ps1
+index 7a189ba..5904af5 100644
+--- a/InstallUpdateAfterExit.ps1
++++ b/InstallUpdateAfterExit.ps1
+@@ -1,4 +1,9 @@
+ $ErrorActionPreference = 'Stop'
++# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); the shim
++# is one definition for every tool here, and it defines itself only when the cmdlet is absent.
++$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
++    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
++if ($hashShim) { . $hashShim }
+ 
+ $builtDll = Join-Path $PSScriptRoot 'bin\Release\net6.0\CustomCourseLoader.dll'
+ $installedDll = Join-Path $PSScriptRoot '..\BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll'
+diff --git a/New-ReleasePackage.ps1 b/New-ReleasePackage.ps1
+index 225c147..e0501d3 100644
+--- a/New-ReleasePackage.ps1
++++ b/New-ReleasePackage.ps1
+@@ -7,6 +7,11 @@ param(
+ )
+ 
+ $ErrorActionPreference = 'Stop'
++# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); the shim
++# is one definition for every tool here, and it defines itself only when the cmdlet is absent.
++$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
++    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
++if ($hashShim) { . $hashShim }
+ $projectRoot = [IO.Path]::GetFullPath($PSScriptRoot)
+ if ([string]::IsNullOrWhiteSpace($GameRoot)) { $GameRoot = (Resolve-Path -LiteralPath (Join-Path $projectRoot '..')).Path }
+ if ([string]::IsNullOrWhiteSpace($OutputDirectory)) { $OutputDirectory = Join-Path $projectRoot 'dist' }
 diff --git a/Plugin.cs b/Plugin.cs
 index 1faa933..30e0541 100644
 --- a/Plugin.cs
@@ -2101,10 +2131,23 @@ index c88e581..1f3c690 100644
              RenderTexture.active = target;
              readableCopy = new Texture2D(width, height, TextureFormat.RGBA32, false);
 diff --git a/Setup-CourseStudio.ps1 b/Setup-CourseStudio.ps1
-index 3b5adfb..527092c 100644
+index 3b5adfb..93d3d14 100644
 --- a/Setup-CourseStudio.ps1
 +++ b/Setup-CourseStudio.ps1
-@@ -106,7 +106,25 @@ if ($manifest.draft -and -not $AllowDraft) {
+@@ -9,6 +9,12 @@ param(
+ )
+ 
+ $ErrorActionPreference = 'Stop'
++# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them). In the
++# repo the shim sits under Tools; in an extracted release package it is absent and the machine's own
++# cmdlet is what runs, so this is looked for rather than required.
++$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
++    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
++if ($hashShim) { . $hashShim }
+ if ([string]::IsNullOrWhiteSpace($PackageRoot)) { $PackageRoot = $PSScriptRoot }
+ [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+ $bepUrl = 'https://builds.bepinex.dev/projects/bepinex_be/791/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.791%2Bb782da4.zip'
+@@ -106,7 +112,28 @@ if ($manifest.draft -and -not $AllowDraft) {
  $temp = Join-Path ([IO.Path]::GetTempPath()) ('DgmCourseSetup-' + [guid]::NewGuid().ToString('N'))
  New-Item -ItemType Directory -Path $temp | Out-Null
  try {
@@ -2115,8 +2158,11 @@ index 3b5adfb..527092c 100644
 +    # another framework and is refused rather than overwritten.
 +    $loaderModule = Join-Path $PackageRoot 'vendor\mod-loader\ModLoader.ps1'
 +    $loaderRoot = $null
++    $loaderLoaded = $false
++    $broughtBepInEx = $false
 +    if (Test-Path -LiteralPath $loaderModule -PathType Leaf) {
 +        . $loaderModule
++        $loaderLoaded = $true
 +        $loaderState = Get-DgmGameFolderState -GameDir $GameRoot
 +        if ($loaderState.IniOwnership -eq 'foreign') {
 +            throw "doorstop_config.ini carries a marker the Disc Golf Masters mod loader does not know, so it belongs to another mod framework. Course Studio will not overwrite it; no loader files were changed."
@@ -2131,16 +2177,17 @@ index 3b5adfb..527092c 100644
      $core = Join-Path $bepInExRoot 'core\BepInEx.Core.dll'
      $il2cpp = Join-Path $bepInExRoot 'core\BepInEx.Unity.IL2CPP.dll'
      $hasCore = Test-Path -LiteralPath $core -PathType Leaf
-@@ -115,7 +133,7 @@ try {
+@@ -115,7 +142,8 @@ try {
      Assert-UnlinkedPath ([IO.Path]::GetPathRoot($bepInExRoot)) $il2cpp
      if ($hasCore -xor $hasIl2cpp) { throw 'An incomplete BepInEx installation was found. Please repair it before running setup.' }
      if (-not $hasCore -and $bepInExRoot -ine (Join-Path $GameRoot 'BepInEx')) { throw "Doorstop points to a missing external BepInEx installation at $bepInExRoot. Repair that mod's loader first. No loader files were changed." }
 -    if (-not $hasCore) {
 +    if (-not $hasCore -and -not $loaderRoot) {
++        $broughtBepInEx = $true
          $archive = Join-Path $temp 'bepinex.zip'
          Get-VerifiedFile $BepInExArchive $bepUrl $archive $bepHash 'BepInEx'
          Add-Type -AssemblyName System.IO.Compression.FileSystem
-@@ -170,7 +188,32 @@ try {
+@@ -170,7 +198,45 @@ try {
          Get-VerifiedFile $NodeBinary $nodeUrl $newNode $nodeHash 'Node.js'
      }
      Write-Host 'Installing Course Studio and the custom map loader...'
@@ -2150,6 +2197,19 @@ index 3b5adfb..527092c 100644
 +        $studioVersion = [string]((Get-Content -LiteralPath $packageManifest -Raw | ConvertFrom-Json).pluginVersion)
 +    }
      & (Join-Path $PackageRoot 'Install-CourseStudio.ps1') -GameRoot $GameRoot -BepInExRoot $bepInExRoot -AllowDraft:$AllowDraft
++    # This setup put BepInEx into the game folder itself, so this folder is now a loader. The mod
++    # loader owns those two game-folder files, and the ini it writes says enabled = true and
++    # ignore_disable_switch = true - a DOORSTOP_DISABLE inherited from Steam would otherwise start
++    # no loader and the plugin would never load. Adoption is the loader's own verb: it registers
++    # every plugin found here and marks the ini as the loader's, copying and deleting nothing.
++    if (-not $loaderRoot -and $loaderLoaded -and $broughtBepInEx -and (Test-Path -LiteralPath $il2cpp -PathType Leaf)) {
++        $adoption = Initialize-DgmLoaderAdoption -GameDir $GameRoot -LoaderRoot $GameRoot -BroughtInBy 'Course Studio'
++        $switchActions = @(Write-DgmLoaderSwitch -GameDir $GameRoot -LoaderRoot $GameRoot `
++            -SourceShim (Join-Path $GameRoot 'winhttp.dll') -BroughtInBy 'Course Studio')
++        foreach ($action in $switchActions) { Write-Host "  $($action.Action): $($action.Path)" }
++        $loaderRoot = $GameRoot
++        Write-Host "Course Studio brought the mod loader in at $GameRoot; its ini carries enabled = true and ignore_disable_switch = true."
++    }
 +    if ($loaderRoot) {
 +        $pluginDll = Join-Path $bepInExRoot 'plugins\CustomCourseLoader\CustomCourseLoader.dll'
 +        $pluginFolder = Split-Path -Parent $pluginDll
@@ -2173,16 +2233,86 @@ index 3b5adfb..527092c 100644
      $previousPlugin = Join-Path $GameRoot 'BepInEx\plugins\CustomCourseLoader'
      if ($bepInExRoot -ine (Join-Path $GameRoot 'BepInEx') -and (Test-Path -LiteralPath $previousPlugin -PathType Container)) {
          Write-Warning "An inactive Course Studio folder was preserved at $previousPlugin. Use the new desktop shortcut and import any courses/maps from that folder into the active plugin folder printed above."
+diff --git a/Tools/FileHashShim.ps1 b/Tools/FileHashShim.ps1
+new file mode 100644
+index 0000000..534cf89
+--- /dev/null
++++ b/Tools/FileHashShim.ps1
+@@ -0,0 +1,47 @@
++# FileHashShim.ps1 - a Get-FileHash for a Windows PowerShell that does not carry one.
++#
++# Some Windows PowerShell 5.1 installs have no Get-FileHash at all - the utility module is trimmed -
++# and SHA-256 is then a .NET call. Every tool that compares a file's bytes needs the same answer, so
++# this is one definition rather than one per script. Dot-source it near the top of a script:
++#
++#   . (Join-Path $PSScriptRoot 'FileHashShim.ps1')
++#
++# It defines the function only when the real cmdlet is absent, so a machine that has the cmdlet keeps
++# the cmdlet - including its -Path wildcards and its multi-file behavior - and nothing here shadows it.
++# The shape it returns is the cmdlet's: Path, Algorithm, Hash as uppercase hex.
++
++if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
++    function Get-FileHash {
++        [CmdletBinding()]
++        param(
++            [string]$Path,
++            [string]$LiteralPath,
++            [string]$Algorithm = 'SHA256'
++        )
++        $target = if ($LiteralPath) { $LiteralPath } elseif ($Path) { $Path }
++                  else { throw 'Get-FileHash needs a path.' }
++        # One file, exactly as the callers use it; a wildcard would need the cmdlet's own enumeration.
++        $full = [System.IO.Path]::GetFullPath($target)
++        if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { throw "file not found for hashing: $full" }
++        # The algorithm types' own Create, and no local named like the $Algorithm parameter: PowerShell
++        # names are not case-sensitive, so a helper variable of that name reads back the parameter and
++        # a hash computed from it comes out empty.
++        $hasher = switch ($Algorithm) {
++            'SHA1' { [System.Security.Cryptography.SHA1]::Create() }
++            'MD5' { [System.Security.Cryptography.MD5]::Create() }
++            'SHA256' { [System.Security.Cryptography.SHA256]::Create() }
++            default { throw "unsupported hash algorithm: $Algorithm" }
++        }
++        try {
++            $stream = [System.IO.File]::OpenRead($full)
++            try { $digest = $hasher.ComputeHash($stream) } finally { $stream.Dispose() }
++        } finally { $hasher.Dispose() }
++        $hex = New-Object System.Text.StringBuilder
++        foreach ($byte in $digest) { [void]$hex.Append($byte.ToString('x2')) }
++        [pscustomobject]@{
++            Path = $full
++            Algorithm = $Algorithm
++            Hash = $hex.ToString().ToUpperInvariant()
++        }
++    }
++}
+diff --git a/Tools/Install-CourseModPackage.ps1 b/Tools/Install-CourseModPackage.ps1
+index 4960358..438aab6 100644
+--- a/Tools/Install-CourseModPackage.ps1
++++ b/Tools/Install-CourseModPackage.ps1
+@@ -6,6 +6,11 @@ param(
+ 
+ $ErrorActionPreference = 'Stop'
+ $packageRoot = [IO.Path]::GetFullPath($PSScriptRoot)
++# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); in the
++# repo the shim sits beside this script, and in an extracted course package it is simply absent.
++$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
++    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
++if ($hashShim) { . $hashShim }
+ $gameRootFull = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $GameRoot).Path).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+ $pluginRoot = [IO.Path]::GetFullPath((Join-Path $gameRootFull 'BepInEx\plugins\CustomCourseLoader')).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+ $manifestPath = Join-Path $packageRoot 'manifest.json'
 diff --git a/Tools/Loader.ps1 b/Tools/Loader.ps1
 new file mode 100644
-index 0000000..8ae4126
+index 0000000..114ab18
 --- /dev/null
 +++ b/Tools/Loader.ps1
-@@ -0,0 +1,359 @@
+@@ -0,0 +1,398 @@
 +# Loader.ps1 - Course Studio's side of the shared Disc Golf Masters mod loader.
 +#
 +#   powershell -File Tools\Loader.ps1 status
 +#   powershell -File Tools\Loader.ps1 install   [-SourceDir <release folder>] [-GameRoot <install>]
++#                                    [-LoaderPackage <loader repo's package>]   (only when no loader exists yet)
 +#   powershell -File Tools\Loader.ps1 enable|disable -Mod coursestudio
 +#   powershell -File Tools\Loader.ps1 uninstall -Mod coursestudio [-DryRun]
 +#   powershell -File Tools\Loader.ps1 adopt
@@ -2204,6 +2334,10 @@ index 0000000..8ae4126
 +    [string]$LoaderRoot = '',
 +    [string]$Mod = 'coursestudio',
 +    [string]$SourceDir = '',
++    # where the loader's own files come from when there is no loader yet: the loader
++    # repo's staged package, which tools\stage-package.ps1 assembles. This repo ships no BepInEx and
++    # no .NET coreclr, so a Course Studio install that has to bring a loader reads that folder.
++    [string]$LoaderPackage = '',
 +    [string]$Dll = '',
 +    [string]$Version = '',
 +    [switch]$SkipRecord,
@@ -2218,7 +2352,33 @@ index 0000000..8ae4126
 +    Write-Host 'vendor\mod-loader\ModLoader.ps1 is missing: pin it with tools\pin-loader.ps1 from the loader repo.'
 +    exit 1
 +}
++
 +. $module
++
++# Where the loader's files come from when a game has no loader yet, in the order a person would
++# reach them: what they named, what they pointed the environment at, the loader repo cloned beside
++# this one, and this repo's release folder if it happens to carry the loader itself. The folder has
++# to be a loader package - BepInEx core, a flat coreclr runtime and the doorstop shim - or it is not
++# an answer.
++function Resolve-LoaderPackage([string]$Chosen) {
++    # A package named and not one is an error, not a hint to go looking elsewhere: the caller said
++    # where the loader's files are, and quietly using another folder would install something they
++    # did not ask for.
++    if ($Chosen) {
++        $named = [System.IO.Path]::GetFullPath($Chosen)
++        if (Test-DgmLoaderPackage $named) { return $named }
++        Write-Host "$named is not a loader package: it needs $CoreDllTail, $CoreclrTail, $RuntimeCoreLibTail and $ShimName. tools\stage-package.ps1 in the loader repo assembles one from a folder that already carries a loader."
++        return ''
++    }
++    $candidates = @()
++    if ($env:DGM_MOD_LOADER_PACKAGE) { $candidates += [System.IO.Path]::GetFullPath($env:DGM_MOD_LOADER_PACKAGE) }
++    if ($env:DGM_MOD_LOADER_REPO) { $candidates += [System.IO.Path]::GetFullPath((Join-Path $env:DGM_MOD_LOADER_REPO 'package')) }
++    $candidates += [System.IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $repoRoot) 'DiscGolfMasters_ModLoader\package'))
++    $candidates += [System.IO.Path]::GetFullPath((Join-Path $repoRoot 'package'))
++    if ($SourceDir) { $candidates += [System.IO.Path]::GetFullPath($SourceDir) }
++    foreach ($c in $candidates) { if (Test-DgmLoaderPackage $c) { return $c } }
++    return ''
++}
 +
 +$modId = 'coursestudio'
 +$modName = 'Course Studio'
@@ -2366,11 +2526,19 @@ index 0000000..8ae4126
 +        # the loader first: whichever mod installs first owns bringing it, and the ini it writes
 +        # carries enabled = true and ignore_disable_switch = true. The package is handed over only
 +        # when there is no loader yet - a mod installing onto a loader that exists copies its own
-+        # plugin and nothing else, and this repo's folder is not a loader package: passing it there
-+        # made the loader look for winhttp.dll in this checkout and refuse an install that had
-+        # nothing to copy.
-+        $loaderPackage = if (-not (Test-DgmLoaderRoot $root)) { $SourceDir } else { '' }
-+        Install-DgmLoader -GameDir $game -LoaderRoot $root -SourceDir $loaderPackage -BroughtInBy $modName `
++        # plugin and nothing else. This repo's folder is not a loader package: it ships no BepInEx
++        # core and no .NET coreclr, so what brings a loader is the loader repo's staged package.
++        # (the local is not spelled like the parameter: PowerShell names are not case-sensitive,
++        # and a variable that answers to both would read back as empty on its own first line.)
++        $bringFrom = ''
++        if (-not (Test-DgmLoaderRoot $root)) {
++            $bringFrom = Resolve-LoaderPackage $LoaderPackage
++            if (-not $bringFrom) {
++                Write-Host "no loader at $root and no loader package to bring one from: stage the loader repo's package with its tools\stage-package.ps1 -From <a folder that carries a loader>, clone that repo beside this one, or pass -LoaderPackage <folder>. Nothing was changed."
++                exit 3
++            }
++        }
++        Install-DgmLoader -GameDir $game -LoaderRoot $root -SourceDir $bringFrom -BroughtInBy $modName `
 +            -ModulePath $module | ForEach-Object { $_.Actions } | ForEach-Object {
 +                Write-Host "  $($_.Action) $($_.Path)$(if ($_.Reason) { " ($($_.Reason))" } else { '' })"
 +            }
@@ -2538,6 +2706,38 @@ index 0000000..8ae4126
 +        exit 1
 +    }
 +}
+diff --git a/Tools/New-CourseModPackage.ps1 b/Tools/New-CourseModPackage.ps1
+index 3b8c901..c1a6726 100644
+--- a/Tools/New-CourseModPackage.ps1
++++ b/Tools/New-CourseModPackage.ps1
+@@ -11,6 +11,11 @@ param(
+ )
+ 
+ $ErrorActionPreference = 'Stop'
++# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); the shim
++# is one definition for every tool here, and it defines itself only when the cmdlet is absent.
++$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
++    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
++if ($hashShim) { . $hashShim }
+ $pluginRoot = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $PluginDirectory).Path).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+ $coursesRoot = [IO.Path]::GetFullPath((Join-Path $pluginRoot 'Courses')).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+ $courseFullPath = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $CoursePath).Path)
+diff --git a/Tools/New-OneClickInstaller.ps1 b/Tools/New-OneClickInstaller.ps1
+index 36460c8..fab1f59 100644
+--- a/Tools/New-OneClickInstaller.ps1
++++ b/Tools/New-OneClickInstaller.ps1
+@@ -4,6 +4,11 @@ param(
+     [Parameter(Mandatory=$true)][string]$OutputPath
+ )
+ $ErrorActionPreference = 'Stop'
++# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); the shim
++# is one definition for every tool here, and it defines itself only when the cmdlet is absent.
++$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
++    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
++if ($hashShim) { . $hashShim }
+ $archive = (Resolve-Path -LiteralPath $ArchivePath).Path
+ $output = [IO.Path]::GetFullPath($OutputPath)
+ if (Test-Path -LiteralPath $output) { throw "Output already exists: $output" }
 diff --git a/Tools/Resolve-LoaderRoot.ps1 b/Tools/Resolve-LoaderRoot.ps1
 new file mode 100644
 index 0000000..d4f2e34
@@ -2618,10 +2818,19 @@ index 0000000..d4f2e34
 +}
 +exit 0
 diff --git a/Tools/TestBuildInstall.ps1 b/Tools/TestBuildInstall.ps1
-index 2c59458..6909128 100644
+index 2c59458..ded77ec 100644
 --- a/Tools/TestBuildInstall.ps1
 +++ b/Tools/TestBuildInstall.ps1
-@@ -8,10 +8,16 @@ $projectRoot = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+@@ -4,14 +4,25 @@ param(
+ )
+ 
+ $ErrorActionPreference = 'Stop'
++# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); the shim
++# is one definition for every tool here, and it defines itself only when the cmdlet is absent.
++$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
++    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
++if ($hashShim) { . $hashShim }
+ $projectRoot = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
  $projectFile = Join-Path $projectRoot 'CustomCourseLoader.csproj'
  $buildScript = Join-Path $projectRoot 'build.ps1'
  $resolvedReferenceRoot = (Resolve-Path -LiteralPath $ReferenceGameRoot).Path
@@ -2642,7 +2851,7 @@ index 2c59458..6909128 100644
  
  $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('Dgm-CourseStudio-install-test-' + [Guid]::NewGuid().ToString('N'))
  $freshGameRoot = Join-Path $tempRoot 'FreshGame'
-@@ -27,14 +33,13 @@ function Get-Hash([string]$Path) {
+@@ -27,14 +38,13 @@ function Get-Hash([string]$Path) {
  }
  
  function Copy-BuildReferences([string]$TargetGameRoot) {
@@ -2663,6 +2872,54 @@ index 2c59458..6909128 100644
      }
  }
  
+diff --git a/Tools/TestCourseConverters.ps1 b/Tools/TestCourseConverters.ps1
+index cfde227..bb9b886 100644
+--- a/Tools/TestCourseConverters.ps1
++++ b/Tools/TestCourseConverters.ps1
+@@ -2,6 +2,11 @@
+ param()
+ 
+ $ErrorActionPreference = 'Stop'
++# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); the shim
++# is one definition for every tool here, and it defines itself only when the cmdlet is absent.
++$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
++    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
++if ($hashShim) { . $hashShim }
+ $script:passed = 0
+ $converterDirectory = $PSScriptRoot
+ $sampleDirectory = Join-Path $converterDirectory 'Samples'
+diff --git a/Tools/TestCourseModPackage.ps1 b/Tools/TestCourseModPackage.ps1
+index 3d620b2..2a28c1e 100644
+--- a/Tools/TestCourseModPackage.ps1
++++ b/Tools/TestCourseModPackage.ps1
+@@ -2,6 +2,11 @@
+ param()
+ 
+ $ErrorActionPreference = 'Stop'
++# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); the shim
++# is one definition for every tool here, and it defines itself only when the cmdlet is absent.
++$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
++    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
++if ($hashShim) { . $hashShim }
+ $creator = Join-Path $PSScriptRoot 'New-CourseModPackage.ps1'
+ $installer = Join-Path $PSScriptRoot 'Install-CourseModPackage.ps1'
+ $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('dgm-course-mod-test-' + [Guid]::NewGuid().ToString('N'))
+diff --git a/Tools/TestCourseStudioInstaller.ps1 b/Tools/TestCourseStudioInstaller.ps1
+index f476bd1..e83b461 100644
+--- a/Tools/TestCourseStudioInstaller.ps1
++++ b/Tools/TestCourseStudioInstaller.ps1
+@@ -2,6 +2,11 @@
+ param([string]$ArchivePath)
+ 
+ $ErrorActionPreference = 'Stop'
++# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); the shim
++# is one definition for every tool here, and it defines itself only when the cmdlet is absent.
++$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
++    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
++if ($hashShim) { . $hashShim }
+ $projectRoot = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+ $buildDll = Join-Path $projectRoot 'bin\Release\net6.0\CustomCourseLoader.dll'
+ $installerSource = Join-Path $projectRoot 'Install-CourseStudio.ps1'
 diff --git a/Tools/TestGitIgnore.ps1 b/Tools/TestGitIgnore.ps1
 index 376a075..dd20d4c 100644
 --- a/Tools/TestGitIgnore.ps1
@@ -2777,10 +3034,10 @@ index 0000000..944575a
 +exit 7
 diff --git a/Tools/TestLoaderIntegration.ps1 b/Tools/TestLoaderIntegration.ps1
 new file mode 100644
-index 0000000..34ce552
+index 0000000..18dfe9a
 --- /dev/null
 +++ b/Tools/TestLoaderIntegration.ps1
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,320 @@
 +# TestLoaderIntegration.ps1 - Course Studio's fixture checks for the shared mod loader.
 +#
 +#   powershell -File Tools\TestLoaderIntegration.ps1 [-Scratch <dir>] [-Keep]
@@ -2838,6 +3095,7 @@ index 0000000..34ce552
 +    Write-File (Join-Path $Dir 'BepInEx\core\BepInEx.Unity.IL2CPP.dll') 'core'
 +    Write-File (Join-Path $Dir 'BepInEx\core\0Harmony.dll') 'harmony'
 +    Write-File (Join-Path $Dir 'dotnet\coreclr.dll') 'runtime'
++    Write-File (Join-Path $Dir 'dotnet\System.Private.CoreLib.dll') 'corlib'
 +    [System.IO.File]::WriteAllBytes((Join-Path $Dir 'winhttp.dll'),
 +        [System.Text.Encoding]::ASCII.GetBytes('PE stub Doorstop.Entrypoint:Start hands the process to doorstop.dll'))
 +    $Dir
@@ -2910,6 +3168,36 @@ index 0000000..34ce552
 +Write-File (Join-Path $coursesDir 'HoodCornerDGC.json') 'imported course'
 +Write-File (Join-Path $mapsDir 'hood.bundle') 'imported map'
 +Check 'and installing did not copy the package sample course over the folder''s own content' ((Get-ChildItem -LiteralPath $coursesDir -File | ForEach-Object { $_.Name }) -contains 'HoodCornerDGC.json')
++
++# ------------------------------------------- what brings a loader when there is none
++Say '- a Course Studio release folder is not a loader package, and says so rather than half-installing'
++$gameP = New-GameFolder (Join-Path $scratch 'pkg\game')
++$rootP = Join-Path $scratch 'pkg\loader'
++$releaseOnly = Join-Path $scratch 'pkg\release'
++
++$pluginSrc = Join-Path $releaseOnly 'BepInEx\plugins\CustomCourseLoader'
++Write-File (Join-Path $pluginSrc 'CustomCourseLoader.dll') 'plugin'
++Write-File (Join-Path $pluginSrc 'Courses\SampleMeadowNine.json') 'sample course'
++$noLoader = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $gameP, '-LoaderRoot', $rootP,
++                         '-SourceDir', $releaseOnly, '-LoaderPackage', (Join-Path $scratch 'pkg\absent'))
++Check 'and an install with nothing to bring a loader exits 3' ($noLoader.Code -eq 3)
++Check 'and it names the loader repo's stage-package.ps1 as the way to get one' ($noLoader.Text.Contains('stage-package.ps1'))
++Check 'and it left no loader behind' (-not (Test-Path -LiteralPath (Join-Path $rootP 'BepInEx\core\BepInEx.Unity.IL2CPP.dll')))
++Check 'and it left no doorstop configuration in the game folder' (-not (Test-Path -LiteralPath (Join-Path $gameP 'doorstop_config.ini')))
++
++Say '- and the same install goes through when the loader package is named'
++$loaderPackage = New-LoaderPackage (Join-Path $scratch 'pkg\loader-package')
++$withPackage = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $gameP, '-LoaderRoot', $rootP,
++                            '-SourceDir', $releaseOnly, '-LoaderPackage', $loaderPackage)
++Check 'and the named package brings the loader' (($withPackage.Code -eq 0) -and
++        (Test-Path -LiteralPath (Join-Path $rootP 'BepInEx\core\BepInEx.Unity.IL2CPP.dll')) -and
++        (Test-Path -LiteralPath (Join-Path $rootP 'dotnet\coreclr.dll')))
++Check 'and the plugin came from the release folder, not from the package' `
++    ((Test-Path -LiteralPath (Join-Path $rootP 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll')) -and
++     (Test-Path -LiteralPath (Join-Path $rootP 'BepInEx\plugins\CustomCourseLoader\Courses\SampleMeadowNine.json')))
++Check 'and the game folder's ini carries enabled and ignore_disable_switch' `
++    ((Read-Text (Join-Path $gameP 'doorstop_config.ini')).Contains('enabled = true') -and
++     (Read-Text (Join-Path $gameP 'doorstop_config.ini')).Contains('ignore_disable_switch = true'))
 +
 +# ---------------------------------------------------------------- TechDiscMod second (A8)
 +Say '- the other mod installs onto that loader and adds only its own plugin'
@@ -3028,6 +3316,7 @@ index 0000000..34ce552
 +$rootE = Join-Path $scratch 'adopt\loader'
 +Write-File (Join-Path $rootE 'BepInEx\core\BepInEx.Unity.IL2CPP.dll') 'core'
 +Write-File (Join-Path $rootE 'dotnet\coreclr.dll') 'runtime'
++Write-File (Join-Path $rootE 'dotnet\System.Private.CoreLib.dll') 'corlib'
 +Write-File (Join-Path $rootE 'BepInEx\plugins\TechDiscInput.Il2Cpp.dll') 'techdisc'
 +Write-File (Join-Path $rootE 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll') 'plugin'
 +Write-File (Join-Path $rootE 'BepInEx\plugins\CustomCourseLoader\Courses\HoodCornerDGC.json') 'course'
@@ -3069,11 +3358,59 @@ index 0000000..34ce552
 +
 +Say "== $script:pass passed, $script:fail failed =="
 +if ($script:fail -gt 0) { exit 1 } else { exit 0 }
+diff --git a/Tools/TestOneClickSetup.ps1 b/Tools/TestOneClickSetup.ps1
+index 1b82720..2208145 100644
+--- a/Tools/TestOneClickSetup.ps1
++++ b/Tools/TestOneClickSetup.ps1
+@@ -6,6 +6,11 @@ param(
+     [string]$SetupScriptPath
+ )
+ $ErrorActionPreference = 'Stop'
++# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); the shim
++# is one definition for every tool here, and it defines itself only when the cmdlet is absent.
++$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
++    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
++if ($hashShim) { . $hashShim }
+ $root = Join-Path ([IO.Path]::GetTempPath()) ('DgmOneClickTest-' + [Guid]::NewGuid().ToString('N'))
+ $game = Join-Path $root 'Game'
+ $package = Join-Path $root 'Package'
+diff --git a/Tools/TestReleasePackage.ps1 b/Tools/TestReleasePackage.ps1
+index 7e9c68b..d07ca34 100644
+--- a/Tools/TestReleasePackage.ps1
++++ b/Tools/TestReleasePackage.ps1
+@@ -7,6 +7,11 @@ param(
+ )
+ 
+ $ErrorActionPreference = 'Stop'
++# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); the shim
++# is one definition for every tool here, and it defines itself only when the cmdlet is absent.
++$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
++    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
++if ($hashShim) { . $hashShim }
+ $archive = (Resolve-Path -LiteralPath $ArchivePath).Path
+ $sidecar = $archive + '.sha256'
+ if (-not (Test-Path -LiteralPath $sidecar -PathType Leaf)) { throw "SHA-256 sidecar is missing: $sidecar" }
+diff --git a/Tools/Toggle-CleanMods.ps1 b/Tools/Toggle-CleanMods.ps1
+index 82e6850..6575ffb 100644
+--- a/Tools/Toggle-CleanMods.ps1
++++ b/Tools/Toggle-CleanMods.ps1
+@@ -4,6 +4,11 @@ param(
+     [ValidateSet('Enable','Disable','Status')][string]$Action
+ )
+ $ErrorActionPreference = 'Stop'
++# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); the shim
++# is one definition for every tool here, and it defines itself only when the cmdlet is absent.
++$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
++    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
++if ($hashShim) { . $hashShim }
+ 
+ function Find-SteamGame {
+     $steam = (Get-ItemProperty -Path 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
 diff --git a/build.ps1 b/build.ps1
-index 3443edd..526524b 100644
+index 3443edd..dc03a0d 100644
 --- a/build.ps1
 +++ b/build.ps1
-@@ -1,9 +1,53 @@
+@@ -1,9 +1,37 @@
  param(
      [string]$GameRoot,
 -    [string]$Configuration = 'Release'
@@ -3081,28 +3418,12 @@ index 3443edd..526524b 100644
 +    [switch]$SkipInteropGate
  )
  
-+# Get-FileHash is missing from this machine's Windows PowerShell; SHA-256 is a .NET call.
-+if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
-+    function Get-FileHash {
-+        param([string]$LiteralPath, [string]$Algorithm = 'SHA256')
-+        $bytes = [System.IO.File]::ReadAllBytes($LiteralPath)
-+        # Two things made this shim answer nothing. HashAlgorithm::Create(name) hands back a string
-+        # on this machine's Windows PowerShell, and PowerShell names are case-insensitive, so
-+        # `$algorithm` IS the [string] $Algorithm parameter: whatever was assigned there came back a
-+        # string and ComputeHash threw. The throw was not terminating, both hashes came out empty and
-+        # the check that the installed dll equals the build output passed on every build. The
-+        # algorithm type's own Create, under a name that does not collide with the parameter.
-+        $hasher = switch ($Algorithm) {
-+            'SHA1' { [System.Security.Cryptography.SHA1]::Create() }
-+            'MD5' { [System.Security.Cryptography.MD5]::Create() }
-+            default { [System.Security.Cryptography.SHA256]::Create() }
-+        }
-+        $digest = $hasher.ComputeHash($bytes)
-+        $text = New-Object System.Text.StringBuilder
-+        foreach ($b in $digest) { [void]$text.Append($b.ToString('x2')) }
-+        return [pscustomobject]@{ Path = $LiteralPath; Algorithm = $Algorithm; Hash = $text.ToString().ToUpperInvariant() }
-+    }
-+}
++# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); the shim
++# is one definition for every tool here (Tools\FileHashShim.ps1), and it defines itself only when the
++# cmdlet is absent.
++$hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
++    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
++if ($hashShim) { . $hashShim }
 +
 +# Build against the interop the installed game generated, which is the only reference set that
 +# means anything: a member Unity's own assemblies carry but this build's interop does not compiles
@@ -3128,7 +3449,7 @@ index 3443edd..526524b 100644
  $project = Join-Path $PSScriptRoot 'CustomCourseLoader.csproj'
  $pluginDir = Join-Path $GameRoot 'BepInEx\plugins\CustomCourseLoader'
  $coursesDir = Join-Path $pluginDir 'Courses'
-@@ -42,6 +86,14 @@ New-Item -ItemType Directory -Force -Path $coursesDir | Out-Null
+@@ -42,6 +70,14 @@ New-Item -ItemType Directory -Force -Path $coursesDir | Out-Null
  $builtDll = Join-Path $PSScriptRoot "bin\$Configuration\net6.0\CustomCourseLoader.dll"
  $installedDll = Join-Path $pluginDir 'CustomCourseLoader.dll'
  $builtHash = (Get-FileHash -LiteralPath $builtDll -Algorithm SHA256).Hash
@@ -3143,7 +3464,7 @@ index 3443edd..526524b 100644
  $deferredInstall = $false
  try {
      Copy-Item -LiteralPath $builtDll -Destination $installedDll -Force -ErrorAction Stop
-@@ -91,3 +143,85 @@ Write-Host "Installed CustomCourseLoader and Course Editor to $pluginDir"
+@@ -91,3 +127,89 @@ Write-Host "Installed CustomCourseLoader and Course Editor to $pluginDir"
  if ($deferredInstall) {
      Write-Host "The game can keep running; the updated loader DLL will be installed after it releases the file."
  }
@@ -3180,7 +3501,11 @@ index 3443edd..526524b 100644
 +    if ($loaderRoot) {
 +        $loaderPluginDir = [IO.Path]::GetFullPath((Join-Path $loaderRoot 'BepInEx\plugins')).TrimEnd('\', '/')
 +        $installedPluginDir = [IO.Path]::GetFullPath($pluginDir).TrimEnd('\', '/')
-+        if ($loaderPluginDir -ieq $installedPluginDir) {
++        # the plugin sits in a folder of its own under the loader's plugin folder, so the test is
++        # "under it", not "equal to it": Course Studio's dll lives in CustomCourseLoader\, and its
++        # courses and imported maps sit beside that dll
++        if ($installedPluginDir -ieq $loaderPluginDir -or
++            $installedPluginDir.ToLowerInvariant().StartsWith($loaderPluginDir.ToLowerInvariant() + '\')) {
 +            $registry = Get-DgmModRegistry $loaderRoot
 +            $recordedGame = $GameRoot
 +            if (-not (Test-Path -LiteralPath (Join-Path $GameRoot 'Disc Golf Masters.exe') -PathType Leaf)) {
@@ -3660,10 +3985,10 @@ index 0000000..09c4b29
 +if (@($result.Missing).Count -gt 0) { exit 1 } else { exit 0 }
 diff --git a/vendor/mod-loader/ModLoader.ps1 b/vendor/mod-loader/ModLoader.ps1
 new file mode 100644
-index 0000000..ab49781
+index 0000000..b4b77b4
 --- /dev/null
 +++ b/vendor/mod-loader/ModLoader.ps1
-@@ -0,0 +1,1370 @@
+@@ -0,0 +1,1459 @@
 +# ModLoader.ps1 - the loader a Disc Golf Masters mod loads through, and the record of the mods
 +# installed on it.
 +#
@@ -3702,6 +4027,10 @@ index 0000000..ab49781
 +$LoaderDirName = 'loader'
 +$CoreDllTail = 'BepInEx\core\BepInEx.Unity.IL2CPP.dll'
 +$CoreclrTail = 'dotnet\coreclr.dll'
++# The runtime's own core library: a dotnet folder with coreclr.dll and nothing beside it is a loader
++# someone stopped writing half way through, and a game started under it exits at once with nothing in
++# the log - which is how one machine was left after an install that copied only coreclr.dll.
++$RuntimeCoreLibTail = 'dotnet\System.Private.CoreLib.dll'
 +
 +# A mod's player data. Uninstall removes the files a mod recorded, file by file; a directory of
 +# these names is never deleted and nothing under one is deleted, because that is where a mod's
@@ -3740,6 +4069,22 @@ index 0000000..ab49781
 +    if ([string]::IsNullOrEmpty($Base)) { return $null }
 +    if ([string]::IsNullOrEmpty($Tail)) { return $Base }
 +    $Base.TrimEnd('\') + '\' + $Tail
++}
++
++# A folder as an absolute path, resolved against where PowerShell is standing rather than where the
++# process started: Windows PowerShell keeps those two apart, so `[IO.Path]::GetFullPath('.')` answers
++# the launch folder and a caller that ran `Set-Location <package>` and passed `.` means the package.
++function Resolve-DgmFullPath([string]$Path) {
++    if ([string]::IsNullOrEmpty($Path)) { return '' }
++    try {
++        if ([System.IO.Path]::IsPathRooted($Path)) { return [System.IO.Path]::GetFullPath($Path) }
++        # `.Path`, not `.Provider.Path`: the provider's own path answers nothing for a plain location.
++        $here = (Get-Location -PSProvider FileSystem).Path
++        if (-not $here) { $here = [System.IO.Directory]::GetCurrentDirectory() }
++        return [System.IO.Path]::GetFullPath((DgmPath $here $Path))
++    } catch {
++        return $Path
++    }
 +}
 +
 +function Get-DgmSteamInstallPaths {
@@ -4172,7 +4517,68 @@ index 0000000..ab49781
 +function Test-DgmLoaderRoot([string]$LoaderRoot) {
 +    (-not [string]::IsNullOrEmpty($LoaderRoot)) -and
 +        (Test-Path -LiteralPath (DgmPath $LoaderRoot $CoreDllTail)) -and
-+        (Test-Path -LiteralPath (DgmPath $LoaderRoot $CoreclrTail))
++        (Test-Path -LiteralPath (DgmPath $LoaderRoot $CoreclrTail)) -and
++        (Test-Path -LiteralPath (DgmPath $LoaderRoot $RuntimeCoreLibTail))
++}
++
++# A folder the loader can be brought FROM: the loader's files as a package, ready to be copied into
++# a loader root. The shim is with it, because a package is what a setup program or a mod's deploy
++# folder holds, and the shim is the loader's own file that goes into the game folder.
++function Test-DgmLoaderPackage([string]$Dir) {
++    (-not [string]::IsNullOrEmpty($Dir)) -and
++        (Test-Path -LiteralPath (DgmPath $Dir $CoreDllTail)) -and
++        (Test-Path -LiteralPath (DgmPath $Dir $CoreclrTail)) -and
++        (Test-Path -LiteralPath (DgmPath $Dir $RuntimeCoreLibTail)) -and
++        (Test-Path -LiteralPath (DgmPath $Dir $ShimName))
++}
++
++# Assemble a loader package from a folder that already carries a loader - a loader root, a mod's
++# deploy folder, a backup of a machine that had one. The binaries are not in this repo: BepInEx and
++# the .NET coreclr are third-party and hundreds of megabytes, so the package is staged beside the
++# tool that reads it, and placing them is still this repo's job. A backup nests its runtime as
++# dotnet\dotnet\; a package is always flat, so an install reads one shape.
++function Copy-DgmLoaderPackage {
++    param(
++        [string]$From,
++        [string]$To,
++        [string]$ModulePath = '',
++        [switch]$DryRun
++    )
++    $From = Resolve-DgmFullPath $From
++    $To = Resolve-DgmFullPath $To
++    if (-not (Test-Path -LiteralPath $From)) { throw "no folder to stage a loader package from: $From" }
++    if (Test-DgmReparsePath $From) { throw "$From is a link or junction; staging from it would copy what it points at." }
++    $coreSrc = if (Test-Path -LiteralPath (DgmPath $From $CoreDllTail)) { DgmPath $From 'BepInEx\core' } else { '' }
++    $runtimeSrc = if (Test-Path -LiteralPath (DgmPath $From $RuntimeCoreLibTail)) { DgmPath $From 'dotnet' }
++                  elseif (Test-Path -LiteralPath (DgmPath $From 'dotnet\dotnet\System.Private.CoreLib.dll')) { DgmPath $From 'dotnet\dotnet' }
++                  else { '' }
++    $shimSrc = if (Test-Path -LiteralPath (DgmPath $From $ShimName)) { DgmPath $From $ShimName } else { '' }
++    if (-not $coreSrc) { throw "$From has no ${CoreDllTail}: it is neither a loader root nor a loader package." }
++    if (-not $runtimeSrc) { throw "$From has no ${RuntimeCoreLibTail}: the .NET coreclr that starts the game's domain is not in it." }
++    $actions = @()
++    $actions += @{ Action = 'stage-core-dir'; Path = (DgmPath $To 'BepInEx\core') }
++    $actions += @{ Action = 'stage-runtime-dir'; Path = (DgmPath $To 'dotnet') }
++    if ($shimSrc) { $actions += @{ Action = 'stage-shim'; Path = (DgmPath $To $ShimName) } }
++    else { $actions += @{ Action = 'no-shim'; Path = $From } }
++    if (-not $DryRun) {
++        New-Item -ItemType Directory -Force -Path (DgmPath $To 'BepInEx\core'), (DgmPath $To 'dotnet') | Out-Null
++        foreach ($file in @(Get-ChildItem -LiteralPath $coreSrc -File -Recurse)) {
++            $dest = DgmPath (DgmPath $To 'BepInEx\core') ($file.FullName.Substring($coreSrc.Length).TrimStart(''))
++            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
++            Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
++        }
++        foreach ($file in @(Get-ChildItem -LiteralPath $runtimeSrc -File -Recurse)) {
++            $dest = DgmPath (DgmPath $To 'dotnet') ($file.FullName.Substring($runtimeSrc.Length).TrimStart(''))
++            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
++            Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
++        }
++        if ($shimSrc) { Copy-Item -LiteralPath $shimSrc -Destination (DgmPath $To $ShimName) -Force }
++        if ($ModulePath) {
++            New-Item -ItemType Directory -Force -Path (DgmPath $To 'loader') | Out-Null
++            Copy-Item -LiteralPath $ModulePath -Destination (DgmPath $To 'loader\ModLoader.ps1') -Force
++        }
++    }
++    @{ PackageDir = $To; Actions = $actions; IsPackage = (Test-DgmLoaderPackage $To) }
 +}
 +
 +# Put the loader where the game can find it: BepInEx core, the .NET coreclr, the shim in the game
@@ -4189,6 +4595,14 @@ index 0000000..ab49781
 +        [switch]$DryRun,
 +        [switch]$Force
 +    )
++    # A package named relative to the folder the caller runs from is joined twice over: a file's own
++    # full path, minus that relative prefix, names a tail that is not a tail, and the copies land
++    # under a mangled path inside the loader root - which is how one install wrote
++    # BepInEx\core\cMod\_sandbox\deploy-il2cpp\BepInEx\core\... into a real loader. Every folder here
++    # is answered as a full path.
++    if ($GameDir) { $GameDir = Resolve-DgmFullPath $GameDir }
++    if ($LoaderRoot) { $LoaderRoot = Resolve-DgmFullPath $LoaderRoot }
++    if ($SourceDir) { $SourceDir = Resolve-DgmFullPath $SourceDir }
 +    if (-not (Test-DgmLoaderGame $GameDir)) {
 +        throw "$GameDir is not a Disc Golf Masters IL2CPP install (it needs $GameExeName and $Il2CppName)."
 +    }
@@ -5137,7 +5551,7 @@ index 0000000..d82cc64
 +if ($script:fail -gt 0) { exit 1 } else { exit 0 }
 diff --git a/vendor/mod-loader/pin.json b/vendor/mod-loader/pin.json
 new file mode 100644
-index 0000000..81c7168
+index 0000000..c5ca54d
 --- /dev/null
 +++ b/vendor/mod-loader/pin.json
 @@ -0,0 +1,8 @@
@@ -5145,7 +5559,7 @@ index 0000000..81c7168
 +    "loaderRepo":  "DiscGolfMasters_ModLoader",
 +    "version":  "1.0.0",
 +    "sourcePath":  "loader/ModLoader.ps1",
-+    "sha256":  "b9fa3d477e10d05256fb8ef52d4dd325a582bcd70d261fe4ff985a10bf140739",
++    "sha256":  "e7edd709167074dcd9d62e4a8fb198cda3ec1dfccb7ad69d899802b28538fec9",
 +    "pinnedAt":  "2026-12-12",
 +    "checkoutFile":  "loader-repo.txt"
 +}
