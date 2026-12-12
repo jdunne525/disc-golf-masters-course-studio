@@ -2,7 +2,7 @@
     "loaderRepo":  "DiscGolfMasters_ModLoader",
     "version":  "1.0.0",
     "sourcePath":  "loader/ModLoader.ps1",
-    "sha256":  "c298db7cef510202a36f093e1438216eb5cee8afc945d8253cf467b68d09e6b4",
-    "pinnedAt":  "2026-12-11",
+    "sha256":  "8f82ccb7ec7ef727c2a6718ecefbe387de89ceecc3c4dc0d071f9976e57870a2",
+    "pinnedAt":  "2026-12-12",
     "checkoutFile":  "loader-repo.txt"
 }

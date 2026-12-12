@@ -605,6 +605,19 @@ function Install-DgmLoader {
         throw "There is no doorstop shim to put in $GameDir and none to copy: pass -SourceDir <folder holding $($ShimName)>, or install the loader where its own $($ShimName) sits."
     }
 
+    # An external loader keeps its own copy of the shim beside its BepInEx. That copy is what a
+    # later install stages from - this mod's setup program, or a mod coming second - and what the
+    # loader's own removal names; a folder holding only the ini left it to the game folder alone,
+    # and a setup program pointing at that folder then had no shim to ship.
+    $rootIsGame = ($LoaderRoot.TrimEnd('\').ToLowerInvariant() -eq $GameDir.TrimEnd('\').ToLowerInvariant())
+    if (-not $rootIsGame -and -not (Test-Path -LiteralPath (DgmPath $LoaderRoot $ShimName) -PathType Leaf)) {
+        $rootShimSource = if ($shimSource) { $shimSource } else { DgmPath $GameDir $ShimName }
+        if ((Get-DgmShimContent $rootShimSource) -eq 'doorstop') {
+            $actions += @{ Action = 'copy-loader-shim'; Path = (DgmPath $LoaderRoot $ShimName); Source = $rootShimSource }
+            if (-not $DryRun) { Copy-Item -LiteralPath $rootShimSource -Destination (DgmPath $LoaderRoot $ShimName) -Force }
+        }
+    }
+
     $actions += Write-DgmLoaderSwitch -GameDir $GameDir -LoaderRoot $LoaderRoot `
         -SourceShim $shimSource -BroughtInBy $BroughtInBy `
         -DryRun:$DryRun -Force:$Force
@@ -942,6 +955,16 @@ function Remove-DgmLoader {
     $actions += Remove-DgmTrackedFile -Path (Get-DgmRegistryPath $LoaderRoot) -DryRun:$DryRun
     $actions += Remove-DgmTrackedFile -Path (DgmPath $LoaderRoot (DgmPath $LoaderDirName 'ModLoader.ps1')) -DryRun:$DryRun
     $actions += Remove-DgmEmptyDir -Path (DgmPath $LoaderRoot $LoaderDirName) -DryRun:$DryRun
+    # An external loader's own copy of the shim goes first: the folder sweep below ends by taking
+    # the loader root out when it is empty, and a file still at the root would keep that folder.
+    # When the loader lives in the game folder this file is the game folder's shim, and the block
+    # further down settles that one instead - once, not twice.
+    $rootShim = DgmPath $LoaderRoot $ShimName
+    if (Test-Path -LiteralPath $rootShim -PathType Leaf) {
+        if ($GameDir -and ($GameDir.TrimEnd('\').ToLowerInvariant() -ne $LoaderRoot.TrimEnd('\').ToLowerInvariant())) {
+            $actions += Remove-DgmTrackedFile -Path $rootShim -DryRun:$DryRun
+        }
+    }
     foreach ($tail in @('BepInEx\core', 'BepInEx\plugins', 'BepInEx\config', 'BepInEx\interop', 'BepInEx\cache',
                         'BepInEx\patchers', 'BepInEx', 'dotnet')) {
         $dir = DgmPath $LoaderRoot $tail
@@ -964,18 +987,10 @@ function Remove-DgmLoader {
     }
     $actions += Remove-DgmEmptyDir -Path $LoaderRoot -DryRun:$DryRun
 
-    # A loader install put its own winhttp.dll beside its own BepInEx: that file is this
-    # loader's half of the thing being taken out, and the folder sweep above does not reach a
-    # file at the root. The game folder's own shim is settled below, and only when the loader
-    # is the one that wrote it.
-    $rootShim = DgmPath $LoaderRoot 'winhttp.dll'
-    if (Test-Path -LiteralPath $rootShim -PathType Leaf) {
-        if ($GameDir -and ($GameDir.TrimEnd('\').ToLowerInvariant() -ne $LoaderRoot.TrimEnd('\').ToLowerInvariant())) {
-            $actions += Remove-DgmTrackedFile -Path $rootShim -DryRun:$DryRun
-        }
-    }
-
-    if ($GameDir -and ($GameDir.TrimEnd('\').ToLowerInvariant() -ne $LoaderRoot.TrimEnd('\').ToLowerInvariant())) {
+    # The game folder's two loader files are settled whatever layout the loader lived in. An
+    # in-game loader has its BepInEx and dotnet inside the game folder, and its ini and shim
+    # beside them: leaving those behind would leave the game starting a loader that is gone.
+    if ($GameDir) {
         $state = Get-DgmGameFolderState -GameDir $GameDir
         if ($state.IniPresent -and $state.IniIsOurs) {
             $actions += Remove-DgmTrackedFile -Path $state.IniPath -DryRun:$DryRun

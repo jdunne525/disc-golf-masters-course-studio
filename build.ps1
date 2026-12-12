@@ -9,16 +9,18 @@ if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
     function Get-FileHash {
         param([string]$LiteralPath, [string]$Algorithm = 'SHA256')
         $bytes = [System.IO.File]::ReadAllBytes($LiteralPath)
-        # HashAlgorithm::Create(name) hands back a string on this machine's Windows PowerShell, which
-        # made the hash check below throw and be swallowed: the built dll and the installed dll then
-        # compared as two empty strings and every build passed. The algorithm type's own Create is
-        # what answers here.
-        $algorithm = switch ($Algorithm) {
+        # Two things made this shim answer nothing. HashAlgorithm::Create(name) hands back a string
+        # on this machine's Windows PowerShell, and PowerShell names are case-insensitive, so
+        # `$algorithm` IS the [string] $Algorithm parameter: whatever was assigned there came back a
+        # string and ComputeHash threw. The throw was not terminating, both hashes came out empty and
+        # the check that the installed dll equals the build output passed on every build. The
+        # algorithm type's own Create, under a name that does not collide with the parameter.
+        $hasher = switch ($Algorithm) {
             'SHA1' { [System.Security.Cryptography.SHA1]::Create() }
             'MD5' { [System.Security.Cryptography.MD5]::Create() }
             default { [System.Security.Cryptography.SHA256]::Create() }
         }
-        $digest = $algorithm.ComputeHash($bytes)
+        $digest = $hasher.ComputeHash($bytes)
         $text = New-Object System.Text.StringBuilder
         foreach ($b in $digest) { [void]$text.Append($b.ToString('x2')) }
         return [pscustomobject]@{ Path = $LiteralPath; Algorithm = $Algorithm; Hash = $text.ToString().ToUpperInvariant() }
