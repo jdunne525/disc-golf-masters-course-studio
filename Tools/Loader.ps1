@@ -45,6 +45,26 @@ if (-not (Test-Path -LiteralPath $module)) {
 
 . $module
 
+# The pinned loader library has to be in sync: the copy this script runs is the loader repo's file, and
+# a copy that drifted from its pin - edited here, or refreshed upstream without re-pinning - means this
+# repo is running loader code its own record does not describe. The check is pinned in beside the copy
+# and compares it with the recorded hash and with the loader repo's current file. A verb that changes
+# what loads stops on drift; a read-only verb says so and carries on with the copy in hand.
+$syncCheck = Join-Path $repoRoot 'vendor\mod-loader\check-loader-sync.ps1'
+if (Test-Path -LiteralPath $syncCheck -PathType Leaf) {
+    $syncOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $syncCheck -Quiet 2>&1 |
+        ForEach-Object { "$_" }) -join "`n"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "the pinned mod loader is not in sync: $syncOut"
+        Write-Host 'Re-pin it with tools\pin-loader.ps1 in the mod loader repo, which writes the copy and the hash together.'
+        if ($Verb -in @('install', 'uninstall', 'enable', 'disable', 'adopt')) {
+            Write-Host 'refused: that verb changes what loads, and it would be changed by code this repo cannot vouch for.'
+            exit 1
+        }
+        Write-Host "running '$Verb' on the copy in hand, because it changes nothing."
+    }
+}
+
 # Where the loader's files come from when a game has no loader yet, in the order a person would
 # reach them: what they named, what they pointed the environment at, the loader repo cloned beside
 # this one, and this repo's release folder if it happens to carry the loader itself. The folder has

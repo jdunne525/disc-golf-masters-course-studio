@@ -11,6 +11,20 @@ $hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScript
     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 if ($hashShim) { . $hashShim }
 
+# The mod loader library this repo runs is pinned by hash, and the copy is checked against that pin and
+# against the loader repo's current file before anything is compiled: a build on a copy that drifted
+# would install against loader code this repo cannot vouch for. The check is pinned in beside the copy
+# (vendor\mod-loader\check-loader-sync.ps1), and tools\pin-loader.ps1 in the loader repo writes the
+# copy and the recorded hash together.
+$syncCheck = Join-Path $PSScriptRoot 'vendor\mod-loader\check-loader-sync.ps1'
+if (Test-Path -LiteralPath $syncCheck -PathType Leaf) {
+    $syncOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $syncCheck 2>&1 |
+        ForEach-Object { "$_" }) -join "`n"
+    if ($LASTEXITCODE -ne 0) {
+        throw "the pinned mod loader is not in sync, so this build stops: `n$syncOut`nRe-pin it with tools\pin-loader.ps1 in the mod loader repo."
+    }
+}
+
 # Build against the interop the installed game generated, which is the only reference set that
 # means anything: a member Unity's own assemblies carry but this build's interop does not compiles
 # here and throws MissingMethodException in the game. The mod loader says where that interop is.
