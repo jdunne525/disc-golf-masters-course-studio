@@ -14,7 +14,7 @@ own remote when one is cut), and Course Studio ships none of it: no `doorstop_co
 | --- | --- |
 | carries the loader's marker, or a mod marker the loader knows (`# TechDiscInput doorstop config`) | adds only `BepInEx\plugins\CustomCourseLoader\` and registers itself in `<loader root>\loader-mods.json`. It writes no loader file and no BepInEx of its own |
 | carries neither marker | refuses: that ini belongs to another mod framework, and nothing is overwritten |
-| absent, and no loader anywhere | installs the BepInEx it ships, as it always has. The loader repo adopts that install later |
+| absent, and no loader anywhere | brings the loader: the package it carries (`loader-package.zip`, unpacked at install time) is the loader repo's own files - `BepInEx\core\*`, the flat `dotnet\*` and the doorstop `winhttp.dll` - laid down in the folder the setup chose, and Course Studio is registered as the mod that brought the loader in. It ships no BepInEx of its own outside that package |
 
 `vendor\mod-loader\check-loader-sync.ps1` fails the build when the pinned copy drifts from the loader
 repo without being re-pinned (`tools\pin-loader.ps1` in that repo re-copies it and re-records its
@@ -40,6 +40,24 @@ where they are; the loader and TechDiscMod are untouched. Uninstalling both mods
 last, and nothing deletes a folder by folder. The verb answers what the loader holds afterwards - the
 mods still registered on it and the plugin dlls still in its folder - in a dry run as well as in the
 real thing, so a `-DryRun` cannot promise a loader the real run then takes away.
+
+## The manager window comes with whichever setup ran first
+
+The loader's manager - `loader\ModLoaderGui.exe` at the loader root - is the loader's file, not a mod's.
+Course Studio's setup carries its pinned copy (`vendor\mod-loader\ModLoaderGui.exe`) and hands it to the
+loader during the install, whether this install brought the loader or went onto one TechDiscMod brought.
+Nothing is installed separately: a person installs Course Studio and gets the window that lists both
+mods, with one Windows shortcut in `Start Menu\Programs\Disc Golf Masters` (and on the Desktop when the
+setup's Desktop box is ticked).
+
+The window reads `<loader root>\loader-mods.json`, so it offers what is actually installed rather than a
+list either mod wrote into it: Enable, Disable, Uninstall this mod, Take out every mod, Adopt an install
+made the old way, Loader status. A mod neither repo knows about appears in it the same way, because the
+window asks the registry and calls the loader's verbs; it holds no mod's code.
+
+The shortcut and the manager go with the loader, so they survive both mods' individual uninstalls and
+are removed when the last mod on that loader is taken out. Course Studio's setup neither writes nor
+removes that shortcut - its own Start Menu group holds the editor and a `Loader.cmd status` entry.
 
 ## Migrating an install made before the loader repo existed
 
