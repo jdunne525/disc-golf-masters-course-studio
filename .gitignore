@@ -21,3 +21,5 @@
 /loader-repo.txt
 *.user
 *.suo
+/_sandbox/
+/installer/DiscGolfMasters-CourseStudio-Setup-*.exe

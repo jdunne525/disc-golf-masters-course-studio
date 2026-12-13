@@ -20,6 +20,11 @@
 
   <ItemGroup>
     <Compile Remove=".tools/**/*.cs" />
+    <!-- _sandbox holds a copied Inno Setup (whose examples are C#), staged installer payloads that
+         carry their own copies of vendor\mod-loader\InteropAudit.cs, and scratch builds. None of it
+         is this plugin's source, and the default glob would compile all of it - a duplicate of every
+         type it copies. -->
+    <Compile Remove="_sandbox/**/*.cs" />
     <Compile Remove="Tools/OneClickBootstrap.cs" />
     <Compile Remove="Tools/AimClampPolicyChecks/**/*.cs" />
     <Compile Remove="Tools/FoliageGeometryChecks/**/*.cs" />

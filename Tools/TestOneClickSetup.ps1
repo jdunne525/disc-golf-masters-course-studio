@@ -11,6 +11,11 @@ $ErrorActionPreference = 'Stop'
 $hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 if ($hashShim) { . $hashShim }
+# Expand-Archive lives in a module this machine cannot load; the shim unpacks with the framework's
+# zip reader instead, under the same name the calls below use.
+$archiveShim = @((Join-Path $PSScriptRoot 'ArchiveShim.ps1'), (Join-Path $PSScriptRoot 'Tools\ArchiveShim.ps1')) |
+    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if ($archiveShim) { . $archiveShim }
 $root = Join-Path ([IO.Path]::GetTempPath()) ('DgmOneClickTest-' + [Guid]::NewGuid().ToString('N'))
 $game = Join-Path $root 'Game'
 $package = Join-Path $root 'Package'
@@ -63,14 +68,21 @@ try {
     $sharedPlugin = Join-Path $sharedGame 'BepInEx\plugins\OtherMod.dll'
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $sharedPlugin) | Out-Null
     [IO.File]::WriteAllText($sharedPlugin, 'preserve-other-plugin')
+    # The ini copied from the first game names that game's folders. What this fixture models is an
+    # installer that left an ini naming THIS game - the loader writes absolute paths, so the copy has
+    # to be rewritten the way an installer standing here would write it.
+    $sharedIni = Join-Path $sharedGame 'doorstop_config.ini'
+    [IO.File]::WriteAllText($sharedIni, (Get-Content -LiteralPath $sharedIni -Raw).Replace($game, $sharedGame))
+    $sharedConfigHash = (Get-FileHash -LiteralPath $sharedIni).Hash
     & $setup -GameRoot $sharedGame -PackageRoot $package -AllowDraft -NoShortcut -BepInExArchive $BepInExArchive -NodeBinary $NodeBinary
-    Assert-Test ((Get-FileHash -LiteralPath (Join-Path $sharedGame 'doorstop_config.ini')).Hash -eq $oldConfig) 'shared Doorstop config was not preserved'
+    Assert-Test ((Get-FileHash -LiteralPath $sharedIni).Hash -eq $sharedConfigHash) 'shared Doorstop config was not preserved'
     Assert-Test ((Get-Content -LiteralPath $sharedPlugin -Raw) -eq 'preserve-other-plugin') 'shared other plugin was changed'
     Assert-Test (Test-Path -LiteralPath (Join-Path $sharedGame 'BepInEx\core\BepInEx.Unity.IL2CPP.dll')) 'BepInEx was not installed beside compatible shared files'
     Assert-Test (Test-Path -LiteralPath (Join-Path $sharedGame 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll')) 'Course Studio was not installed beside the other mod'
 
-    # TechDiscMod keeps its entire BepInEx deployment outside the game and
-    # uses absolute Doorstop paths. Install into that active host, not a second one.
+    # TechDiscMod's old install keeps its entire BepInEx deployment outside the game, uses absolute
+    # Doorstop paths, and carries the marker the loader adopts. Course Studio installs into that
+    # active host, not a second one, and the paths that host was written with are kept.
     $externalGame = Join-Path $root 'ExternalLoaderGame'
     $externalDeploy = Join-Path $root 'Tech Disc Mod'
     New-Item -ItemType Directory -Path $externalGame, $externalDeploy | Out-Null
@@ -79,7 +91,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $game 'winhttp.dll') -Destination $externalGame
     $externalBep = Join-Path $externalDeploy 'BepInEx'
     $externalTarget = Join-Path $externalBep 'core\BepInEx.Unity.IL2CPP.dll'
-    $externalConfig = "# TechDiscInput - fixture`r`n[General]`r`nenabled = true`r`ntarget_assembly=$externalTarget`r`n[Il2Cpp]`r`ncoreclr_path=$externalDeploy\dotnet\coreclr.dll`r`ncorlib_dir=$externalDeploy\dotnet`r`n"
+    $externalConfig = "# TechDiscInput doorstop config`r`n[General]`r`nenabled = true`r`ntarget_assembly=$externalTarget`r`n[Il2Cpp]`r`ncoreclr_path=$externalDeploy\dotnet\coreclr.dll`r`ncorlib_dir=$externalDeploy\dotnet`r`n"
     [IO.File]::WriteAllText((Join-Path $externalGame 'doorstop_config.ini'), $externalConfig)
     $externalCoreHash = (Get-FileHash -LiteralPath $externalTarget).Hash
     & $setup -GameRoot $externalGame -PackageRoot $package -AllowDraft -NoShortcut

@@ -21,6 +21,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
+# Get-FileHash is missing from some Windows PowerShell installs (this machine's among them); the shim
+# defines it only when the cmdlet is absent, which is how the manager's hash is read here.
+$hashShim = Join-Path $PSScriptRoot 'FileHashShim.ps1'
+if (Test-Path -LiteralPath $hashShim -PathType Leaf) { . $hashShim }
 $script:pass = 0
 $script:fail = 0
 
@@ -76,6 +80,12 @@ function New-CourseStudioPackage([string]$Dir) {
 function Run-Loader {
     param([string[]]$Arguments)
     $cli = Join-Path $PSScriptRoot 'Loader.ps1'
+    # The arguments of every verb run are written beside the scratch folders: a verb that answers with
+    # a parameter-binding message rather than a check failure is otherwise invisible, because PowerShell
+    # puts the child's stderr into its own error text and cuts the message off.
+    $call = ('{0} {1}' -f $cli, (@($Arguments) -join ' '))
+    if (-not $callLog) { $script:callLog = Join-Path $scratch 'loader-calls.log' }
+    Add-Content -LiteralPath $callLog -Value $call -Encoding ASCII
     $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $cli @Arguments 2>&1 |
         ForEach-Object { "$_" }) -join "`n"
     [pscustomobject]@{ Text = $out; Code = $LASTEXITCODE }
@@ -85,6 +95,13 @@ $scratch = if ($Scratch) { $Scratch } else { Join-Path ([IO.Path]::GetTempPath()
 New-Item -ItemType Directory -Force -Path $scratch | Out-Null
 $module = Join-Path $repoRoot 'vendor\mod-loader\ModLoader.ps1'
 . $module
+
+# The mod loader's manager writes Windows shortcuts, and a fixture must not put them in the real
+# Start Menu or on the real Desktop: every install here names a scratch folder instead.
+$shellDir = Join-Path $scratch 'shell'
+$shellDryDir = Join-Path $scratch 'shell-dry'
+$shellAdoptDir = Join-Path $scratch 'shell-adopt'
+$guiShortcutName = 'Disc Golf Masters Mod Loader.lnk'
 
 Say 'Course Studio loader fixtures'
 
@@ -108,7 +125,7 @@ $package = New-CourseStudioPackage (Join-Path $scratch 'order\package')
 $ini = Join-Path $game 'doorstop_config.ini'
 $courseDll = Join-Path $root 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll'
 
-$run = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $game, '-LoaderRoot', $root, '-SourceDir', $package)
+$run = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $game, '-LoaderRoot', $root, '-SourceDir', $package, '-ShortcutDir', $shellDir)
 $iniText = Read-Text $ini
 Check 'and the command reported success' ($run.Code -eq 0)
 Check 'and the game folder got a doorstop configuration' (Test-Path -LiteralPath $ini -PathType Leaf)
@@ -121,6 +138,27 @@ Check 'and the loader core and runtime are in the loader folder' ((Test-Path -Li
 Check 'and the plugin sits in a folder of its own' (Test-Path -LiteralPath $courseDll -PathType Leaf)
 Check 'and the editor came with it' (Test-Path -LiteralPath (Join-Path $root 'BepInEx\plugins\CustomCourseLoader\CourseEditor\index.html') -PathType Leaf)
 Check 'and the registry records Course Studio at the version it shipped' (@(Get-DgmRegistryMods (Get-DgmModRegistry $root) | Where-Object { $_['id'] -eq 'coursestudio' })[0]['version'] -eq '9.9.9')
+
+# The manager is the loader's window, and this install is what puts it down: whoever installs first
+# brings it, so there is no loader to install on its own and nothing to run afterwards.
+$guiExe = Join-Path $root 'loader\ModLoaderGui.exe'
+$guiLnk = Join-Path $shellDir $guiShortcutName
+Check 'and the mod loader's manager is installed at the loader' (Test-Path -LiteralPath $guiExe -PathType Leaf)
+Check 'and the loader's own command line is installed beside it' (Test-Path -LiteralPath (Join-Path $root 'loader\loader.ps1') -PathType Leaf)
+Check 'and the manager is the copy this repo pinned' `
+    ((Get-FileHash -LiteralPath $guiExe -Algorithm SHA256).Hash -eq
+     (Get-FileHash -LiteralPath (Join-Path $repoRoot 'vendor\mod-loader\ModLoaderGui.exe') -Algorithm SHA256).Hash)
+Check 'and the manager has a Windows shortcut' (Test-Path -LiteralPath $guiLnk -PathType Leaf)
+$lnkTarget = ''
+try { $lnkTarget = (New-Object -ComObject WScript.Shell).CreateShortcut($guiLnk).TargetPath } catch { }
+Check 'and that shortcut opens the manager at the loader' ($lnkTarget -eq $guiExe)
+$registryOrder = Get-DgmModRegistry $root
+Check 'and the registry records the manager with the loader, not with this mod' ($registryOrder['guiPath'] -eq $guiExe)
+Check 'and it records the shortcut, so a removal finds it' (@($registryOrder['guiShortcuts']) -contains $guiLnk)
+$statusGui = Get-DgmLoaderStatus -GameDir $game -LoaderRoot $root
+Check 'and status names the manager a player can open' (`
+    ((Get-DgmLoaderGui -LoaderRoot $root).Installed) -and
+    (@(Get-DgmLoaderGui -LoaderRoot $root).Shortcuts -contains $guiLnk))
 
 # the person's own content, put where a player would put it
 $coursesDir = Join-Path $root 'BepInEx\plugins\CustomCourseLoader\Courses'
@@ -139,7 +177,7 @@ $pluginSrc = Join-Path $releaseOnly 'BepInEx\plugins\CustomCourseLoader'
 Write-File (Join-Path $pluginSrc 'CustomCourseLoader.dll') 'plugin'
 Write-File (Join-Path $pluginSrc 'Courses\SampleMeadowNine.json') 'sample course'
 $noLoader = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $gameP, '-LoaderRoot', $rootP,
-                         '-SourceDir', $releaseOnly, '-LoaderPackage', (Join-Path $scratch 'pkg\absent'))
+                         '-SourceDir', $releaseOnly, '-LoaderPackage', (Join-Path $scratch 'pkg\absent'), '-ShortcutDir', $shellDir)
 Check 'and an install with nothing to bring a loader exits 3' ($noLoader.Code -eq 3)
 Check 'and it names the loader repo's stage-package.ps1 as the way to get one' ($noLoader.Text.Contains('stage-package.ps1'))
 Check 'and it left no loader behind' (-not (Test-Path -LiteralPath (Join-Path $rootP 'BepInEx\core\BepInEx.Unity.IL2CPP.dll')))
@@ -148,7 +186,7 @@ Check 'and it left no doorstop configuration in the game folder' (-not (Test-Pat
 Say '- and the same install goes through when the loader package is named'
 $loaderPackage = New-LoaderPackage (Join-Path $scratch 'pkg\loader-package')
 $withPackage = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $gameP, '-LoaderRoot', $rootP,
-                            '-SourceDir', $releaseOnly, '-LoaderPackage', $loaderPackage)
+                            '-SourceDir', $releaseOnly, '-LoaderPackage', $loaderPackage, '-ShortcutDir', $shellDir)
 Check 'and the named package brings the loader' (($withPackage.Code -eq 0) -and
         (Test-Path -LiteralPath (Join-Path $rootP 'BepInEx\core\BepInEx.Unity.IL2CPP.dll')) -and
         (Test-Path -LiteralPath (Join-Path $rootP 'dotnet\coreclr.dll')))
@@ -210,6 +248,9 @@ Check 'and the game folder keeps no shim' (-not (Test-Path -LiteralPath (Join-Pa
 Check 'and no loader folder is left in the game folder' (-not (Test-Path -LiteralPath (Join-Path $game 'BepInEx') -PathType Container))
 Check 'and the loader''s own files left the loader folder' ((-not (Test-Path -LiteralPath (Join-Path $root 'BepInEx\core\BepInEx.Unity.IL2CPP.dll') -PathType Leaf)) -and (-not (Test-Path -LiteralPath (Join-Path $root 'dotnet\coreclr.dll') -PathType Leaf)) -and (-not (Test-Path -LiteralPath (Join-Path $root 'loader-mods.json') -PathType Leaf)))
 Check 'and the courses are still there after all of it' (Test-Path -LiteralPath (Join-Path $coursesDir 'HoodCornerDGC.json') -PathType Leaf)
+Check 'and the manager and its shortcut went with the loader' ((-not (Test-Path -LiteralPath $guiExe -PathType Leaf)) -and
+    (-not (Test-Path -LiteralPath (Join-Path $root 'loader\loader.ps1') -PathType Leaf)) -and
+    (-not (Test-Path -LiteralPath $guiLnk -PathType Leaf)))
 $left = @(Get-ChildItem -LiteralPath $game -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) | Sort-Object
 Check 'and the game folder holds only the two files Steam put there' (($left -join ',') -eq 'Disc Golf Masters.exe,GameAssembly.dll')
 
@@ -218,10 +259,10 @@ Say '- installing twice changes nothing'
 $gameB = New-GameFolder (Join-Path $scratch 'again\game')
 $rootB = Join-Path $scratch 'again\loader'
 $packageB = New-CourseStudioPackage (Join-Path $scratch 'again\package')
-$null = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $gameB, '-LoaderRoot', $rootB, '-SourceDir', $packageB)
+$null = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $gameB, '-LoaderRoot', $rootB, '-SourceDir', $packageB, '-ShortcutDir', $shellDir)
 $before = @(Get-ChildItem -LiteralPath $gameB, $rootB -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) | Sort-Object
 $iniBefore = Read-Text (Join-Path $gameB 'doorstop_config.ini')
-$run = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $gameB, '-LoaderRoot', $rootB, '-SourceDir', $packageB)
+$run = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $gameB, '-LoaderRoot', $rootB, '-SourceDir', $packageB, '-ShortcutDir', $shellDir)
 $after = @(Get-ChildItem -LiteralPath $gameB, $rootB -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) | Sort-Object
 Check 'and the second install reported success' ($run.Code -eq 0)
 Check 'and it changed no file list' (($before -join '|') -eq ($after -join '|'))
@@ -232,7 +273,7 @@ Check 'and one mod record is in the registry' (@(Get-DgmRegistryMods (Get-DgmMod
 Say '- installing again while Course Studio is switched off keeps it off and leaves one dll'
 $ownDll = Join-Path $rootB 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll'
 $null = Run-Loader @('-Verb', 'disable', '-Mod', 'coursestudio', '-GameRoot', $gameB, '-LoaderRoot', $rootB)
-$run = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $gameB, '-LoaderRoot', $rootB, '-SourceDir', $packageB)
+$run = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $gameB, '-LoaderRoot', $rootB, '-SourceDir', $packageB, '-ShortcutDir', $shellDir)
 Check 'and the install reported success' ($run.Code -eq 0)
 Check 'and the switch stayed off' ((-not (Test-Path -LiteralPath $ownDll)) -and
     (Test-Path -LiteralPath ($ownDll + '.disabled')))
@@ -250,10 +291,12 @@ Say '- a dry run says what it would do and does none of it'
 $gameC = New-GameFolder (Join-Path $scratch 'dryrun\game')
 $rootC = Join-Path $scratch 'dryrun\loader'
 $packageC = New-CourseStudioPackage (Join-Path $scratch 'dryrun\package')
-$run = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $gameC, '-LoaderRoot', $rootC, '-SourceDir', $packageC, '-DryRun')
+$run = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $gameC, '-LoaderRoot', $rootC, '-SourceDir', $packageC, '-DryRun', '-ShortcutDir', $shellDryDir)
 Check 'and the game folder holds only what it held' (@(Get-ChildItem -LiteralPath $gameC -File | ForEach-Object { $_.Name }).Count -eq 2)
 Check 'and no ini appeared' (-not (Test-Path -LiteralPath (Join-Path $gameC 'doorstop_config.ini') -PathType Leaf))
 Check 'and no loader folder appeared' (-not (Test-Path -LiteralPath $rootC -PathType Container))
+Check 'and no manager and no shortcut appeared' ((-not (Test-Path -LiteralPath $shellDryDir -PathType Container)) -and
+    (-not (Test-Path -LiteralPath (Join-Path $rootC 'loader\ModLoaderGui.exe'))))
 Check 'and it still reported success' ($run.Code -eq 0)
 
 # ---------------------------------------------------------------- a foreign ini is refused
@@ -264,7 +307,7 @@ $packageD = New-CourseStudioPackage (Join-Path $scratch 'foreign\package')
 $iniD = Join-Path $gameD 'doorstop_config.ini'
 Write-File $iniD "[General]`r`nenabled = true`r`ntarget_assembly = D:\Other\BepInEx\core\BepInEx.Unity.IL2CPP.dll`r`n"
 $iniBeforeD = Read-Text $iniD
-$run = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $gameD, '-LoaderRoot', $rootD, '-SourceDir', $packageD)
+$run = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $gameD, '-LoaderRoot', $rootD, '-SourceDir', $packageD, '-ShortcutDir', $shellDir)
 Check 'and the command refused with exit 4' ($run.Code -eq 4)
 Check 'and the ini is exactly as it was' ((Read-Text $iniD) -eq $iniBeforeD)
 Check 'and no plugin was written for that game folder' (-not (Test-Path -LiteralPath (Join-Path $rootD 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll') -PathType Leaf))
@@ -299,6 +342,20 @@ Check 'and the registry says this loader was adopted' ([bool]$registryE['adopted
 Check 'and the adopted course file is where it was' (Test-Path -LiteralPath (Join-Path $rootE 'BepInEx\plugins\CustomCourseLoader\Courses\HoodCornerDGC.json') -PathType Leaf)
 $statusE = Get-DgmLoaderStatus -GameDir $gameE -LoaderRoot $rootE
 Check 'and status after adoption reads both mods as loading' (@($statusE.Mods | Where-Object { $_.OnDisk -eq 'present' }).Count -eq 2)
+Say '- a loader that carries no manager still answers, and the gui verb puts one down'
+$guiE = Get-DgmLoaderGui -LoaderRoot $rootE
+Check 'and status says the manager is absent on an adopted loader' (-not $guiE.Installed)
+$run = Run-Loader @('-Verb', 'gui', '-GameRoot', $gameE, '-LoaderRoot', $rootE, '-ShortcutDir', $shellAdoptDir)
+Check 'and the gui verb installs the manager and its shortcut' (($run.Code -eq 0) -and
+    (Test-Path -LiteralPath (Join-Path $rootE 'loader\ModLoaderGui.exe') -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $shellAdoptDir $guiShortcutName) -PathType Leaf))
+$guiAgain = Install-DgmLoaderGui -LoaderRoot $rootE -ShortcutDirs @($shellAdoptDir)
+Check 'and the manager verb run again says the manager is already there' `
+    (@(@($guiAgain.Actions) | Where-Object { $_.Action -eq 'loader-gui-present' }).Count -eq 1)
+Check 'and it wrote no second shortcut, so the one shortcut is still there' `
+    (@(Get-ChildItem -LiteralPath $shellAdoptDir -File).Count -eq 1)
+Check 'and the registry now names the manager and its shortcut' `
+    ((Get-DgmModRegistry $rootE)['guiPath'] -eq (Join-Path $rootE 'loader\ModLoaderGui.exe'))
 $run = Run-Loader @('-Verb', 'uninstall', '-Mod', 'coursestudio', '-GameRoot', $gameE, '-LoaderRoot', $rootE)
 Check 'and uninstalling an adopted mod reports success' ($run.Code -eq 0)
 Check 'and it kept the courses' (Test-Path -LiteralPath (Join-Path $rootE 'BepInEx\plugins\CustomCourseLoader\Courses\HoodCornerDGC.json') -PathType Leaf)

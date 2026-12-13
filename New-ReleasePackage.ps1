@@ -121,14 +121,16 @@ try {
     [IO.File]::WriteAllText((Join-Path $stagingRoot 'Source\CustomCourseLoader\CourseEditor\catalog.js'), $catalogPlaceholder, [Text.UTF8Encoding]::new($false))
     foreach ($file in Get-ChildItem -LiteralPath $projectRoot -Filter '*.cs' -File -Recurse) {
         $relative = Get-RelativeFilePath $projectRoot $file.FullName
-        if ($relative -match '(^|[\\/])(bin|obj|\.tools)[\\/]' -or $relative -match '^Tools[\\/]AimClampPolicyChecks[\\/]') { continue }
+        # _sandbox is scratch: a copied Inno Setup with its own example sources, staged installer
+        # payloads that carry their own copies of these same files. None of it belongs in a release.
+        if ($relative -match '(^|[\\/])(bin|obj|\.tools|_sandbox)[\\/]' -or $relative -match '^Tools[\\/]AimClampPolicyChecks[\\/]') { continue }
         Copy-FileIntoPackage $file.FullName ('Source\CustomCourseLoader\' + $relative)
     }
     foreach ($directory in @('docs', 'Tools')) {
         $sourceDirectory = Join-Path $projectRoot $directory
         foreach ($file in Get-ChildItem -LiteralPath $sourceDirectory -File -Recurse) {
             $relative = Get-RelativeFilePath $projectRoot $file.FullName
-            if ($relative -match '(^|[\\/])(bin|obj)[\\/]' -or $relative -match '^Tools[\\/]AimClampPolicyChecks[\\/]') { continue }
+            if ($relative -match '(^|[\\/])(bin|obj|_sandbox)[\\/]' -or $relative -match '^Tools[\\/]AimClampPolicyChecks[\\/]') { continue }
             Copy-FileIntoPackage $file.FullName ('Source\CustomCourseLoader\' + $relative)
             Copy-FileIntoPackage $file.FullName $relative
         }
@@ -136,6 +138,18 @@ try {
     if (Test-Path -LiteralPath (Join-Path $projectRoot 'LICENSE') -PathType Leaf) {
         Copy-FileIntoPackage (Join-Path $projectRoot 'LICENSE') 'LICENSE'
         Copy-FileIntoPackage (Join-Path $projectRoot 'LICENSE') 'Source\CustomCourseLoader\LICENSE'
+    }
+    # The mod loader travels with the mod: this archive's Setup-CourseStudio.ps1 installs the loader
+    # from the copy pinned here, and its manager is the window a player opens to switch either mod.
+    # Without it the archive cannot install through the loader at all, so its absence stops the
+    # package rather than shipping a setup that has nothing to install onto.
+    $vendorLoader = Join-Path $projectRoot 'vendor\mod-loader'
+    if (-not (Test-Path -LiteralPath $vendorLoader -PathType Container)) {
+        throw 'vendor\mod-loader is not pinned: run tools\pin-loader.ps1 from the loader repo before packaging a release.'
+    }
+    foreach ($file in Get-ChildItem -LiteralPath $vendorLoader -File -Recurse) {
+        $relative = Get-RelativeFilePath $vendorLoader $file.FullName
+        Copy-FileIntoPackage $file.FullName ('vendor\mod-loader\' + $relative)
     }
     $thirdPartyLicenses = Join-Path $projectRoot 'ThirdPartyLicenses'
     foreach ($file in Get-ChildItem -LiteralPath $thirdPartyLicenses -File -Recurse) {

@@ -7,6 +7,11 @@ $ErrorActionPreference = 'Stop'
 $hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 if ($hashShim) { . $hashShim }
+# Expand-Archive lives in a module this machine cannot load; the shim unpacks with the framework's
+# zip reader instead, under the same name the calls below use.
+$archiveShim = @((Join-Path $PSScriptRoot 'ArchiveShim.ps1'), (Join-Path $PSScriptRoot 'Tools\ArchiveShim.ps1')) |
+    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if ($archiveShim) { . $archiveShim }
 $projectRoot = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $buildDll = Join-Path $projectRoot 'bin\Release\net6.0\CustomCourseLoader.dll'
 $installerSource = Join-Path $projectRoot 'Install-CourseStudio.ps1'
