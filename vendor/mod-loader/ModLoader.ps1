@@ -14,7 +14,7 @@
 # that writes takes -DryRun. Windows PowerShell 5.1 is supported: the installed panel's tools and
 # a player's plain "powershell" are 5.1, and a mod install run from a setup program runs there.
 
-$LoaderToolVersion = '1.0.0'
+$LoaderToolVersion = '1.1.0'
 
 # The first line of every doorstop_config.ini this loader writes. Ownership of the game folder's
 # two files is decided on it, and on the markers below: an ini carrying neither is somebody
@@ -34,6 +34,13 @@ $Il2CppName = 'GameAssembly.dll'
 $SteamAppId = '2819400'
 $ProcessName = 'Disc Golf Masters'
 $LoaderDirName = 'loader'
+# The loader's own manager: the window a player opens to switch mods off and on and to take them
+# out. It is the loader's file, not a mod's, so it is installed with the loader and removed with
+# it - a mod's setup brings it in, and no mod ships one of its own.
+$GuiExeName = 'ModLoaderGui.exe'
+$GuiShortcutName = 'Disc Golf Masters Mod Loader.lnk'
+$GuiShortcutFolderName = 'Disc Golf Masters'
+$GuiCliName = 'loader.ps1'
 $CoreDllTail = 'BepInEx\core\BepInEx.Unity.IL2CPP.dll'
 $CoreclrTail = 'dotnet\coreclr.dll'
 # The runtime's own core library: a dotnet folder with coreclr.dll and nothing beside it is a loader
@@ -284,6 +291,46 @@ function Get-DgmIniOwnership([string]$Text) {
     return 'foreign'
 }
 
+# An ini path written relative to the folder holding the ini - the game folder - not to whatever
+# folder the tool happens to be standing in. The ini the BepInEx bootstrap unpacks says
+# 'BepInEx\core\BepInEx.Unity.IL2CPP.dll', and reading that from another folder answers 'no loader
+# here' for a game that has one.
+function Resolve-DgmIniPath([string]$Value, [string]$GameDir) {
+    if (-not $Value) { return '' }
+    if ([IO.Path]::IsPathRooted($Value)) { return [IO.Path]::GetFullPath($Value) }
+    if (-not $GameDir) { return [IO.Path]::GetFullPath($Value) }
+    return [IO.Path]::GetFullPath((Join-Path $GameDir $Value))
+}
+
+# A plain Doorstop ini: no marker of any install in it, and the entry point it starts is the one
+# this loader writes. That is the file the BepInEx bootstrap leaves beside its own shim, and it is
+# the loader's to take over - backed up before the rewrite - rather than something to refuse. An
+# ini that starts somebody else's assembly, or carries a marker this loader does not know, stays
+# another framework's and is refused.
+function Get-DgmPlainIniIsThisLoader([string]$Text, [string]$GameDir, [string]$LoaderRoot) {
+    if ([string]::IsNullOrEmpty($Text)) { return $false }
+    if (Get-DgmIniMarker $Text) { return $false }
+    $target = ''
+    $section = ''
+    foreach ($line in ($Text -split "`r?`n")) {
+        if ($line -match '^\s*\[([^\]]+)\]\s*$') { $section = $Matches[1]; continue }
+        if (($section -ieq 'General') -and ($line -match '^\s*target_assembly\s*=\s*(.*?)\s*$')) {
+            $target = $Matches[1]
+            break
+        }
+    }
+    if (-not $target) { return $false }
+    $full = Resolve-DgmIniPath $target $GameDir
+    if (-not $full) { return $false }
+    # With no loader named, the folder holding the ini is the loader's own - the in-game layout, and
+    # what a bootstrap ini starts. It cannot be settled by reading the file list, because the loader
+    # is not copied in yet at the moment the status and the install plan are worked out.
+    if (-not $LoaderRoot) { $LoaderRoot = $GameDir }
+    if (-not $LoaderRoot) { return $false }
+    $want = DgmPath $LoaderRoot $CoreDllTail
+    return ($full.ToLowerInvariant() -eq $want.ToLowerInvariant())
+}
+
 function Get-DgmShimClaim {
     param([bool]$IniPresent, [bool]$IniIsOurs, [string]$ShimContent, [bool]$ModFilesSeen)
     if ($IniPresent) {
@@ -301,19 +348,21 @@ function Get-DgmShimClaim {
 # dotnet\coreclr.dll, and both sit under the loader root. An ini naming a loader that is gone is
 # not answered - pointing every command at a folder that does not exist is worse than answering
 # nothing.
-function Get-DgmLoaderRootFromIniText([string]$Text) {
+function Get-DgmLoaderRootFromIniText([string]$Text, [string]$GameDir = '') {
     if ([string]::IsNullOrEmpty($Text)) { return $null }
     if ($Text -match '(?m)^\s*target_assembly\s*=\s*(.+?)\s*$') {
-        if (Test-Path -LiteralPath $Matches[1] -PathType Leaf) {
-            $core = Split-Path -Parent $Matches[1]
+        $target = Resolve-DgmIniPath $Matches[1] $GameDir
+        if (Test-Path -LiteralPath $target -PathType Leaf) {
+            $core = Split-Path -Parent $target
             $bep = if ($core) { Split-Path -Parent $core } else { $null }
             $root = if ($bep) { Split-Path -Parent $bep } else { $null }
             if ($root) { return $root }
         }
     }
     if ($Text -match '(?m)^\s*coreclr_path\s*=\s*(.+?)\s*$') {
-        if (Test-Path -LiteralPath $Matches[1] -PathType Leaf) {
-            $dotnet = Split-Path -Parent $Matches[1]
+        $coreclr = Resolve-DgmIniPath $Matches[1] $GameDir
+        if (Test-Path -LiteralPath $coreclr -PathType Leaf) {
+            $dotnet = Split-Path -Parent $coreclr
             $root = if ($dotnet) { Split-Path -Parent $dotnet } else { $null }
             if ($root) { return $root }
         }
@@ -322,7 +371,7 @@ function Get-DgmLoaderRootFromIniText([string]$Text) {
 }
 
 function Get-DgmGameFolderState {
-    param([string]$GameDir, [string[]]$RecordFiles = @())
+    param([string]$GameDir, [string[]]$RecordFiles = @(), [string]$LoaderRoot = '')
 
     $ini = DgmPath $GameDir $IniName
     $shim = DgmPath $GameDir $ShimName
@@ -330,12 +379,17 @@ function Get-DgmGameFolderState {
     $iniText = $null
     if ($iniPresent) { $iniText = Get-Content -LiteralPath $ini -Raw -ErrorAction SilentlyContinue }
     $ownership = Get-DgmIniOwnership $iniText
+    if (($ownership -eq 'foreign') -and (Get-DgmPlainIniIsThisLoader $iniText $GameDir $LoaderRoot)) {
+        # the ini a BepInEx bootstrap unpacked in this folder, starting the entry point this loader
+        # writes: it reads as an install to adopt, not as another framework's claim
+        $ownership = 'adopted'
+    }
     $iniIsOurs = ($ownership -eq 'loader') -or ($ownership -eq 'adopted')
     $shimPresent = -not [string]::IsNullOrEmpty($shim) -and (Test-Path -LiteralPath $shim)
     $content = if ($shimPresent) { Get-DgmShimContent $shim } else { 'absent' }
     $modFiles = @(Get-DgmPluginDlls -LoaderRoot $GameDir).Count -gt 0
     if (-not $modFiles) {
-        $root = Get-DgmLoaderRootFromIniText $iniText
+        $root = Get-DgmLoaderRootFromIniText $iniText $GameDir
         if ($root) { $modFiles = @(Get-DgmPluginDlls -LoaderRoot $root).Count -gt 0 }
     }
     $claim = Get-DgmShimClaim -IniPresent $iniPresent -IniIsOurs $iniIsOurs `
@@ -356,7 +410,7 @@ function Get-DgmGameFolderState {
         LoaderIsOurs   = (Get-DgmLoaderIsOurs $content)
         Installed      = ($iniIsOurs -and (Get-DgmLoaderIsOurs $content))
         ShimLeftBehind = ($shimPresent -and ($claim -eq 'ours-leftover'))
-        LoaderRoot     = Get-DgmLoaderRootFromIniText $iniText
+        LoaderRoot     = Get-DgmLoaderRootFromIniText $iniText $GameDir
     }
 }
 
@@ -420,7 +474,7 @@ function Resolve-DgmLoaderRoot {
     if ($GameDir) {
         $ini = DgmPath $GameDir $IniName
         if (Test-Path -LiteralPath $ini) {
-            $root = Get-DgmLoaderRootFromIniText (Get-Content -LiteralPath $ini -Raw -ErrorAction SilentlyContinue)
+            $root = Get-DgmLoaderRootFromIniText (Get-Content -LiteralPath $ini -Raw -ErrorAction SilentlyContinue) $GameDir
             if ($root) { return $root }
         }
         if (Test-Path -LiteralPath (DgmPath $GameDir $CoreDllTail)) { return $GameDir }
@@ -489,7 +543,15 @@ function Write-DgmLoaderSwitch {
         $pathsUnchanged = ($existingPaths -eq $newPaths)
     }
     if (($ownership -eq 'foreign') -and (-not $Force)) {
-        throw "$iniPath carries no marker the loader knows, so it belongs to another mod framework. Nothing here overwrites it; remove it by hand, or say what it is."
+        if (Get-DgmPlainIniIsThisLoader $existing $GameDir $LoaderRoot) {
+            # The ini the BepInEx bootstrap unpacked beside its own shim: no marker of any install,
+            # and the assembly it starts is the one this loader writes here. That is this loader's
+            # own start, so it is taken over - with a backup of the file before it is rewritten -
+            # rather than refused as another framework's.
+            $ownership = 'adopted'
+        } else {
+            throw "$iniPath carries no marker the loader knows, so it belongs to another mod framework. Nothing here overwrites it; remove it by hand, or say what it is."
+        }
     }
     if (($ownership -eq 'loader') -and $pathsUnchanged) {
         # The same ini the loader already wrote: a second install changes nothing, not even the
@@ -551,6 +613,10 @@ function Copy-DgmLoaderPackage {
         [string]$From,
         [string]$To,
         [string]$ModulePath = '',
+        # the loader's command line and manager, staged beside its library so an install can put them
+        # down with the runtime
+        [string]$CliPath = '',
+        [string]$GuiPath = '',
         # the doorstop shim, from a folder other than $From: an external loader's own copy of the
         # shim can be missing while the game folder carries one, and a package needs that file
         [string]$Shim = '',
@@ -593,6 +659,23 @@ function Copy-DgmLoaderPackage {
             New-Item -ItemType Directory -Force -Path (DgmPath $To 'loader') | Out-Null
             Copy-Item -LiteralPath $ModulePath -Destination (DgmPath $To 'loader\ModLoader.ps1') -Force
         }
+        # The loader's verbs and its manager travel in the same folder they are installed to, so a
+        # setup program carries one folder and a player gets the loader, its command line and its
+        # window from one install.
+        if ($CliPath -and (Test-Path -LiteralPath $CliPath -PathType Leaf)) {
+            New-Item -ItemType Directory -Force -Path (DgmPath $To $LoaderDirName) | Out-Null
+            Copy-Item -LiteralPath $CliPath -Destination (Get-DgmCliPath $To) -Force
+        }
+        if ($GuiPath -and (Test-Path -LiteralPath $GuiPath -PathType Leaf)) {
+            New-Item -ItemType Directory -Force -Path (DgmPath $To $LoaderDirName) | Out-Null
+            Copy-Item -LiteralPath $GuiPath -Destination (Get-DgmGuiExePath $To) -Force
+        }
+    }
+    if ($CliPath -and (Test-Path -LiteralPath $CliPath -PathType Leaf)) {
+        $actions += @{ Action = 'stage-cli'; Path = (Get-DgmCliPath $To) }
+    }
+    if ($GuiPath -and (Test-Path -LiteralPath $GuiPath -PathType Leaf)) {
+        $actions += @{ Action = 'stage-gui'; Path = (Get-DgmGuiExePath $To) }
     }
     @{ PackageDir = $To; Actions = $actions; IsPackage = (Test-DgmLoaderPackage $To) }
 }
@@ -608,6 +691,12 @@ function Install-DgmLoader {
         [string]$SourceDir,
         [string]$BroughtInBy = '',
         [string]$ModulePath = '',
+        # the loader's own command line and manager, installed beside the library: whoever brings the
+        # loader in brings both, so the player never installs the loader as a thing of its own
+        [string]$CliPath = '',
+        [string]$GuiPath = '',
+        [string[]]$ShortcutDirs = @(),
+        [switch]$NoDesktopShortcut,
         [switch]$DryRun,
         [switch]$Force
     )
@@ -686,6 +775,24 @@ function Install-DgmLoader {
         }
     }
 
+    # The loader's verbs beside its library: a player who has no repo on the machine still gets
+    # `tools\loader.ps1`-shaped answers from the loader's own copy, and the manager runs them.
+    $cli = Get-DgmCliPath $LoaderRoot
+    if ($CliPath -and (Test-Path -LiteralPath $CliPath -PathType Leaf)) {
+        $actions += @{ Action = 'copy-loader-cli'; Path = $cli; Source = (Resolve-DgmFullPath $CliPath) }
+        if (-not $DryRun) {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $cli) | Out-Null
+            Copy-Item -LiteralPath $CliPath -Destination $cli -Force
+        }
+    }
+
+    # The manager and its shortcut. Whoever brings the loader in puts them down, so the mod that is
+    # installed second - which writes no loader file - still leaves the player one window that names
+    # both mods.
+    $gui = Install-DgmLoaderGui -LoaderRoot $LoaderRoot -GuiPath $GuiPath `
+        -ShortcutDirs $ShortcutDirs -NoDesktop:$NoDesktopShortcut -DryRun:$DryRun
+    foreach ($a in @($gui.Actions)) { $actions += $a }
+
     # The shim that goes into the game folder: from the package when one was handed over, otherwise
     # from the loader folder itself, which is where a deploy folder keeps doorstop's copy. Without
     # that second source, a mod installing onto a loader that is already on disk would write the ini
@@ -718,7 +825,12 @@ function Install-DgmLoader {
         -SourceShim $shimSource -BroughtInBy $BroughtInBy `
         -DryRun:$DryRun -Force:$Force
 
-    return [pscustomobject]@{ LoaderRoot = $LoaderRoot; GameDir = $GameDir; Actions = $actions }
+    return [pscustomobject]@{
+        LoaderRoot = $LoaderRoot
+        GameDir    = $GameDir
+        Actions    = $actions
+        Gui        = @{ Exe = $gui.Exe; Shortcuts = @($gui.Shortcuts) }
+    }
 }
 
 # ---- the registry ------------------------------------------------------------------------------
@@ -1153,6 +1265,13 @@ function Remove-DgmLoader {
     $actions = @()
     $actions += Remove-DgmTrackedFile -Path (Get-DgmRegistryPath $LoaderRoot) -DryRun:$DryRun
     $actions += Remove-DgmTrackedFile -Path (DgmPath $LoaderRoot (DgmPath $LoaderDirName 'ModLoader.ps1')) -DryRun:$DryRun
+    # The loader's own manager and its verbs go with the loader, and so do the shortcuts it wrote in
+    # the player's Start Menu and Desktop - they name a folder this removal is emptying, and a
+    # shortcut to a window that is gone is worse than no shortcut. Recorded first, because the
+    # registry file above is what lists them.
+    $guiRemoved = Remove-DgmLoaderGui -LoaderRoot $LoaderRoot -Registry $Registry -DryRun:$DryRun
+    foreach ($a in @($guiRemoved.Actions)) { $actions += $a }
+    $actions += Remove-DgmTrackedFile -Path (Get-DgmCliPath $LoaderRoot) -DryRun:$DryRun
     $actions += Remove-DgmEmptyDir -Path (DgmPath $LoaderRoot $LoaderDirName) -DryRun:$DryRun
     # An external loader's own copy of the shim goes first: the folder sweep below ends by taking
     # the loader root out when it is empty, and a file still at the root would keep that folder.
@@ -1194,7 +1313,7 @@ function Remove-DgmLoader {
     # in-game loader has its BepInEx and dotnet inside the game folder, and its ini and shim
     # beside them: leaving those behind would leave the game starting a loader that is gone.
     if ($GameDir) {
-        $state = Get-DgmGameFolderState -GameDir $GameDir
+        $state = Get-DgmGameFolderState -GameDir $GameDir -LoaderRoot $LoaderRoot
         if ($state.IniPresent -and $state.IniIsOurs) {
             $actions += Remove-DgmTrackedFile -Path $state.IniPath -DryRun:$DryRun
             # The copy of the ini this loader replaced when it took the game folder's file
@@ -1227,6 +1346,247 @@ function Remove-DgmLoader {
     }
 }
 
+# ---- the loader's own manager -------------------------------------------------------------------
+
+# The window a player opens to switch each mod off and on and to take mods out. It is the loader's
+# file and the loader's shortcut: whoever brings the loader in installs it, so a player installs a
+# mod and gets the manager without installing the loader as a thing of its own. The manager holds no
+# mod's code - it reads the registry below and calls the library's own verbs, which is why a mod
+# developed on its own, under an id this repo has never heard of, appears in it and behaves the same.
+
+function Get-DgmGuiExePath([string]$LoaderRoot) { DgmPath $LoaderRoot (DgmPath $LoaderDirName $GuiExeName) }
+
+# The command line installed beside the manager, so a player without any repo on the machine still
+# has the loader's verbs.
+function Get-DgmCliPath([string]$LoaderRoot) { DgmPath $LoaderRoot (DgmPath $LoaderDirName $GuiCliName) }
+
+# Where Windows keeps its shortcuts. A caller may name folders instead - the fixture tests do, so
+# they never write into a real person's Start Menu or Desktop.
+function Get-DgmDefaultShortcutDirs([switch]$Desktop) {
+    $out = @()
+    try {
+        $start = [Environment]::GetFolderPath('StartMenu')
+        if ($start) { $out += (DgmPath $start (DgmPath 'Programs' $GuiShortcutFolderName)) }
+    } catch { }
+    if ($Desktop) {
+        try {
+            $desk = [Environment]::GetFolderPath('Desktop')
+            if ($desk) { $out += $desk }
+        } catch { }
+    }
+    return $out
+}
+
+# One Windows shortcut. WScript.Shell is what writes a .lnk; a folder that will not take one is said
+# rather than thrown over, because a missing shortcut costs a convenience and not the install.
+function New-DgmShortcut {
+    param(
+        [string]$Target,
+        [string]$LnkPath,
+        [string]$Arguments = '',
+        [string]$WorkingDir = '',
+        [string]$Description = '',
+        [switch]$DryRun
+    )
+    if (-not $Target -or -not $LnkPath) { return @{ Action = 'skip'; Reason = 'no shortcut target' } }
+    if ($DryRun) { return @{ Action = 'write-shortcut'; Path = $LnkPath; Target = $Target } }
+    # A shortcut that already opens this very file is not rewritten: an install run twice, or a
+    # second mod installing onto the same loader, leaves the one shortcut where the player left it.
+    if (Test-Path -LiteralPath $LnkPath -PathType Leaf) {
+        try {
+            $shell = New-Object -ComObject WScript.Shell
+            $existing = $shell.CreateShortcut($LnkPath)
+            if ($existing.TargetPath -and
+                ($existing.TargetPath.ToLowerInvariant() -eq $Target.ToLowerInvariant()) -and
+                ([string]$existing.Arguments -eq [string]$Arguments)) {
+                return @{ Action = 'shortcut-present'; Path = $LnkPath; Target = $Target }
+            }
+        } catch { }
+    }
+    try {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $LnkPath) | Out-Null
+        $shell = New-Object -ComObject WScript.Shell
+        $link = $shell.CreateShortcut($LnkPath)
+        $link.TargetPath = $Target
+        if ($Arguments) { $link.Arguments = $Arguments }
+        $link.WorkingDirectory = $(if ($WorkingDir) { $WorkingDir } else { Split-Path -Parent $Target })
+        if ($Description) { $link.Description = $Description }
+        $link.Save()
+        return @{ Action = 'wrote-shortcut'; Path = $LnkPath; Target = $Target }
+    } catch {
+        return @{ Action = 'failed'; Path = $LnkPath; Reason = $_.Exception.Message }
+    }
+}
+
+# Which shortcuts point at this loader's manager. The registry's own list is the answer when it is
+# there; without it - a loader adopted from an install made before this repo, or a manager put in by
+# hand - the folders Windows names are searched for a shortcut that points at this exe.
+function Get-DgmLoaderGui {
+    param(
+        [string]$LoaderRoot,
+        [AllowNull()][hashtable]$Registry = $null
+    )
+    if (-not $Registry) { $Registry = Get-DgmModRegistry $LoaderRoot }
+    $exe = Get-DgmGuiExePath $LoaderRoot
+    $shortcuts = @()
+    if ($Registry -and $Registry.Contains('guiShortcuts')) {
+        $shortcuts = @($Registry['guiShortcuts'] | Where-Object { $_ })
+    }
+    if (@($shortcuts).Count -eq 0) {
+        foreach ($dir in @(Get-DgmDefaultShortcutDirs -Desktop)) {
+            $lnk = DgmPath $dir $GuiShortcutName
+            if (-not (Test-Path -LiteralPath $lnk -PathType Leaf)) { continue }
+            try {
+                $shell = New-Object -ComObject WScript.Shell
+                # the whole path, not the file's name: two loaders on one machine install a manager of
+                # the same name, and a shortcut to the other one is not this loader's to delete
+                $target = $shell.CreateShortcut($lnk).TargetPath
+                if ($target -and ($target.ToLowerInvariant() -eq $exe.ToLowerInvariant())) {
+                    $shortcuts += $lnk
+                }
+            } catch { }
+        }
+    }
+    $onDisk = if (Test-Path -LiteralPath $exe -PathType Leaf) { 'present' } else { 'absent' }
+    return [pscustomobject]@{
+        LoaderRoot = $LoaderRoot
+        Exe        = $exe
+        OnDisk     = $onDisk
+        Installed  = ($onDisk -eq 'present')
+        Shortcuts  = @($shortcuts)
+    }
+}
+
+# Put the manager where the loader lives and give it its shortcut. The exe is the loader's file, so
+# a copy is made into the loader's own folder and the shortcut points at that copy: a mod's payload
+# folder can be deleted afterwards without taking the manager with it.
+function Install-DgmLoaderGui {
+    param(
+        [string]$LoaderRoot,
+        # the built manager. Empty says put nothing new down but still settle the shortcut, which is
+        # what an install onto a loader that already carries one asks for.
+        [string]$GuiPath = '',
+        [string[]]$ShortcutDirs = @(),
+        [switch]$NoDesktop,
+        [switch]$DryRun
+    )
+    $LoaderRoot = Resolve-DgmFullPath $LoaderRoot
+    if (Test-DgmReparsePath $LoaderRoot) {
+        throw "$LoaderRoot is a link or junction, which the loader will not write into."
+    }
+    $exe = Get-DgmGuiExePath $LoaderRoot
+    $actions = @()
+    if ($GuiPath) {
+        if (-not (Test-Path -LiteralPath $GuiPath -PathType Leaf)) {
+            throw "no mod loader manager to install at $GuiPath"
+        }
+        $actions += @{ Action = 'copy-loader-gui'; Path = $exe; Source = (Resolve-DgmFullPath $GuiPath) }
+        if (-not $DryRun) {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $exe) | Out-Null
+            Copy-Item -LiteralPath $GuiPath -Destination $exe -Force
+        }
+    } elseif (Test-Path -LiteralPath $exe -PathType Leaf) {
+        $actions += @{ Action = 'loader-gui-present'; Path = $exe }
+    } else {
+        # No manager to install and none on disk: say so, and write no shortcut. A shortcut to a
+        # window that is not there is worse than no shortcut, and it would be left in the player's
+        # Start Menu naming a folder that may not even exist.
+        $actions += @{ Action = 'no-loader-gui'; Path = $exe; Reason = 'nothing was handed over to install' }
+        return [pscustomobject]@{
+            LoaderRoot = $LoaderRoot
+            Exe        = $exe
+            Shortcuts  = @()
+            Actions    = $actions
+        }
+    }
+
+    $dirs = @($ShortcutDirs | Where-Object { $_ })
+    if (@($dirs).Count -eq 0) {
+        # Nothing was named to write into. Keep the shortcuts this loader already has - a second mod
+        # installing over the same loader must not move them or leave a stale pair behind - and write
+        # the Windows ones only when the manager has none at all, which is the loader installed before
+        # this window existed and whose player has no way to open it.
+        $already = @(Get-DgmLoaderGui -LoaderRoot $LoaderRoot).Shortcuts
+        if (@($already).Count -gt 0) {
+            $actions += @{ Action = 'shortcuts-present'; Path = (@($already) -join ', ') }
+            return [pscustomobject]@{
+                LoaderRoot = $LoaderRoot
+                Exe        = $exe
+                Shortcuts  = $already
+                Actions    = $actions
+            }
+        }
+        $dirs = @(Get-DgmDefaultShortcutDirs -Desktop:(-not $NoDesktop))
+    }
+    $shortcuts = @()
+    foreach ($dir in $dirs) {
+        $lnk = DgmPath (Resolve-DgmFullPath $dir) $GuiShortcutName
+        $target = $(if (Test-Path -LiteralPath $exe -PathType Leaf) { $exe } elseif ($GuiPath) { (Resolve-DgmFullPath $GuiPath) } else { $exe })
+        $actions += New-DgmShortcut -Target $target -LnkPath $lnk `
+            -Description 'Switch the Disc Golf Masters mods on and off, and take them out' -DryRun:$DryRun
+        if ($lnk) { $shortcuts += $lnk }
+    }
+    return [pscustomobject]@{
+        LoaderRoot = $LoaderRoot
+        Exe        = $exe
+        Shortcuts  = @($shortcuts)
+        Actions    = $actions
+    }
+}
+
+# Say on the registry which file and which shortcuts are the loader's manager, so the loader's own
+# removal can take them out again without hunting for them.
+function Set-DgmLoaderGuiRecord {
+    param(
+        [string]$LoaderRoot,
+        [hashtable]$Registry,
+        [string]$Exe = '',
+        [string[]]$Shortcuts = @(),
+        [switch]$DryRun
+    )
+    if (-not $Registry) { return @{ Action = 'skip'; Reason = 'no registry to record on' } }
+    if ($Exe) { $Registry['guiPath'] = $Exe }
+    if (@($Shortcuts).Count -gt 0) { $Registry['guiShortcuts'] = @($Shortcuts) }
+    return Set-DgmModRegistry -LoaderRoot $LoaderRoot -Registry $Registry -DryRun:$DryRun
+}
+
+# Take the manager out: its exe and the shortcuts it recorded. Called by Remove-DgmLoader, which is
+# the only place the loader goes; a mod's uninstall never touches it, because the other mod still
+# needs it.
+function Remove-DgmLoaderGui {
+    param(
+        [string]$LoaderRoot,
+        [hashtable]$Registry = $null,
+        # leave the keys in the file when the caller is about to delete the file itself, which is
+        # what Remove-DgmLoader does; writing them back would only rewrite a record about to go
+        [switch]$WriteRegistry,
+        [switch]$DryRun
+    )
+    if (-not $Registry) { $Registry = Get-DgmModRegistry $LoaderRoot }
+    $gui = Get-DgmLoaderGui -LoaderRoot $LoaderRoot -Registry $Registry
+    $actions = @()
+    foreach ($lnk in @($gui.Shortcuts)) {
+        if (-not $lnk) { continue }
+        $actions += Remove-DgmTrackedFile -Path $lnk -DryRun:$DryRun
+    }
+    $actions += Remove-DgmTrackedFile -Path $gui.Exe -DryRun:$DryRun
+    $cleared = $false
+    if ($Registry) {
+        foreach ($key in @('guiPath', 'guiShortcuts')) {
+            if ($Registry.Contains($key)) { $Registry.Remove($key); $cleared = $true }
+        }
+        if ($cleared -and $WriteRegistry) {
+            $actions += Set-DgmModRegistry -LoaderRoot $LoaderRoot -Registry $Registry -DryRun:$DryRun
+        }
+    }
+    return [pscustomobject]@{
+        Exe       = $gui.Exe
+        Shortcuts = @($gui.Shortcuts)
+        Actions   = $actions
+        Cleared   = $cleared
+    }
+}
+
 # ---- taking over an install made before this repo ----------------------------------------------
 
 # What adoption answers, without changing anything: the loader root an existing ini points at,
@@ -1234,7 +1594,7 @@ function Remove-DgmLoader {
 function Get-DgmAdoptionPlan {
     param([string]$GameDir, [string]$LoaderRoot = '')
 
-    $state = Get-DgmGameFolderState -GameDir $GameDir
+    $state = Get-DgmGameFolderState -GameDir $GameDir -LoaderRoot $LoaderRoot
     $root = if ($LoaderRoot) { $LoaderRoot } elseif ($state.LoaderRoot) { $state.LoaderRoot }
            elseif (Test-Path -LiteralPath (DgmPath $GameDir $CoreDllTail)) { $GameDir } else { $null }
     $dlls = @(Get-DgmPluginDlls -LoaderRoot $root)
@@ -1442,7 +1802,7 @@ function Initialize-DgmLoaderAdoption {
 function Get-DgmLoaderStatus {
     param([string]$GameDir, [string]$LoaderRoot = '')
 
-    $state = Get-DgmGameFolderState -GameDir $GameDir
+    $state = Get-DgmGameFolderState -GameDir $GameDir -LoaderRoot $LoaderRoot
     $root = Resolve-DgmLoaderRoot -GameDir $GameDir -Requested $LoaderRoot
     $registry = if ($root) { Get-DgmModRegistry $root } else { $null }
     $mods = @(foreach ($m in (Get-DgmRegistryMods $registry)) {
@@ -1466,6 +1826,7 @@ function Get-DgmLoaderStatus {
         }
     })
     $dlls = @(Get-DgmPluginDlls -LoaderRoot $root)
+    $guiState = $(if ($root) { Get-DgmLoaderGui -LoaderRoot $root -Registry $registry } else { $null })
     $registryPath = if ($root) { Get-DgmRegistryPath $root } else { $null }
     $registryPresent = $(if ($registryPath) { Test-Path -LiteralPath $registryPath } else { $false })
     $named = @($mods | ForEach-Object { $_.Plugin })
@@ -1496,5 +1857,9 @@ function Get-DgmLoaderStatus {
         RegistryPath = $registryPath
         RegistryPresent = $registryPresent
         GameRunning  = Test-DgmGameRunning
+        # the loader's own manager: the window a player opens, and the shortcuts that open it
+        GuiExe       = $(if ($guiState) { $guiState.Exe } else { '' })
+        GuiInstalled = $(if ($guiState) { $guiState.Installed } else { $false })
+        GuiShortcuts = $(if ($guiState) { @($guiState.Shortcuts) } else { @() })
     }
 }

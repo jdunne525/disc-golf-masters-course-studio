@@ -10,8 +10,22 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# A folder as a prefix, with exactly one separator on the end. A drive root is the awkward case:
+# [IO.Path]::GetFullPath('C:') is the current directory *on* drive C:, not C:\'s root, so a root a
+# caller trimmed to 'C:' would mean a different folder in every directory the script is run from -
+# and an install that reaches outside it would be refused for the machine, not for the path.
+function Get-RootPrefix([string]$Path) {
+    $sep = [IO.Path]::DirectorySeparatorChar
+    $alt = [IO.Path]::AltDirectorySeparatorChar
+    $full = [IO.Path]::GetFullPath($Path)
+    $drive = [IO.Path]::GetPathRoot($full)
+    $trimmed = $full.TrimEnd($sep, $alt)
+    if ($trimmed.Equals($drive.TrimEnd($sep, $alt), [StringComparison]::OrdinalIgnoreCase)) { return $drive }
+    return $trimmed + $sep
+}
+
 function Resolve-ChildPath([string]$Root, [string]$RelativePath, [string]$Label) {
-    $rootFull = [IO.Path]::GetFullPath($Root).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    $rootFull = Get-RootPrefix $Root
     $full = [IO.Path]::GetFullPath((Join-Path $Root $RelativePath))
     if (-not $full.StartsWith($rootFull, [StringComparison]::OrdinalIgnoreCase)) {
         throw "$Label path escapes its allowed root: $RelativePath"
@@ -20,8 +34,7 @@ function Resolve-ChildPath([string]$Root, [string]$RelativePath, [string]$Label)
 }
 
 function Get-RelativePathUnderRoot([string]$Root, [string]$Target, [string]$Label) {
-    $rootFull = [IO.Path]::GetFullPath($Root).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
-    $rootPrefix = $rootFull + [IO.Path]::DirectorySeparatorChar
+    $rootPrefix = Get-RootPrefix $Root
     $targetFull = [IO.Path]::GetFullPath($Target)
     if (-not $targetFull.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) {
         throw "$Label path is outside its allowed root: $Target"
@@ -41,7 +54,12 @@ if ($packageRoot.Equals($gameRootFull, [StringComparison]::OrdinalIgnoreCase) -o
     throw 'Extract the release archive to a separate folder outside the game installation before running this installer.'
 }
 $bepPrefix = $bepInExRootFull.TrimEnd('\') + '\'
-if ($packageRoot -ieq $bepInExRootFull -or $packageRoot.StartsWith($bepPrefix, [StringComparison]::OrdinalIgnoreCase) -or $bepInExRootFull.StartsWith($packagePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+# A package sitting inside the active BepInEx is the accident this refuses: the release archive was
+# extracted into the loader it is about to write into, and its own files would be copied onto the
+# plugin folder beside itself. The other way round is the layout the setup program installs - the
+# mod's folder holds the loader, so {app}\BepInEx is the loader and the package is its parent - which
+# is how the Tech Disc mod's folder is laid out too, and what the loader's own install does.
+if ($packageRoot.StartsWith($bepPrefix, [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Extract the release archive outside the active BepInEx installation before running this installer.'
 }
 
@@ -101,8 +119,10 @@ $destinationCatalog = Resolve-ChildPath $destinationEditorRoot 'catalog.js' 'Gen
 $destinationMapPreviews = Resolve-ChildPath $destinationEditorRoot 'assets\maps' 'Generated map previews'
 
 function Assert-NoReparsePoints([string]$Root, [string]$Target) {
-    $rootFull = [IO.Path]::GetFullPath($Root).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
-    $relative = Get-RelativePathUnderRoot $rootFull $Target 'Install target'
+    $rootFull = Get-RootPrefix $Root
+    $relative = Get-RelativePathUnderRoot $Root $Target 'Install target'
+    # one separator on the end, so Join-Path walks down from the root and never makes a path that
+    # depends on the folder the script is standing in
     $current = $rootFull
     foreach ($part in $relative.Split([char[]]@([IO.Path]::DirectorySeparatorChar), [StringSplitOptions]::RemoveEmptyEntries)) {
         $current = Join-Path $current $part
@@ -119,11 +139,23 @@ foreach ($path in @($destinationPluginRoot, $destinationEditorRoot, $destination
     Assert-NoReparsePoints ([IO.Path]::GetPathRoot($bepInExRootFull)) $path
 }
 
+# A package that sits in the loader's own folder - which is what the setup program installs, with
+# the mod loader at {app} and this package beside it - already holds these files where they go.
+# Copying a file onto itself is an error rather than a no-op, so it is answered as 'already there'.
+function Copy-StagedFile([string]$Source, [string]$Destination) {
+    if ([IO.Path]::GetFullPath($Source).Equals([IO.Path]::GetFullPath($Destination), [StringComparison]::OrdinalIgnoreCase)) {
+        return $false
+    }
+    Copy-Item -LiteralPath $Source -Destination $Destination -Force
+    return $true
+}
+
 New-Item -ItemType Directory -Force -Path $destinationPluginRoot, $destinationEditorRoot, $destinationCoursesRoot, $destinationMapsRoot, $destinationMapPreviews | Out-Null
 
-Copy-Item -LiteralPath $sourceDll -Destination (Resolve-ChildPath $destinationPluginRoot 'CustomCourseLoader.dll' 'Installed plugin DLL') -Force
+[void](Copy-StagedFile $sourceDll (Resolve-ChildPath $destinationPluginRoot 'CustomCourseLoader.dll' 'Installed plugin DLL'))
 $editorPrefix = [IO.Path]::GetFullPath($sourceEditorRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
 $editorFilesCopied = 0
+$editorFilesInPlace = 0
 foreach ($file in Get-ChildItem -LiteralPath $sourceEditorRoot -File -Recurse) {
     $relative = Get-RelativePathUnderRoot $sourceEditorRoot $file.FullName 'Course Editor source'
     if ($relative -ieq 'catalog.js' -or $relative -match '^assets[\\/]maps([\\/]|$)') { continue }
@@ -134,8 +166,7 @@ foreach ($file in Get-ChildItem -LiteralPath $sourceEditorRoot -File -Recurse) {
         throw "Course Editor source escaped its package directory: $relative"
     }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destinationFile) | Out-Null
-    Copy-Item -LiteralPath $sourceFile -Destination $destinationFile -Force
-    $editorFilesCopied++
+    if (Copy-StagedFile $sourceFile $destinationFile) { $editorFilesCopied++ } else { $editorFilesInPlace++ }
 }
 
 if (-not (Test-Path -LiteralPath $destinationCatalog -PathType Leaf)) {
@@ -184,4 +215,7 @@ if (Test-Path -LiteralPath $loaderModule -PathType Leaf) {
 Write-Host "Installed Course Studio $($manifest.pluginVersion) to $gameRootFull."
 Write-Host "Active plugin folder: $destinationPluginRoot"
 Write-Host "Updated $editorFilesCopied editor files; preserved existing course, map, card, generated catalog, map preview, and personal-best data."
+if ($editorFilesInPlace) {
+    Write-Host "  $editorFilesInPlace editor files were already in the folder this package sits in, which is the loader's plugin folder: nothing was copied over itself."
+}
 if ($manifest.draft) { Write-Warning 'This is a local DRAFT build; do not redistribute it as a release.' }

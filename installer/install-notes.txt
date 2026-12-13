@@ -1,0 +1,72 @@
+Disc Golf Course Studio for Disc Golf Masters
+============================================
+
+What this does
+--------------
+It puts Course Studio in its own folder - C:\Games\DiscGolfMasters_CourseStudio unless you choose
+another: the plugin that brings your own courses and imported maps into the game, the Course Editor
+that designs them, the offline course selector, and the mod loader's own files for a game that has no
+loader yet. The game folder is given two files that make the game load them - winhttp.dll and
+doorstop_config.ini - and nothing else of the game's own files is changed.
+
+Installed means working. There is no switch to turn Course Studio on: once this setup program has
+finished, your custom courses appear in the game's course list from the next launch, and the Course
+Editor opens from the shortcut it leaves behind.
+
+The mod loader comes with this setup, not separately
+----------------------------------------------------
+Both Disc Golf Masters mods load through one mod loader. You never install it on its own: whichever
+mod you install first brings it, and the mod you install second finds it already there and adds only
+its own plugin. So installing Course Studio onto a game that already has the Tech Disc mod changes
+two things - Course Studio's plugin is copied onto the loader, and Course Studio is added to the list
+of mods - and it writes no loader file of its own.
+
+Either mod's setup leaves you one window that manages them all: the mod loader's manager, with a
+shortcut named "Disc Golf Masters Mod Loader" in Start Menu\Programs\Disc Golf Masters (and on the
+Desktop if you left that box ticked). It lists every mod on this loader and lets you switch each one
+off and back on, and uninstall each one, on its own. Uninstalling everything takes the loader too, and
+the game starts exactly as Steam installed it.
+
+Before you start
+----------------
+Close the game if it is running: a running game holds the loader's files, and Setup refuses to install
+while it does. Setup's own check for that is brief and it costs nothing to close the game first.
+
+Two folders are chosen, one on each page:
+
+  Course Studio's folder - where its files go. It is C:\Games\DiscGolfMasters_CourseStudio, and Setup
+  creates it. If Windows will not let that folder be created there (a drive root that standard users
+  cannot write into), pick another folder or run Setup as administrator.
+
+  The game's folder - the install Course Studio loads into. It was found through Steam; change it if
+  Steam has this game in more than one place. Setup needs the folder holding "Disc Golf Masters.exe"
+  and "GameAssembly.dll" - the shipped build - and refuses any folder that is not it.
+
+When it finishes
+----------------
+1. Leave "Open the Course Studio editor" ticked (it is ticked already) and press Finish: the editor
+   opens in your browser, served from your own machine. "Disc Golf Course Studio" is also a shortcut
+   in the Start menu, and on the Desktop if you left that box ticked.
+2. Launch the game. The course selector carries your custom courses; the Course Studio courses you
+   imported play, and your imported maps load from the folder the editor wrote.
+3. To switch a mod off, or to take one out, open "Disc Golf Masters Mod Loader" - the same window the
+   other mod's setup leaves. Nothing in this setup is a command line you have to run.
+
+Your own content is never deleted
+---------------------------------
+Courses and imported maps you made belong to you: CustomCourseLoader\Courses and \Maps are never
+deleted by this setup program, by its Uninstall, or by the mod loader's manager. Uninstalling Course
+Studio leaves them where they are and says so. If the loader is removed because no other mod loads
+through it, your courses and maps still stand in the folder it names.
+
+If a Tech Disc mod is installed too
+-----------------------------------
+Either order works. The second setup finds the loader the first one brought, installs only its own
+plugin, and both mods appear in the manager with their own switches. A mod switched off costs its own
+features and nothing else; the game's own throw handling is not touched by either mod.
+
+If something goes wrong
+-----------------------
+Setup's log says what it did: press F12 while Setup is open to write it to a file. The loader answers
+with words in a command window you can run yourself, though you should not need it:
+Tools\Loader.cmd status says what the loader holds and where.

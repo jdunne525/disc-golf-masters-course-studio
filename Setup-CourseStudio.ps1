@@ -2,10 +2,32 @@
 param(
     [string]$GameRoot,
     [string]$PackageRoot,
+    # Where the loader's files - BepInEx core, the .NET coreclr, the doorstop shim - come from when
+    # this install has to bring a loader of its own: the loader repo's staged package. Named together
+    # with -LoaderRoot it is what the setup program hands over, and no download is made.
+    [string]$LoaderRoot,
+    [string]$LoaderPackage = '',
+    # The same loader's files in an archive, which is how the setup program carries them: it hands
+    # over the zip rather than a folder, and this unpacks it once into the package folder. Files put
+    # down by the setup program's own file list are the setup program's to remove; files unpacked
+    # here belong to the loader, which is what decides when they go.
+    [string]$LoaderPackageZip = '',
+    # The mod loader's manager and its command line, pinned under vendor\mod-loader in this package.
+    # The install puts them at the loader root and writes the manager's Windows shortcut, so the
+    # player who installs Course Studio has the window that switches every mod on the loader - the
+    # loader is never installed as a thing of their own. Pass -LoaderGui '' to install without it.
+    [string]$LoaderGui = '',
+    [string]$LoaderCli = '',
+    [string[]]$ShortcutDir = @(),
+    [switch]$NoDesktopShortcut,
     [switch]$AllowDraft,
     [switch]$NoShortcut,
     [string]$BepInExArchive,
-    [string]$NodeBinary
+    [string]$NodeBinary,
+    # Where to write what this script said, for the setup program: a silent install shows nothing, and
+    # the words are the only answer a person has when something refuses. The setup program passes a
+    # file in its own folder, which its uninstall takes out with the rest of them.
+    [string]$InstallLog = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,6 +38,21 @@ $hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScript
     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 if ($hashShim) { . $hashShim }
 if ([string]::IsNullOrWhiteSpace($PackageRoot)) { $PackageRoot = $PSScriptRoot }
+# What this package carries of the loader besides its library. A -LoaderGui '' says install without
+# the window; a pinned file that is not in the package says the same, and the install still installs.
+if (-not $PSBoundParameters.ContainsKey('LoaderGui')) {
+    $pinnedGui = Join-Path $PackageRoot 'vendor\mod-loader\ModLoaderGui.exe'
+    $LoaderGui = if (Test-Path -LiteralPath $pinnedGui -PathType Leaf) { $pinnedGui } else { '' }
+}
+if (-not $PSBoundParameters.ContainsKey('LoaderCli')) {
+    $pinnedCli = Join-Path $PackageRoot 'vendor\mod-loader\loader-cli.ps1'
+    $LoaderCli = if (Test-Path -LiteralPath $pinnedCli -PathType Leaf) { $pinnedCli } else { '' }
+}
+# -ShortcutDir arrives as one joined string from a command prompt or a setup program: the folders the
+# mod loader's manager shortcut goes into. Nothing named here means the loader's own Windows folders.
+$ShortcutDir = @($ShortcutDir | ForEach-Object {
+    if ($_) { $_ -split '[;,]' | ForEach-Object { $_.Trim() }
+} } | Where-Object { $_ })
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $bepUrl = 'https://builds.bepinex.dev/projects/bepinex_be/791/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.791%2Bb782da4.zip'
 $bepHash = 'BB1C510909B69522733791F3A0817A487379A52DA6468A492F1C9C19B3EC6F9A'
@@ -111,13 +148,18 @@ if ($manifest.draft -and -not $AllowDraft) {
 
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('DgmCourseSetup-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temp | Out-Null
+if ($InstallLog) {
+    # A transcript, not a redirect: what the script writes and what it throws both land in one file,
+    # and the setup program's own log then names only the exit code.
+    try { Start-Transcript -Path $InstallLog -Force | Out-Null } catch { }
+}
 try {
     # The shared Disc Golf Masters mod loader owns the game folder's doorstop configuration when it
     # is installed: Course Studio then adds its plugin to that loader and writes no loader file and
     # no BepInEx of its own. An ini with a marker neither the loader nor our marker covers belongs to
     # another framework and is refused rather than overwritten.
     $loaderModule = Join-Path $PackageRoot 'vendor\mod-loader\ModLoader.ps1'
-    $loaderRoot = $null
+    $activeLoaderRoot = $null
     $loaderLoaded = $false
     $broughtBepInEx = $false
     if (Test-Path -LiteralPath $loaderModule -PathType Leaf) {
@@ -125,15 +167,81 @@ try {
         $loaderLoaded = $true
         $loaderState = Get-DgmGameFolderState -GameDir $GameRoot
         if ($loaderState.IniOwnership -eq 'foreign') {
+            # Name what the file actually shows, in the words this repo has always used, before the
+            # loader's own refusal: a disabled switch, a repeated key, an entry point that is not
+            # BepInEx IL2CPP each say more than 'a marker I do not know'.
+            $diagnosis = $null
+            try { Get-BepInExRoot $GameRoot | Out-Null } catch { $diagnosis = $_.Exception.Message }
+            if ($diagnosis) { throw $diagnosis }
             throw "doorstop_config.ini carries a marker the Disc Golf Masters mod loader does not know, so it belongs to another mod framework. Course Studio will not overwrite it; no loader files were changed."
         }
         if ($loaderState.IniOwnership -eq 'loader' -or $loaderState.IniOwnership -eq 'adopted') {
-            $loaderRoot = Resolve-DgmLoaderRoot -GameDir $GameRoot
-            Write-Host "The Disc Golf Masters mod loader owns this game's startup hook; its loader is at $loaderRoot, and Course Studio adds only its own plugin to it."
+            $activeLoaderRoot = Resolve-DgmLoaderRoot -GameDir $GameRoot
+            if ($activeLoaderRoot) {
+                Write-Host "The Disc Golf Masters mod loader owns this game's startup hook; its loader is at $activeLoaderRoot, and Course Studio adds only its own plugin to it."
+            } else {
+                # The ini says a loader wrote it, but nothing on disk says where: its BepInEx is not
+                # there yet. Course Studio still treats the file as the loader's, and the loader is
+                # settled below from the game folder rather than from a root the ini cannot name.
+                Write-Host "This game's startup hook was written by the Disc Golf Masters mod loader; its loader folder is not on disk yet, so it is settled from the game folder."
+            }
         }
     }
 
-    $bepInExRoot = if ($loaderRoot) { Join-Path $loaderRoot 'BepInEx' } else { Get-BepInExRoot $GameRoot }
+    # Course Studio asked for a loader of its own, at a folder of its own, with the loader's files
+    # handed over - which is what the setup program does: no BepInEx download, no loader in the game
+    # folder, and the game folder left holding only the two files the loader owns. When the game
+    # already has a loader, this is skipped and Course Studio adds only its plugin to it.
+    $loaderWasInstalled = $false
+    if (-not $activeLoaderRoot -and $loaderLoaded -and $LoaderRoot) {
+        $wantedRoot = [IO.Path]::GetFullPath($LoaderRoot.TrimEnd('\'))
+        $package = ''
+        if ($LoaderPackageZip) {
+            $zip = [IO.Path]::GetFullPath($LoaderPackageZip)
+            if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) {
+                throw "No loader package archive at $zip. Nothing was changed."
+            }
+            $unzipped = [IO.Path]::GetFullPath((Join-Path $PackageRoot 'loader-package'))
+            if (-not (Test-DgmLoaderPackage $unzipped)) {
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                [IO.Compression.ZipFile]::ExtractToDirectory($zip, $unzipped)
+                Write-Host "Unpacked the loader's own files from $zip into $unzipped."
+            }
+            if (-not (Test-DgmLoaderPackage $unzipped)) {
+                throw "$unzipped, unpacked from $zip, is not a loader package: it needs BepInEx\core\BepInEx.Unity.IL2CPP.dll, a dotnet coreclr and the doorstop shim. Nothing was changed."
+            }
+            $package = $unzipped
+        }
+        if (-not $package -and $LoaderPackage) {
+            $named = [IO.Path]::GetFullPath($LoaderPackage)
+            if (-not (Test-DgmLoaderPackage $named)) {
+                throw "$named is not a loader package: it needs BepInEx\core\BepInEx.Unity.IL2CPP.dll, a dotnet coreclr and the doorstop shim. Nothing was changed."
+            }
+            $package = $named
+        }
+        if (-not $package) {
+            foreach ($candidate in @((Join-Path $PackageRoot 'loader-package'),
+                                    (Join-Path $PSScriptRoot 'loader-package'),
+                                    (Join-Path (Split-Path -Parent $PackageRoot) 'DiscGolfMasters_ModLoader\package'))) {
+                if (Test-DgmLoaderPackage $candidate) { $package = [IO.Path]::GetFullPath($candidate); break }
+            }
+        }
+        if (-not $package) {
+            throw "No loader package to bring a loader at $wantedRoot from: pass -LoaderPackage <folder holding BepInEx core, dotnet and winhttp.dll>. Nothing was changed."
+        }
+        $installed = Install-DgmLoader -GameDir $GameRoot -LoaderRoot $wantedRoot -SourceDir $package `
+            -BroughtInBy 'Course Studio' -ModulePath $loaderModule -CliPath $LoaderCli -GuiPath $LoaderGui `
+            -ShortcutDirs $ShortcutDir -NoDesktop:$NoDesktopShortcut
+        foreach ($action in @($installed.Actions)) {
+            Write-Host ("  {0,-14} {1}{2}" -f $action.Action, $action.Path,
+                $(if ($action.Reason) { " ($($action.Reason))" } else { '' }))
+        }
+        $activeLoaderRoot = $wantedRoot
+        $loaderWasInstalled = $true
+        Write-Host "Course Studio brought the mod loader in at $wantedRoot; the game folder holds only the loader's two files, and its ini carries enabled = true and ignore_disable_switch = true."
+    }
+
+    $bepInExRoot = if ($activeLoaderRoot) { Join-Path $activeLoaderRoot 'BepInEx' } else { Get-BepInExRoot $GameRoot }
     $core = Join-Path $bepInExRoot 'core\BepInEx.Core.dll'
     $il2cpp = Join-Path $bepInExRoot 'core\BepInEx.Unity.IL2CPP.dll'
     $hasCore = Test-Path -LiteralPath $core -PathType Leaf
@@ -142,7 +250,10 @@ try {
     Assert-UnlinkedPath ([IO.Path]::GetPathRoot($bepInExRoot)) $il2cpp
     if ($hasCore -xor $hasIl2cpp) { throw 'An incomplete BepInEx installation was found. Please repair it before running setup.' }
     if (-not $hasCore -and $bepInExRoot -ine (Join-Path $GameRoot 'BepInEx')) { throw "Doorstop points to a missing external BepInEx installation at $bepInExRoot. Repair that mod's loader first. No loader files were changed." }
-    if (-not $hasCore -and -not $loaderRoot) {
+    if (-not $hasCore -and ($bepInExRoot -ieq (Join-Path $GameRoot 'BepInEx'))) {
+        # The loader lives in the game folder and its core is not there: this setup brought the
+        # loader, or another installer left the bootstrap and the ini beside a core that is missing.
+        # Either way the core goes down here, beside those files, which are left byte for byte.
         $broughtBepInEx = $true
         $archive = Join-Path $temp 'bepinex.zip'
         Get-VerifiedFile $BepInExArchive $bepUrl $archive $bepHash 'BepInEx'
@@ -209,18 +320,18 @@ try {
     # ignore_disable_switch = true - a DOORSTOP_DISABLE inherited from Steam would otherwise start
     # no loader and the plugin would never load. Adoption is the loader's own verb: it registers
     # every plugin found here and marks the ini as the loader's, copying and deleting nothing.
-    if (-not $loaderRoot -and $loaderLoaded -and $broughtBepInEx -and (Test-Path -LiteralPath $il2cpp -PathType Leaf)) {
+    if (-not $activeLoaderRoot -and $loaderLoaded -and $broughtBepInEx -and (Test-Path -LiteralPath $il2cpp -PathType Leaf)) {
         $adoption = Initialize-DgmLoaderAdoption -GameDir $GameRoot -LoaderRoot $GameRoot -BroughtInBy 'Course Studio'
         $switchActions = @(Write-DgmLoaderSwitch -GameDir $GameRoot -LoaderRoot $GameRoot `
             -SourceShim (Join-Path $GameRoot 'winhttp.dll') -BroughtInBy 'Course Studio')
         foreach ($action in $switchActions) { Write-Host "  $($action.Action): $($action.Path)" }
-        $loaderRoot = $GameRoot
+        $activeLoaderRoot = $GameRoot
         Write-Host "Course Studio brought the mod loader in at $GameRoot; its ini carries enabled = true and ignore_disable_switch = true."
     }
-    if ($loaderRoot) {
+    if ($activeLoaderRoot) {
         $pluginDll = Join-Path $bepInExRoot 'plugins\CustomCourseLoader\CustomCourseLoader.dll'
         $pluginFolder = Split-Path -Parent $pluginDll
-        Register-DgmMod -GameDir $GameRoot -LoaderRoot $loaderRoot -ModId 'coursestudio' -Name 'Course Studio' `
+        Register-DgmMod -GameDir $GameRoot -LoaderRoot $activeLoaderRoot -ModId 'coursestudio' -Name 'Course Studio' `
             -Version $studioVersion -PluginPath $pluginDll -Files @($pluginDll) `
             -Keep @((Join-Path $pluginFolder 'Courses'), (Join-Path $pluginFolder 'Maps'), (Join-Path $pluginFolder 'CourseEditor')) `
             -Installer 'Course Studio setup' -RecordFile (Join-Path $PackageRoot 'game-root.txt') | ForEach-Object {
@@ -229,12 +340,46 @@ try {
             }
         # The switch is the player's: a dll copied over a Course Studio that is switched off stays
         # switched off, and one file is left rather than a dll beside its own renamed copy.
-        foreach ($switchAction in @(Sync-DgmPluginSwitch -LoaderRoot $loaderRoot -ModId 'coursestudio' -PluginPath $pluginDll)) {
+        foreach ($switchAction in @(Sync-DgmPluginSwitch -LoaderRoot $activeLoaderRoot -ModId 'coursestudio' -PluginPath $pluginDll)) {
             Write-Host "  $($switchAction.Action): $(if ($switchAction.From) { "$($switchAction.From) -> $($switchAction.To)" } else { $switchAction.Path })"
         }
         Set-Content -LiteralPath (Join-Path $PackageRoot 'game-root.txt') -Value $GameRoot -Encoding ASCII
-        Set-Content -LiteralPath (Join-Path $PackageRoot 'loader-root.txt') -Value $loaderRoot -Encoding ASCII
-        Write-Host "Course Studio is registered in the mod loader's registry at $loaderRoot\loader-mods.json; the other mod on that loader is untouched."
+        Set-Content -LiteralPath (Join-Path $PackageRoot 'loader-root.txt') -Value $activeLoaderRoot -Encoding ASCII
+        Write-Host "Course Studio is registered in the mod loader's registry at $activeLoaderRoot\loader-mods.json; the other mod on that loader is untouched."
+        # The manager is the loader's window, not Course Studio's: whoever installed first put it
+        # down, and an install onto a loader that already carries one only settles its shortcut. It
+        # is recorded with the loader, so an uninstall of this mod leaves it for the mod that stays
+        # and the loader's own removal - the last mod's uninstall - takes it and its shortcuts out.
+        if ($loaderLoaded) {
+            $guiExe = ''
+            $guiShortcuts = @()
+            if ($loaderWasInstalled -and $installed.Gui) {
+                # Install-DgmLoader put the manager down with the loader and wrote its shortcut; the
+                # answer it gives names both, so the registry is written from that rather than read
+                # back from a registry that has not been written yet.
+                $guiExe = [string]$installed.Gui.Exe
+                $guiShortcuts = @($installed.Gui.Shortcuts)
+            } else {
+                # A loader that was already here: settle the shortcut, or read back what this loader
+                # already carries when nothing was handed over to install.
+                $guiResult = if ($LoaderGui) {
+                    Install-DgmLoaderGui -LoaderRoot $activeLoaderRoot -GuiPath $LoaderGui `
+                        -ShortcutDirs $ShortcutDir -NoDesktop:$NoDesktopShortcut
+                } else { Get-DgmLoaderGui -LoaderRoot $activeLoaderRoot }
+                foreach ($action in @($guiResult.Actions)) {
+                    Write-Host ("  {0,-14} {1}" -f $action.Action, $action.Path)
+                }
+                $guiExe = [string]$guiResult.Exe
+                $guiShortcuts = @($guiResult.Shortcuts)
+            }
+            Set-DgmLoaderGuiRecord -LoaderRoot $activeLoaderRoot -Registry (Get-DgmModRegistry $activeLoaderRoot) `
+                -Exe $guiExe -Shortcuts $guiShortcuts | Out-Null
+            if ($guiExe -and (Test-Path -LiteralPath $guiExe -PathType Leaf)) {
+                Write-Host "The mod loader's manager is at $guiExe; its shortcut opens it, and it lists every mod on this loader."
+            } else {
+                Write-Host 'No mod loader manager came with this package, so none was installed: Tools\Loader.ps1 gui installs one.'
+            }
+        }
     }
 
     $previousPlugin = Join-Path $GameRoot 'BepInEx\plugins\CustomCourseLoader'
@@ -257,6 +402,7 @@ try {
     }
     Write-Host 'Setup complete. Start the game once, open the offline course selector, then use the Course Studio desktop shortcut.'
 } finally {
+    if ($InstallLog) { try { Stop-Transcript | Out-Null } catch { } }
     $tempPrefix = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
     $tempFull = [IO.Path]::GetFullPath($temp)
     if (-not $tempFull.StartsWith($tempPrefix, [StringComparison]::OrdinalIgnoreCase) -or -not [IO.Path]::GetFileName($tempFull).StartsWith('DgmCourseSetup-')) { throw 'Refusing to clean an unexpected temporary path.' }

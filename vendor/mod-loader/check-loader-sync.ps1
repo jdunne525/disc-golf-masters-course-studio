@@ -29,6 +29,15 @@ function Check {
     if ($isOk) { $script:pass++; Say "  ok   $Name" } else { $script:fail++; Say "  FAIL $Name" }
 }
 
+function Get-Sha256Bytes([string]$Path) {
+    # a built exe is bytes, not text, and Get-FileHash is not present on every Windows PowerShell
+    $digest = [System.Security.Cryptography.SHA256]::Create().ComputeHash(
+        [System.IO.File]::ReadAllBytes($Path))
+    $hex = New-Object System.Text.StringBuilder
+    foreach ($b in $digest) { [void]$hex.Append($b.ToString('x2')) }
+    return $hex.ToString()
+}
+
 function Get-Sha256([string]$Path) {
     # Line endings folded to LF: a git checkout can rewrite them, and a pin recorded against CRLF
     # bytes would read as drift the moment the file was checked out with LF.
@@ -63,6 +72,21 @@ if (Test-Path -LiteralPath $pin) {
     $want = if ($record -and $record.sha256) { $record.sha256.ToLowerInvariant() } else { '' }
     Check 'and the pinned copy matches its recorded hash' `
         ($want -and ((Get-Sha256 $lib) -eq $want))
+}
+
+# what else the loader pins into a mod repo: its command line, and the manager a player opens. Both
+# are said only when the copy is there - a mod repo pinned before them is not failing for their want.
+$cli = Join-Path $VendorDir 'loader-cli.ps1'
+if (Test-Path -LiteralPath $cli -PathType Leaf) {
+    $cliWant = if ($record -and $record.cliSha256) { [string]$record.cliSha256 } else { '' }
+    Check 'and the pinned command line matches its recorded hash' `
+        ($cliWant -and ((Get-Sha256 $cli) -eq $cliWant.ToLowerInvariant()))
+}
+$gui = Join-Path $VendorDir 'ModLoaderGui.exe'
+if (Test-Path -LiteralPath $gui -PathType Leaf) {
+    $guiWant = if ($record -and $record.guiSha256) { [string]$record.guiSha256 } else { '' }
+    $guiHash = Get-Sha256Bytes $gui
+    Check 'and the pinned manager matches its recorded hash' ($guiWant -and ($guiHash -eq $guiWant))
 }
 
 # where the loader repo is on this machine

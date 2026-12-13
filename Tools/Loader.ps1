@@ -3,6 +3,7 @@
 #   powershell -File Tools\Loader.ps1 status
 #   powershell -File Tools\Loader.ps1 install   [-SourceDir <release folder>] [-GameRoot <install>]
 #                                    [-LoaderPackage <loader repo's package>]   (only when no loader exists yet)
+#   powershell -File Tools\Loader.ps1 gui      [-ShortcutDir <folder>]  the mod loader's manager and its shortcut
 #   powershell -File Tools\Loader.ps1 enable|disable -Mod coursestudio
 #   powershell -File Tools\Loader.ps1 uninstall -Mod coursestudio [-DryRun]
 #   powershell -File Tools\Loader.ps1 adopt
@@ -28,6 +29,15 @@ param(
     # repo's staged package, which tools\stage-package.ps1 assembles. This repo ships no BepInEx and
     # no .NET coreclr, so a Course Studio install that has to bring a loader reads that folder.
     [string]$LoaderPackage = '',
+    # The mod loader's manager and its command line, both pinned under vendor\mod-loader beside the
+    # library this script runs from. An install puts them at the loader root and writes the manager's
+    # Windows shortcut, so the person who installs Course Studio gets the window that lists every mod
+    # on this loader - the loader is never installed as a thing of their own. Pass -Gui '' to install
+    # without the window.
+    [string]$Gui = '',
+    [string]$Cli = '',
+    [string[]]$ShortcutDir = @(),
+    [switch]$NoDesktopShortcut,
     [string]$Dll = '',
     [string]$Version = '',
     [switch]$SkipRecord,
@@ -89,6 +99,24 @@ function Resolve-LoaderPackage([string]$Chosen) {
     foreach ($c in $candidates) { if (Test-DgmLoaderPackage $c) { return $c } }
     return ''
 }
+
+# What this repo carries of the loader besides the library. A -Gui '' says install without the
+# window; a pinned file that is not there says the same, and the install still installs.
+$pinnedGui = Join-Path $repoRoot 'vendor\mod-loader\ModLoaderGui.exe'
+$pinnedCli = Join-Path $repoRoot 'vendor\mod-loader\loader-cli.ps1'
+if (-not $PSBoundParameters.ContainsKey('Gui')) {
+    $Gui = if (Test-Path -LiteralPath $pinnedGui -PathType Leaf) { $pinnedGui } else { '' }
+}
+if (-not $PSBoundParameters.ContainsKey('Cli')) {
+    $Cli = if (Test-Path -LiteralPath $pinnedCli -PathType Leaf) { $pinnedCli } else { '' }
+}
+
+# -ShortcutDir arrives as one joined string when it comes through a command prompt or a setup
+# program: the folders the mod loader's manager shortcut goes into. Nothing named here means the
+# loader's own Windows folders.
+$ShortcutDir = @($ShortcutDir | ForEach-Object {
+    if ($_) { $_ -split '[;,]' | ForEach-Object { $_.Trim() }
+} } | Where-Object { $_ })
 
 $modId = 'coursestudio'
 $modName = 'Course Studio'
@@ -170,6 +198,13 @@ function Show-Status([string]$Game, [string]$Root) {
         Write-Host ("  {0,-14} {1,-22} {2,-9} v{3,-9} {4}" -f $m.Id, $m.Name, $state, $m.Version, $m.Plugin)
         if ($m.OnDisk -ne 'present') { Write-Host ("                   (on disk: {0})" -f $m.OnDisk) }
     }
+    $gui = Get-DgmLoaderGui -LoaderRoot $Root
+    Write-Host ("mod manager    : {0}  {1}" -f $gui.OnDisk, $gui.Exe)
+    if (@($gui.Shortcuts).Count -gt 0) {
+        Write-Host ('  its shortcut : ' + (@($gui.Shortcuts) -join ', '))
+    } else {
+        Write-Host '  its shortcut : none - Tools\Loader.ps1 gui writes one'
+    }
     $others = @($status.Unrecorded | ForEach-Object { $_.Name })
     Write-Host ("plugins in that folder this loader has no record of: {0}" -f $(if (@($others).Count) { $others -join ", " } else { "none" }))
     Write-Host "the game is running: $($status.GameRunning)"
@@ -230,6 +265,11 @@ switch ($Verb.ToLowerInvariant()) {
 
         if ($DryRun) {
             Write-Host "would bring the loader at $root and install $targetDll"
+            if ($Gui) {
+                Write-Host ("would install the mod loader's manager at {0}, with its shortcut {1}" -f `
+                    (Get-DgmGuiExePath $root),
+                    $(if (@($ShortcutDir).Count) { (@($ShortcutDir) -join ', ') } else { 'in the Windows Start Menu and on the Desktop' }))
+            }
             exit 0
         }
 
@@ -248,10 +288,12 @@ switch ($Verb.ToLowerInvariant()) {
                 exit 3
             }
         }
-        Install-DgmLoader -GameDir $game -LoaderRoot $root -SourceDir $bringFrom -BroughtInBy $modName `
-            -ModulePath $module | ForEach-Object { $_.Actions } | ForEach-Object {
-                Write-Host "  $($_.Action) $($_.Path)$(if ($_.Reason) { " ($($_.Reason))" } else { '' })"
-            }
+        $loaderResult = Install-DgmLoader -GameDir $game -LoaderRoot $root -SourceDir $bringFrom `
+            -BroughtInBy $modName -ModulePath $module -CliPath $Cli -GuiPath $Gui `
+            -ShortcutDirs $ShortcutDir -NoDesktop:$NoDesktopShortcut
+        foreach ($a in @($loaderResult.Actions)) {
+            Write-Host "  $($_.Action) $($_.Path)$(if ($_.Reason) { " ($($_.Reason))" } else { '' })"
+        }
 
         New-Item -ItemType Directory -Force -Path $pluginDir | Out-Null
         if ($sourcePlugin -eq $built) {
@@ -287,12 +329,19 @@ switch ($Verb.ToLowerInvariant()) {
         if (-not $Version) { $Version = (Get-DgmPluginDlls -LoaderRoot $root | Where-Object { $_.Name -eq $pluginDllName }).Version }
 
         $recordFile = if ($SkipRecord) { '' } else { Join-Path $repoRoot 'game-root.txt' }
-        Register-DgmMod -GameDir $game -LoaderRoot $root -ModId $modId -Name $modName -Version $Version `
+        $recordResult = Register-DgmMod -GameDir $game -LoaderRoot $root -ModId $modId -Name $modName -Version $Version `
             -PluginPath $targetDll -Files $tracked -Keep @((DgmPath $pluginDir 'Courses'), (DgmPath $pluginDir 'Maps'), (DgmPath $pluginDir 'CourseEditor')) `
-            -Installer 'Course Studio' -RecordFile $recordFile | ForEach-Object {
-                Write-Host "  registered $($_.Mod['id']) v$($_.Mod['version'])"
-                Write-Host "  $($_.Write['Action']) $($_.Write['Path'])"
-            }
+            -Installer 'Course Studio' -RecordFile $recordFile
+        Write-Host "  registered $($recordResult.Mod['id']) v$($recordResult.Mod['version'])"
+        Write-Host "  $($recordResult.Write['Action']) $($recordResult.Write['Path'])"
+        # The manager is the loader's file, so it is recorded with the loader rather than with this
+        # mod: an uninstall of Course Studio leaves it for the mod that stays, and the loader's own
+        # removal - the last mod's uninstall - takes the exe, its command line and its recorded
+        # shortcuts out.
+        if ($recordResult.Registry) {
+            Set-DgmLoaderGuiRecord -LoaderRoot $root -Registry $recordResult.Registry `
+                -Exe $loaderResult.Gui.Exe -Shortcuts @($loaderResult.Gui.Shortcuts) | Out-Null
+        }
         if (-not $SkipRecord) {
             Set-Content -LiteralPath (Join-Path $repoRoot 'game-root.txt') -Value $game -Encoding ASCII
             Set-Content -LiteralPath (Join-Path $repoRoot 'loader-root.txt') -Value $root -Encoding ASCII
@@ -317,6 +366,28 @@ switch ($Verb.ToLowerInvariant()) {
                 Write-Host 'The plugin installed here asks this build for a member its interop does not answer. Uninstall it, or fix the call site, before starting the game.'
                 exit 7
             }
+        }
+        Show-Status $game $root
+        exit 0
+    }
+
+    'gui' {
+        $game = Resolve-Game $GameRoot
+        Assert-GameStopped 'install the mod loader manager'
+        $root = Resolve-DgmLoaderRoot -GameDir $game -Requested $LoaderRoot
+        if (-not (Test-DgmLoaderRoot $root)) {
+            Write-Host "no mod loader at ${root}: install Course Studio first - it brings the loader, and the manager comes with it."
+            exit 3
+        }
+        $guiResult = Install-DgmLoaderGui -LoaderRoot $root -GuiPath $Gui -ShortcutDirs $ShortcutDir `
+            -NoDesktop:$NoDesktopShortcut -DryRun:$DryRun
+        foreach ($a in @($guiResult.Actions)) {
+            Write-Host ('  {0,-16} {1}' -f $(if ($DryRun) { 'would ' + $a.Action } else { $a.Action }), $a.Path)
+        }
+        $registry = Get-DgmModRegistry $root
+        if ($registry) {
+            Set-DgmLoaderGuiRecord -LoaderRoot $root -Registry $registry -Exe $guiResult.Exe `
+                -Shortcuts @($guiResult.Shortcuts) -DryRun:$DryRun | Out-Null
         }
         Show-Status $game $root
         exit 0
@@ -423,7 +494,7 @@ switch ($Verb.ToLowerInvariant()) {
     }
 
     default {
-        Write-Host "unknown verb '$Verb': use path, status, mods, install, enable, disable, uninstall, adopt or audit"
+        Write-Host "unknown verb '$Verb': use path, status, mods, install, gui, enable, disable, uninstall, adopt or audit"
         exit 1
     }
 }
