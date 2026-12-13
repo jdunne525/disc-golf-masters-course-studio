@@ -200,9 +200,11 @@ foreach ($tool in @('Tools\Loader.ps1', 'Tools\Loader.cmd', 'Tools\FileHashShim.
 }
 
 # The pinned mod loader: its library, its command line and its manager. All three are required,
-# because the setup installs them onto the loader.
+# because the setup installs them onto the loader. The manager's own dll is named beside its launcher
+# because the launcher is only a launcher - it runs that dll - so a payload with the launcher alone
+# would give the player a shortcut that opens an error.
 $vendorSrc = Join-Path $RepoDir 'vendor\mod-loader'
-foreach ($need in @('ModLoader.ps1', 'loader-cli.ps1', 'ModLoaderGui.exe', 'check-loader-sync.ps1')) {
+foreach ($need in @('ModLoader.ps1', 'loader-cli.ps1', 'ModLoaderGui.exe', 'ModLoaderGui.dll', 'check-loader-sync.ps1')) {
     if (-not (Test-Path -LiteralPath (Join-Path $vendorSrc $need) -PathType Leaf)) {
         throw "vendor\mod-loader is missing $need. Pin it in the mod loader repo with tools\pin-loader.ps1 -RepoDir this repo (the manager is built there by tools\build-gui.ps1): this setup installs the mod loader's manager with the mod, so it cannot ship without it."
     }
@@ -250,6 +252,7 @@ $manifest = [ordered]@{
     modLoader = (Get-Content -LiteralPath (Join-Path $vendorSrc 'pin.json') -Raw | ConvertFrom-Json).version
     modLoaderSha256 = (Get-StagedHash (Join-Path $vendorSrc 'ModLoader.ps1'))
     modLoaderGuiSha256 = (Get-StagedHash (Join-Path $vendorSrc 'ModLoaderGui.exe'))
+    modLoaderGuiDllSha256 = (Get-StagedHash (Join-Path $vendorSrc 'ModLoaderGui.dll'))
     bundledUserMapAssets = $false
     bundledOriginalGameAssets = $false
 }

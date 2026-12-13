@@ -1356,6 +1356,29 @@ function Remove-DgmLoader {
 
 function Get-DgmGuiExePath([string]$LoaderRoot) { DgmPath $LoaderRoot (DgmPath $LoaderDirName $GuiExeName) }
 
+# The manager is a framework-dependent app: `ModLoaderGui.exe` is only its launcher, which reads the
+# app's own `ModLoaderGui.dll`, `ModLoaderGui.deps.json` and `ModLoaderGui.runtimeconfig.json` from the
+# folder it stands in. A copy of the launcher alone installs a shortcut that answers 'the application
+# to execute does not exist', so these are the files that travel with it.
+function Get-DgmGuiSupportPaths([string]$ExePath) {
+    if (-not $ExePath) { return @() }
+    $dir = Split-Path -Parent $ExePath
+    $stem = [IO.Path]::GetFileNameWithoutExtension($ExePath)
+    @('dll', 'deps.json', 'runtimeconfig.json') | ForEach-Object {
+        $side = DgmPath $dir "$stem.$_"
+        if (Test-Path -LiteralPath $side -PathType Leaf) { $side }
+    }
+}
+
+# Whether a manager file can open: the launcher and the app's dll beside it. This is asked before a
+# shortcut is written to it and before it is copied, because a window that is named but cannot open is
+# worse to a player than no window at all.
+function Test-DgmGuiInstall([string]$ExePath) {
+    if (-not $ExePath -or -not (Test-Path -LiteralPath $ExePath -PathType Leaf)) { return $false }
+    $stem = [IO.Path]::GetFileNameWithoutExtension($ExePath)
+    Test-Path -LiteralPath (DgmPath (Split-Path -Parent $ExePath) "$stem.dll") -PathType Leaf
+}
+
 # The command line installed beside the manager, so a player without any repo on the machine still
 # has the loader's verbs.
 function Get-DgmCliPath([string]$LoaderRoot) { DgmPath $LoaderRoot (DgmPath $LoaderDirName $GuiCliName) }
@@ -1480,13 +1503,33 @@ function Install-DgmLoaderGui {
         if (-not (Test-Path -LiteralPath $GuiPath -PathType Leaf)) {
             throw "no mod loader manager to install at $GuiPath"
         }
+        if (-not (Test-DgmGuiInstall $GuiPath)) {
+            # The launcher without its dll is not a manager: it opens an error, and that error would be
+            # the player's first sight of the loader. Said as what to do rather than copied anyway.
+            throw "$GuiPath has no $([IO.Path]::GetFileNameWithoutExtension($GuiPath)).dll beside it, which is what the launcher runs. Build the manager with tools\build-gui.ps1 and pin its files with tools\pin-loader.ps1."
+        }
         $actions += @{ Action = 'copy-loader-gui'; Path = $exe; Source = (Resolve-DgmFullPath $GuiPath) }
+        foreach ($side in @(Get-DgmGuiSupportPaths $GuiPath)) {
+            $actions += @{ Action = 'copy-loader-gui-file'; Path = (DgmPath (Split-Path -Parent $exe) (Split-Path -Leaf $side)); Source = (Resolve-DgmFullPath $side) }
+        }
         if (-not $DryRun) {
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $exe) | Out-Null
             Copy-Item -LiteralPath $GuiPath -Destination $exe -Force
+            foreach ($side in @(Get-DgmGuiSupportPaths $GuiPath)) {
+                Copy-Item -LiteralPath $side -Destination (DgmPath (Split-Path -Parent $exe) (Split-Path -Leaf $side)) -Force
+            }
         }
-    } elseif (Test-Path -LiteralPath $exe -PathType Leaf) {
+    } elseif (Test-DgmGuiInstall $exe) {
         $actions += @{ Action = 'loader-gui-present'; Path = $exe }
+    } elseif (Test-Path -LiteralPath $exe -PathType Leaf) {
+        # The launcher is here and its dll is not: nothing opens, so no shortcut is written to it.
+        $actions += @{ Action = 'no-loader-gui'; Path = $exe; Reason = "$(Split-Path -Leaf $exe) is here without its own dll beside it, so it opens nothing" }
+        return [pscustomobject]@{
+            LoaderRoot = $LoaderRoot
+            Exe        = $exe
+            Shortcuts  = @()
+            Actions    = $actions
+        }
     } else {
         # No manager to install and none on disk: say so, and write no shortcut. A shortcut to a
         # window that is not there is worse than no shortcut, and it would be left in the player's
@@ -1521,7 +1564,7 @@ function Install-DgmLoaderGui {
     $shortcuts = @()
     foreach ($dir in $dirs) {
         $lnk = DgmPath (Resolve-DgmFullPath $dir) $GuiShortcutName
-        $target = $(if (Test-Path -LiteralPath $exe -PathType Leaf) { $exe } elseif ($GuiPath) { (Resolve-DgmFullPath $GuiPath) } else { $exe })
+        $target = $(if (Test-DgmGuiInstall $exe) { $exe } elseif ($GuiPath) { (Resolve-DgmFullPath $GuiPath) } else { $exe })
         $actions += New-DgmShortcut -Target $target -LnkPath $lnk `
             -Description 'Switch the Disc Golf Masters mods on and off, and take them out' -DryRun:$DryRun
         if ($lnk) { $shortcuts += $lnk }
@@ -1570,6 +1613,11 @@ function Remove-DgmLoaderGui {
         $actions += Remove-DgmTrackedFile -Path $lnk -DryRun:$DryRun
     }
     $actions += Remove-DgmTrackedFile -Path $gui.Exe -DryRun:$DryRun
+    # The app's own files beside the launcher go with it: `Remove-DgmLoader` ends by taking the loader's
+    # folder out only once it is empty, and a dll left in it would keep the folder standing.
+    foreach ($side in @(Get-DgmGuiSupportPaths $gui.Exe)) {
+        $actions += Remove-DgmTrackedFile -Path $side -DryRun:$DryRun
+    }
     $cleared = $false
     if ($Registry) {
         foreach ($key in @('guiPath', 'guiShortcuts')) {

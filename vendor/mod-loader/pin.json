@@ -2,11 +2,16 @@
     "loaderRepo":  "DiscGolfMasters_ModLoader",
     "version":  "1.1.0",
     "sourcePath":  "loader/ModLoader.ps1",
-    "sha256":  "d97bace97425ca003dd5b6b3ab1b523b5821d3fdcf5fef5408e9bb640ad5f32d",
+    "sha256":  "7f65cf03e89b6cb89bffe85456e91057c46f90aace3b2e40bd3e09dba2c72e18",
     "cliPath":  "tools/loader.ps1",
     "cliSha256":  "7d0f82203e05b3c429cedbe65cf0008d1885d8c1905f4dc922a70e1b518297c4",
     "guiPath":  "loader/ModLoaderGui/bin/Release/net8.0-windows/ModLoaderGui.exe",
     "guiSha256":  "ea9d03837008024bee18d701ea59fec3c2dbbee308fca821e14ff75e702edc95",
+    "guiFiles":  {
+                     "ModLoaderGui.dll":  "3ae882ebb5774fb2855b09ffb236f1d114194cbf740900a1519343df2d2c4e27",
+                     "ModLoaderGui.deps.json":  "5768498d0ebf81cc51988279b858f1e1eb883fde7635a862b27388dbcaedcf07",
+                     "ModLoaderGui.runtimeconfig.json":  "afdbca850f5be1b62c52f34d0b666bf6f514f8081dc82546128a3fa000279842"
+                 },
     "pinnedAt":  "2026-12-13",
     "checkoutFile":  "loader-repo.txt"
 }

@@ -87,6 +87,23 @@ if (Test-Path -LiteralPath $gui -PathType Leaf) {
     $guiWant = if ($record -and $record.guiSha256) { [string]$record.guiSha256 } else { '' }
     $guiHash = Get-Sha256Bytes $gui
     Check 'and the pinned manager matches its recorded hash' ($guiWant -and ($guiHash -eq $guiWant))
+    # The launcher is only a launcher: it runs the dll beside it, and a mod that ships the launcher alone
+    # gives the player a shortcut that opens an error. Each file the pin records is checked against the
+    # copy in vendor, hashed the way it was recorded - bytes for a dll, LF-folded text for json.
+    $guiDll = Join-Path $VendorDir 'ModLoaderGui.dll'
+    Check 'and the pinned manager has its own dll beside the launcher' (Test-Path -LiteralPath $guiDll -PathType Leaf)
+    if ($record -and $record.guiFiles) {
+        foreach ($side in @($record.guiFiles.PSObject.Properties)) {
+            $sidePath = Join-Path $VendorDir $side.Name
+            if (-not (Test-Path -LiteralPath $sidePath -PathType Leaf)) {
+                Check "and the pinned manager's $($side.Name) is there" $false
+                continue
+            }
+            $sideHash = if ($side.Name -like '*.dll') { Get-Sha256Bytes $sidePath } else { Get-Sha256 $sidePath }
+            Check "and the pinned manager's $($side.Name) matches its recorded hash" `
+                ([string]$side.Value -and ($sideHash -eq ([string]$side.Value).ToLowerInvariant()))
+        }
+    }
 }
 
 # where the loader repo is on this machine
