@@ -29,6 +29,7 @@
     <Compile Remove="Tools/AimClampPolicyChecks/**/*.cs" />
     <Compile Remove="Tools/FoliageGeometryChecks/**/*.cs" />
     <Compile Remove="Tools/PersonalBestChecks/**/*.cs" />
+    <Compile Remove="Tools/UnitySceneBuild/**/*.cs" />
     <Compile Remove="Tools/CourseLoadingChecks/**/*.cs" />
     <Compile Remove="Tools/CoursePreviewChecks/**/*.cs" />
     <Compile Remove="Tools/ImportedCoursePlannerChecks/**/*.cs" />
