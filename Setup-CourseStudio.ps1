@@ -18,6 +18,12 @@ param(
     # loader is never installed as a thing of their own. Pass -LoaderGui '' to install without it.
     [string]$LoaderGui = '',
     [string]$LoaderCli = '',
+    # This mod's own control panel, and the setup program a person ran. Recorded on the loader so its
+    # manager can reach them: the panel by running the file named here, the setup by naming it when
+    # this mod's copy under the loader is gone. The manager runs this mod's panel and never reads it -
+    # the editor is this mod's program, with this mod's courses in it.
+    [string]$ControlPanel = '',
+    [string]$Setup = '',
     [string[]]$ShortcutDir = @(),
     [switch]$NoDesktopShortcut,
     [switch]$AllowDraft,
@@ -41,7 +47,7 @@ if ([string]::IsNullOrWhiteSpace($PackageRoot)) { $PackageRoot = $PSScriptRoot }
 # What this package carries of the loader besides its library. A -LoaderGui '' says install without
 # the window; a pinned file that is not in the package says the same, and the install still installs.
 if (-not $PSBoundParameters.ContainsKey('LoaderGui')) {
-    $pinnedGui = Join-Path $PackageRoot 'vendor\mod-loader\ModLoaderGui.exe'
+    $pinnedGui = Join-Path $PackageRoot 'vendor\mod-loader\DiscGolfMastersModManager.exe'
     $LoaderGui = if (Test-Path -LiteralPath $pinnedGui -PathType Leaf) { $pinnedGui } else { '' }
 }
 if (-not $PSBoundParameters.ContainsKey('LoaderCli')) {
@@ -334,7 +340,8 @@ try {
         Register-DgmMod -GameDir $GameRoot -LoaderRoot $activeLoaderRoot -ModId 'coursestudio' -Name 'Course Studio' `
             -Version $studioVersion -PluginPath $pluginDll -Files @($pluginDll) `
             -Keep @((Join-Path $pluginFolder 'Courses'), (Join-Path $pluginFolder 'Maps'), (Join-Path $pluginFolder 'CourseEditor')) `
-            -Installer 'Course Studio setup' -RecordFile (Join-Path $PackageRoot 'game-root.txt') | ForEach-Object {
+            -Installer 'Course Studio setup' -RecordFile (Join-Path $PackageRoot 'game-root.txt') `
+            -ControlPanel $(if ($ControlPanel) { $ControlPanel } else { Join-Path $PackageRoot 'CourseStudioEditor.cmd' }) | ForEach-Object {
                 Write-Host "  registered $($_.Mod['id']) v$($_.Mod['version'])"
                 Write-Host "  $($_.Write['Action']) $($_.Write['Path'])"
             }
@@ -379,6 +386,26 @@ try {
             } else {
                 Write-Host 'No mod loader manager came with this package, so none was installed: Tools\Loader.ps1 gui installs one.'
             }
+        }
+        # What this mod leaves in the loader, so its manager can put Course Studio back after it is
+        # uninstalled: by then this package's folder may be gone, and a manager that could only
+        # install a mod still on disk could not install the one just taken out. The copy is this
+        # mod's dll alone - a person's Courses, Maps and editor data are never part of it, because an
+        # install must not carry anyone's content into the loader.
+        $panelPath = $(if ($ControlPanel) { $ControlPanel } else { Join-Path $PackageRoot 'CourseStudioEditor.cmd' })
+        $payloadDll = $(if (Test-Path -LiteralPath $pluginDll -PathType Leaf) { $pluginDll }
+                        elseif (Test-Path -LiteralPath ($pluginDll + '.disabled') -PathType Leaf) { $pluginDll + '.disabled' }
+                        else { '' })
+        if ($payloadDll) {
+            $offer = Set-DgmModOffer -LoaderRoot $activeLoaderRoot -ModId 'coursestudio' -Name 'Course Studio' `
+                -Version $studioVersion -Payload @($payloadDll) `
+                -PayloadDest @((DgmPath 'BepInEx\plugins\CustomCourseLoader' 'CustomCourseLoader.dll')) `
+                -PluginDest (DgmPath 'BepInEx\plugins\CustomCourseLoader' 'CustomCourseLoader.dll') `
+                -Keep @((Join-Path $pluginFolder 'Courses'), (Join-Path $pluginFolder 'Maps'), (Join-Path $pluginFolder 'CourseEditor')) `
+                -ControlPanel $panelPath -Setup $Setup `
+                -RecordFile (Join-Path $PackageRoot 'game-root.txt')
+            foreach ($offerAction in @($offer.Actions)) { Write-Host "  $($offerAction.Action) $($offerAction.Path)" }
+            Write-Host "Course Studio left a copy of its plugin in $activeLoaderRoot\mods\coursestudio, which is what the manager installs from; its editor opens from that manager as its own program."
         }
     }
 

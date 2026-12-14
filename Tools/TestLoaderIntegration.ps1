@@ -101,7 +101,7 @@ $module = Join-Path $repoRoot 'vendor\mod-loader\ModLoader.ps1'
 $shellDir = Join-Path $scratch 'shell'
 $shellDryDir = Join-Path $scratch 'shell-dry'
 $shellAdoptDir = Join-Path $scratch 'shell-adopt'
-$guiShortcutName = 'Disc Golf Masters Mod Loader.lnk'
+$guiShortcutName = 'Disc Golf Masters Mod Manager.lnk'
 
 Say 'Course Studio loader fixtures'
 
@@ -124,8 +124,14 @@ $root = Join-Path $scratch 'order\loader'
 $package = New-CourseStudioPackage (Join-Path $scratch 'order\package')
 $ini = Join-Path $game 'doorstop_config.ini'
 $courseDll = Join-Path $root 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll'
+# This mod's own editor and setup program, as a player's machine has them. The manager runs the
+# first and names the second; neither is read by the manager.
+$editorCmd = Join-Path $scratch 'installed\CourseStudioEditor.cmd'
+$setupExe = Join-Path $scratch 'Course-Studio-Setup.exe'
+Write-File $editorCmd 'editor'
+Write-File $setupExe 'setup'
 
-$run = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $game, '-LoaderRoot', $root, '-SourceDir', $package, '-ShortcutDir', $shellDir)
+$run = Run-Loader @('-Verb', 'install', '-SkipRecord', '-GameRoot', $game, '-LoaderRoot', $root, '-SourceDir', $package, '-ShortcutDir', $shellDir, '-ControlPanel', $editorCmd, '-Setup', $setupExe)
 $iniText = Read-Text $ini
 Check 'and the command reported success' ($run.Code -eq 0)
 Check 'and the game folder got a doorstop configuration' (Test-Path -LiteralPath $ini -PathType Leaf)
@@ -141,13 +147,13 @@ Check 'and the registry records Course Studio at the version it shipped' (@(Get-
 
 # The manager is the loader's window, and this install is what puts it down: whoever installs first
 # brings it, so there is no loader to install on its own and nothing to run afterwards.
-$guiExe = Join-Path $root 'loader\ModLoaderGui.exe'
+$guiExe = Join-Path $root 'loader\DiscGolfMastersModManager.exe'
 $guiLnk = Join-Path $shellDir $guiShortcutName
 Check 'and the mod loader's manager is installed at the loader' (Test-Path -LiteralPath $guiExe -PathType Leaf)
 Check 'and the loader's own command line is installed beside it' (Test-Path -LiteralPath (Join-Path $root 'loader\loader.ps1') -PathType Leaf)
 Check 'and the manager is the copy this repo pinned' `
     ((Get-FileHash -LiteralPath $guiExe -Algorithm SHA256).Hash -eq
-     (Get-FileHash -LiteralPath (Join-Path $repoRoot 'vendor\mod-loader\ModLoaderGui.exe') -Algorithm SHA256).Hash)
+     (Get-FileHash -LiteralPath (Join-Path $repoRoot 'vendor\mod-loader\DiscGolfMastersModManager.exe') -Algorithm SHA256).Hash)
 Check 'and the manager has a Windows shortcut' (Test-Path -LiteralPath $guiLnk -PathType Leaf)
 $lnkTarget = ''
 try { $lnkTarget = (New-Object -ComObject WScript.Shell).CreateShortcut($guiLnk).TargetPath } catch { }
@@ -159,6 +165,22 @@ $statusGui = Get-DgmLoaderStatus -GameDir $game -LoaderRoot $root
 Check 'and status names the manager a player can open' (`
     ((Get-DgmLoaderGui -LoaderRoot $root).Installed) -and
     (@(Get-DgmLoaderGui -LoaderRoot $root).Shortcuts -contains $guiLnk))
+
+# What this mod left in the loader, which is what makes it installable after it is gone: a copy of
+# its own files, where they go, and the names of its editor and its setup program. The manager runs
+# the editor; it never reads it.
+Say '- this mod leaves a copy of itself in the loader, and names its own editor'
+$offer = Get-DgmModOffer (Get-DgmModRegistry $root) 'coursestudio'
+Check 'and the copy sits in a folder of the mod''s own under the loader' `
+    (Test-Path -LiteralPath (Join-Path $root 'mods\coursestudio\CustomCourseLoader.dll') -PathType Leaf)
+Check 'and the offer says where that dll goes' `
+    ($offer['pluginDest'] -eq 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll')
+Check 'and it names this mod''s editor as the panel to run' ($offer['controlPanel'] -eq $editorCmd)
+Check 'and it names the setup program this install came from' ($offer['setup'] -eq $setupExe)
+Check 'and the person''s courses are not part of the copy' `
+    (-not (Test-Path -LiteralPath (Join-Path $root 'mods\coursestudio\HoodCornerDGC.json') -PathType Leaf))
+Check 'and the mod''s own record carries the panel, which is what the manager''s button reads' `
+    ((Get-DgmRegistryMod (Get-DgmModRegistry $root) 'coursestudio')['controlPanel'] -eq $editorCmd)
 
 # the person's own content, put where a player would put it
 $coursesDir = Join-Path $root 'BepInEx\plugins\CustomCourseLoader\Courses'
@@ -237,6 +259,15 @@ Check 'and Courses kept its content' ((Test-Path -LiteralPath $coursesDir -PathT
 Check 'and Maps kept its imported bundle' ((Test-Path -LiteralPath $mapsDir -PathType Container) -and (Test-Path -LiteralPath (Join-Path $mapsDir 'hood.bundle') -PathType Leaf))
 Check 'and the registry now lists only the other mod' (@(Get-DgmRegistryMods (Get-DgmModRegistry $root) | ForEach-Object { $_['id'] }) -contains 'techdiscmod')
 Check 'and the registry no longer lists Course Studio' (-not (@(Get-DgmRegistryMods (Get-DgmModRegistry $root) | ForEach-Object { $_['id'] }) -contains 'coursestudio'))
+Check 'and the copy it left is still there, because the manager installs from it' `
+    (Test-Path -LiteralPath (Join-Path $root 'mods\coursestudio\CustomCourseLoader.dll') -PathType Leaf)
+$putBack = Run-Loader @('-Verb', 'install-offered', '-Mod', 'coursestudio', '-GameRoot', $game, '-LoaderRoot', $root)
+Check 'and the manager can put Course Studio back with no package and no setup program' `
+    (($putBack.Code -eq 0) -and (Test-Path -LiteralPath $courseDll -PathType Leaf))
+Check 'and putting it back names the editor again' `
+    ((Get-DgmRegistryMod (Get-DgmModRegistry $root) 'coursestudio')['controlPanel'] -eq $editorCmd)
+Check 'and the person''s course is still where they left it' (Test-Path -LiteralPath (Join-Path $coursesDir 'HoodCornerDGC.json') -PathType Leaf)
+$null = Run-Loader @('-Verb', 'uninstall', '-Mod', 'coursestudio', '-GameRoot', $game, '-LoaderRoot', $root)
 
 # ---------------------------------------------------------------- uninstall both (A11)
 Say '- uninstalling the last mod removes the loader and leaves the game as Steam installed it'
@@ -296,7 +327,7 @@ Check 'and the game folder holds only what it held' (@(Get-ChildItem -LiteralPat
 Check 'and no ini appeared' (-not (Test-Path -LiteralPath (Join-Path $gameC 'doorstop_config.ini') -PathType Leaf))
 Check 'and no loader folder appeared' (-not (Test-Path -LiteralPath $rootC -PathType Container))
 Check 'and no manager and no shortcut appeared' ((-not (Test-Path -LiteralPath $shellDryDir -PathType Container)) -and
-    (-not (Test-Path -LiteralPath (Join-Path $rootC 'loader\ModLoaderGui.exe'))))
+    (-not (Test-Path -LiteralPath (Join-Path $rootC 'loader\DiscGolfMastersModManager.exe'))))
 Check 'and it still reported success' ($run.Code -eq 0)
 
 # ---------------------------------------------------------------- a foreign ini is refused
@@ -347,7 +378,7 @@ $guiE = Get-DgmLoaderGui -LoaderRoot $rootE
 Check 'and status says the manager is absent on an adopted loader' (-not $guiE.Installed)
 $run = Run-Loader @('-Verb', 'gui', '-GameRoot', $gameE, '-LoaderRoot', $rootE, '-ShortcutDir', $shellAdoptDir)
 Check 'and the gui verb installs the manager and its shortcut' (($run.Code -eq 0) -and
-    (Test-Path -LiteralPath (Join-Path $rootE 'loader\ModLoaderGui.exe') -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $rootE 'loader\DiscGolfMastersModManager.exe') -PathType Leaf) -and
     (Test-Path -LiteralPath (Join-Path $shellAdoptDir $guiShortcutName) -PathType Leaf))
 $guiAgain = Install-DgmLoaderGui -LoaderRoot $rootE -ShortcutDirs @($shellAdoptDir)
 Check 'and the manager verb run again says the manager is already there' `
@@ -355,7 +386,7 @@ Check 'and the manager verb run again says the manager is already there' `
 Check 'and it wrote no second shortcut, so the one shortcut is still there' `
     (@(Get-ChildItem -LiteralPath $shellAdoptDir -File).Count -eq 1)
 Check 'and the registry now names the manager and its shortcut' `
-    ((Get-DgmModRegistry $rootE)['guiPath'] -eq (Join-Path $rootE 'loader\ModLoaderGui.exe'))
+    ((Get-DgmModRegistry $rootE)['guiPath'] -eq (Join-Path $rootE 'loader\DiscGolfMastersModManager.exe'))
 $run = Run-Loader @('-Verb', 'uninstall', '-Mod', 'coursestudio', '-GameRoot', $gameE, '-LoaderRoot', $rootE)
 Check 'and uninstalling an adopted mod reports success' ($run.Code -eq 0)
 Check 'and it kept the courses' (Test-Path -LiteralPath (Join-Path $rootE 'BepInEx\plugins\CustomCourseLoader\Courses\HoodCornerDGC.json') -PathType Leaf)

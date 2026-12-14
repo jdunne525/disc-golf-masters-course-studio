@@ -62,7 +62,7 @@ PrivilegesRequired=lowest
 ; that is also what makes Steam's own 64-bit registry view readable below.
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayName={#AppName}
-UninstallDisplayIcon={app}\vendor\mod-loader\ModLoaderGui.exe
+UninstallDisplayIcon={app}\vendor\mod-loader\DiscGolfMastersModManager.exe
 Compression=LZMA2
 SolidCompression=yes
 WizardStyle=modern
@@ -128,7 +128,7 @@ const
   // The mod loader's manager shortcut: the loader writes it and records it in loader-mods.json, so
   // the loader's own removal takes it out. Named here because the words this setup says about the
   // manager name the file a person can look for.
-  LoaderShortcutName = 'Disc Golf Masters Mod Loader.lnk';
+  LoaderShortcutName = 'Disc Golf Masters Mod Manager.lnk';
   // An apostrophe, spelled the way this script spells one: a path holding one cannot be quoted
   // into a PowerShell command line, so it is looked for rather than assumed away.
   QuoteChar = '''';
@@ -368,12 +368,18 @@ begin
             ' -InstallLog "' + AddBackslash(App) + 'setup-install.log"' +
             // the shortcuts are this setup's, so the script makes none of its own
             ' -NoShortcut';
-  Gui := AddBackslash(App) + 'vendor\mod-loader\ModLoaderGui.exe';
+  Gui := AddBackslash(App) + 'vendor\mod-loader\DiscGolfMastersModManager.exe';
   LoaderCli := AddBackslash(App) + 'vendor\mod-loader\loader-cli.ps1';
   if FileExists(Gui) then
     Result := Result + ' -LoaderGui "' + Gui + '"';
   if FileExists(LoaderCli) then
     Result := Result + ' -LoaderCli "' + LoaderCli + '"';
+  // This mod's own editor and this setup's own file, recorded on the loader. The manager opens the
+  // editor by running it - it holds nothing of Course Studio, which is why the editor stays this
+  // mod's program with this mod's courses in it - and names this setup when this mod's copy under
+  // the loader is gone, because a mod uninstalled from a manager has no folder left to install from.
+  Result := Result + ' -ControlPanel "' + AddBackslash(App) + 'CourseStudioEditor.cmd"';
+  Result := Result + ' -Setup "' + ExpandConstant('{srcexe}') + '"';
   // Where the mod loader's manager shortcut goes: the loader's own Start Menu folder, and the Desktop
   // when that box was left ticked. Two folders, joined for one parameter - Tools\Loader.cmd hands the
   // list through cmd.exe as one string, and Setup-CourseStudio.ps1 splits it back.

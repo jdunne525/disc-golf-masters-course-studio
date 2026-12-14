@@ -36,6 +36,12 @@ param(
     # without the window.
     [string]$Gui = '',
     [string]$Cli = '',
+    # This mod's own control panel, and the setup program a person ran. Both are recorded on the
+    # loader so its manager can reach them: the panel by running the file named here - Course Studio's
+    # is its editor - and the setup by naming it when this mod's copy under the loader is gone. The
+    # manager runs that file and never reads it: the editor is this mod's program.
+    [string]$ControlPanel = '',
+    [string]$Setup = '',
     [string[]]$ShortcutDir = @(),
     [switch]$NoDesktopShortcut,
     [string]$Dll = '',
@@ -102,7 +108,7 @@ function Resolve-LoaderPackage([string]$Chosen) {
 
 # What this repo carries of the loader besides the library. A -Gui '' says install without the
 # window; a pinned file that is not there says the same, and the install still installs.
-$pinnedGui = Join-Path $repoRoot 'vendor\mod-loader\ModLoaderGui.exe'
+$pinnedGui = Join-Path $repoRoot 'vendor\mod-loader\DiscGolfMastersModManager.exe'
 $pinnedCli = Join-Path $repoRoot 'vendor\mod-loader\loader-cli.ps1'
 if (-not $PSBoundParameters.ContainsKey('Gui')) {
     $Gui = if (Test-Path -LiteralPath $pinnedGui -PathType Leaf) { $pinnedGui } else { '' }
@@ -262,6 +268,12 @@ switch ($Verb.ToLowerInvariant()) {
         $pluginDir = DgmPath $root "BepInEx\plugins\$pluginFolder"
         $targetDll = DgmPath $pluginDir $pluginDllName
         $tracked = @($targetDll)
+        # The pairs that make this mod's offer: each file this install copies onto the loader, and
+        # where it goes under the loader root. A person's Courses and Maps are left out - an install
+        # must not carry anyone's content into the loader - and the tails are tails rather than full
+        # paths, because the loader root of a player's machine is not this folder.
+        $offerSrc = @()
+        $offerTail = @()
 
         if ($DryRun) {
             Write-Host "would bring the loader at $root and install $targetDll"
@@ -298,6 +310,8 @@ switch ($Verb.ToLowerInvariant()) {
         New-Item -ItemType Directory -Force -Path $pluginDir | Out-Null
         if ($sourcePlugin -eq $built) {
             Copy-Item -LiteralPath $built -Destination $targetDll -Force
+            $offerSrc += $built
+            $offerTail += (DgmPath 'BepInEx\plugins\CustomCourseLoader' $pluginDllName)
         } else {
             foreach ($file in @(Get-ChildItem -LiteralPath $sourcePlugin -File -Recurse -ErrorAction SilentlyContinue)) {
                 if ($file.FullName -match '\\(Courses|Maps)\\') { continue }   # the person's own content
@@ -306,6 +320,8 @@ switch ($Verb.ToLowerInvariant()) {
                 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
                 Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
                 $tracked += $destination
+                $offerSrc += $file.FullName
+                $offerTail += (DgmPath ("BepInEx\plugins\$pluginFolder") $relative)
             }
         }
 
@@ -331,7 +347,7 @@ switch ($Verb.ToLowerInvariant()) {
         $recordFile = if ($SkipRecord) { '' } else { Join-Path $repoRoot 'game-root.txt' }
         $recordResult = Register-DgmMod -GameDir $game -LoaderRoot $root -ModId $modId -Name $modName -Version $Version `
             -PluginPath $targetDll -Files $tracked -Keep @((DgmPath $pluginDir 'Courses'), (DgmPath $pluginDir 'Maps'), (DgmPath $pluginDir 'CourseEditor')) `
-            -Installer 'Course Studio' -RecordFile $recordFile
+            -Installer 'Course Studio' -RecordFile $recordFile -ControlPanel $ControlPanel
         Write-Host "  registered $($recordResult.Mod['id']) v$($recordResult.Mod['version'])"
         Write-Host "  $($recordResult.Write['Action']) $($recordResult.Write['Path'])"
         # The manager is the loader's file, so it is recorded with the loader rather than with this
@@ -339,8 +355,20 @@ switch ($Verb.ToLowerInvariant()) {
         # removal - the last mod's uninstall - takes the exe, its command line and its recorded
         # shortcuts out.
         if ($recordResult.Registry) {
-            Set-DgmLoaderGuiRecord -LoaderRoot $root -Registry $recordResult.Registry `
+            Set-DgmLoaderGuiRecord -LoaderRoot $root -Registry (Get-DgmModRegistry $root) `
                 -Exe $loaderResult.Gui.Exe -Shortcuts @($loaderResult.Gui.Shortcuts) | Out-Null
+        }
+        # What this mod leaves in the loader: the files this install put down, where they go, and the
+        # names of this mod's editor and setup program. The manager installs from that copy later - a
+        # mod that was uninstalled has no folder of its own to install from, and the manager is the
+        # loader's file, which stays - and it opens this mod's editor by running it, never reading it.
+        if (@($offerSrc).Count -gt 0) {
+            $offer = Set-DgmModOffer -LoaderRoot $root -ModId $modId -Name $modName -Version $Version `
+                -Payload $offerSrc -PayloadDest $offerTail `
+                -PluginDest (DgmPath 'BepInEx\plugins\CustomCourseLoader' $pluginDllName) `
+                -Keep @((DgmPath $pluginDir 'Courses'), (DgmPath $pluginDir 'Maps'), (DgmPath $pluginDir 'CourseEditor')) `
+                -ControlPanel $ControlPanel -Setup $Setup -RecordFile $recordFile -DryRun:$DryRun
+            foreach ($a in @($offer.Actions)) { Write-Host "  $($a.Action) $($a.Path)" }
         }
         if (-not $SkipRecord) {
             Set-Content -LiteralPath (Join-Path $repoRoot 'game-root.txt') -Value $game -Encoding ASCII
@@ -368,6 +396,30 @@ switch ($Verb.ToLowerInvariant()) {
             }
         }
         Show-Status $game $root
+        exit 0
+    }
+
+    'install-offered' {
+        # Put Course Studio back from what it left in the loader - the manager's Install button, from
+        # the command line. No build, no package and no setup program: a mod uninstalled from the
+        # manager has no folder of its own to install from, and what it left is the loader's.
+        $game = Resolve-Game $GameRoot
+        Assert-GameStopped 'install'
+        $root = Resolve-DgmLoaderRoot -GameDir $game -Requested $LoaderRoot
+        try {
+            $result = Install-DgmOfferedMod -LoaderRoot $root -ModId $Mod -GameDir $game -DryRun:$DryRun
+        } catch {
+            Write-Host $_.Exception.Message
+            exit 1
+        }
+        foreach ($a in @($result.Actions)) {
+            Write-Host "  $(if ($DryRun) { 'would ' } else { '' })$($a.Action): $($a.Path)"
+        }
+        if (@($result.Failed).Count -gt 0) {
+            Write-Host "  failed: $(@($result.Failed) -join ', ')"
+            exit 1
+        }
+        Write-Host "  installed $($result.ModId) as $($result.Name)"
         exit 0
     }
 

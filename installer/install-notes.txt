@@ -22,7 +22,7 @@ two things - Course Studio's plugin is copied onto the loader, and Course Studio
 of mods - and it writes no loader file of its own.
 
 Either mod's setup leaves you one window that manages them all: the mod loader's manager, with a
-shortcut named "Disc Golf Masters Mod Loader" in Start Menu\Programs\Disc Golf Masters (and on the
+shortcut named "Disc Golf Masters Mod Manager" in Start Menu\Programs\Disc Golf Masters (and on the
 Desktop if you left that box ticked). It lists every mod on this loader and lets you switch each one
 off and back on, and uninstall each one, on its own. Uninstalling everything takes the loader too, and
 the game starts exactly as Steam installed it.
@@ -49,7 +49,7 @@ When it finishes
    in the Start menu, and on the Desktop if you left that box ticked.
 2. Launch the game. The course selector carries your custom courses; the Course Studio courses you
    imported play, and your imported maps load from the folder the editor wrote.
-3. To switch a mod off, or to take one out, open "Disc Golf Masters Mod Loader" - the same window the
+3. To switch a mod off, or to take one out, open "Disc Golf Masters Mod Manager" - the same window the
    other mod's setup leaves. Nothing in this setup is a command line you have to run.
 
 Your own content is never deleted

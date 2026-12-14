@@ -10,7 +10,7 @@ What is in this folder
   CourseEditor\ is served by the shortcut "Disc Golf Course Studio" - the editor you design with
   Courses\ and Maps\                       your own content, never deleted by an uninstall
   CourseStudioEditor.cmd                the shortcut's target: it opens the editor the game loads
-  loader\                the mod loader's library, its command line and its manager ModLoaderGui.exe
+  loader\                the mod loader's library, its command line and its manager DiscGolfMastersModManager.exe
   loader-package\        the loader's own files (BepInEx core, the .NET runtime, the doorstop shim),
                          unpacked from loader-package.zip when this install brought the loader
   vendor\mod-loader\     the copy of the loader's files this setup installed from
@@ -22,7 +22,7 @@ What is in this folder
 
 The window that manages the mods
 --------------------------------
-"Disc Golf Masters Mod Loader" - Start Menu\Programs\Disc Golf Masters, and the Desktop if you ticked
+"Disc Golf Masters Mod Manager" - Start Menu\Programs\Disc Golf Masters, and the Desktop if you ticked
 that box - is the mod loader's manager. It lists every mod installed on this loader, whichever mod
 installed first: this one, the Tech Disc mod, any other mod built for the same loader. Each mod has
 its own switch, its own version and its own Uninstall button, so switching one off costs only that
@@ -31,6 +31,12 @@ mod and uninstalling one leaves the other installed and loading.
 The manager is installed with whichever mod you installed first and is removed only when the last mod
 on this loader is uninstalled. Until then it stays where it is, and the shortcut is left alone: it
 opens the same window whatever you installed.
+
+It also installs, and opens. Each mod leaves a copy of what it installed under the loader, so the
+manager's Install button puts a mod back with no setup program and no files of the mod left on the
+machine - uninstalling Course Studio does not mean downloading it again. And each mod has a button
+for its own control panel: the manager runs that mod's own program, Course Studio's editor included,
+and never reads its settings, so a mod's panel is that mod's own tool.
 
 Its command-line equivalent is Tools\Loader.cmd gui, and Tools\Loader.cmd status says the same thing
 in text.

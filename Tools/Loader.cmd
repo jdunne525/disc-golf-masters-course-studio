@@ -4,8 +4,10 @@ rem
 rem   Tools\Loader.cmd status          what the loader holds: every mod, its state, its files
 rem   Tools\Loader.cmd mods            the mods on this loader, one line each
 rem   Tools\Loader.cmd install         bring the loader and this plugin, register the record,
-rem                                    put the loader's manager and its shortcut on the machine
-rem   Tools\Loader.cmd gui             install or refresh the mod loader's manager and its shortcut
+rem                                    put the loader's manager and its shortcut on the machine,
+rem                                    and leave a copy of this plugin for the manager to install from
+rem   Tools\Loader.cmd install-offered put this mod back from the copy it left in the loader
+rem   Tools\Loader.cmd gui             install or refresh the Disc Golf Masters Mod Manager and its shortcut
 rem   Tools\Loader.cmd enable|disable  this mod by default; -Mod techdiscmod for another one
 rem   Tools\Loader.cmd uninstall       this mod's own files only, keeping the other mod loaded
 rem   Tools\Loader.cmd adopt           take over an install made before the loader repo existed

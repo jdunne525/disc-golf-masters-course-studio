@@ -43,17 +43,31 @@ real thing, so a `-DryRun` cannot promise a loader the real run then takes away.
 
 ## The manager window comes with whichever setup ran first
 
-The loader's manager - `loader\ModLoaderGui.exe` at the loader root - is the loader's file, not a mod's.
-Course Studio's setup carries its pinned copy (`vendor\mod-loader\ModLoaderGui.exe`) and hands it to the
+The loader's manager - `loader\DiscGolfMastersModManager.exe` at the loader root, the **Disc Golf
+Masters Mod Manager** - is the loader's file, not a mod's.
+Course Studio's setup carries its pinned copy (`vendor\mod-loader\DiscGolfMastersModManager.exe`) and hands it to the
 loader during the install, whether this install brought the loader or went onto one TechDiscMod brought.
 Nothing is installed separately: a person installs Course Studio and gets the window that lists both
-mods, with one Windows shortcut in `Start Menu\Programs\Disc Golf Masters` (and on the Desktop when the
-setup's Desktop box is ticked).
+mods, with one Windows shortcut named "Disc Golf Masters Mod Manager" in `Start Menu\Programs\Disc Golf Masters`
+(and on the Desktop when the setup's Desktop box is ticked).
 
 The window reads `<loader root>\loader-mods.json`, so it offers what is actually installed rather than a
-list either mod wrote into it: Enable, Disable, Uninstall this mod, Take out every mod, Adopt an install
-made the old way, Loader status. A mod neither repo knows about appears in it the same way, because the
-window asks the registry and calls the loader's verbs; it holds no mod's code.
+list either mod wrote into it: Install, Enable, Disable, Uninstall this mod, Take every mod out, a
+mod's own control panel, Run its setup program, Adopt an install made the old way, Loader status. A mod
+neither repo knows about appears in it the same way, because the window asks the registry and calls the
+loader's verbs; it holds no mod's code.
+
+Two things each install records make those buttons work after the mod is gone. The mod leaves a copy of
+what it installed under the loader, in `<loader root>\mods\<mod id>`, with where each file goes: that is
+what **Install** puts back, with no setup program and no repo on the machine, and a person's `Courses`
+and `Maps` are never part of the copy. And the mod names its own control panel - Course Studio's is
+`CourseStudioEditor.cmd`, the editor its own plugin serves - which the manager opens by *running that
+file*. The manager reads no mod's settings and hosts no mod's panel: a mod's tool is that mod's program,
+with its own files in it.
+
+The shortcut and the manager go with the loader, so they survive both mods' individual uninstalls and
+are removed when the last mod on that loader is taken out. Course Studio's setup neither writes nor
+removes that shortcut - its own Start Menu group holds the editor and a `Loader.cmd status` entry.
 
 The shortcut and the manager go with the loader, so they survive both mods' individual uninstalls and
 are removed when the last mod on that loader is taken out. Course Studio's setup neither writes nor
