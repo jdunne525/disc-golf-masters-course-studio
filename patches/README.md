@@ -27,4 +27,8 @@ game's generated interop with a gate that fails a build asking for a member that
 answer, a load-time self-check logs which members this build answers, and the loader
 (`vendor/mod-loader/ModLoader.ps1`, pinned by hash from the mod loader repo) owns the doorstop ini,
 the shim, the plugin folder and the record of which files belong to this mod - so either mod can be
-installed, switched off and uninstalled while the other keeps working.
+installed, switched off and uninstalled while the other keeps working. The loader's window is the
+Disc Golf Masters Mod Manager (`loader\DiscGolfMastersModManager.exe` at the loader root, one Windows
+shortcut), installed by whichever mod's setup ran first: it lists every mod the registry holds, installs
+a mod from the copy that mod left under `<loader root>\mods\<id>`, and opens a mod's own control panel
+by running the executable that mod's installer recorded - Course Studio names `CourseStudioEditor.cmd`.
