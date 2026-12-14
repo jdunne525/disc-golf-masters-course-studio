@@ -82,7 +82,8 @@ if (Test-Path -LiteralPath $cli -PathType Leaf) {
     Check 'and the pinned command line matches its recorded hash' `
         ($cliWant -and ((Get-Sha256 $cli) -eq $cliWant.ToLowerInvariant()))
 }
-$gui = Join-Path $VendorDir 'ModLoaderGui.exe'
+$ManagerName = 'DiscGolfMastersModManager'
+$gui = Join-Path $VendorDir "$ManagerName.exe"
 if (Test-Path -LiteralPath $gui -PathType Leaf) {
     $guiWant = if ($record -and $record.guiSha256) { [string]$record.guiSha256 } else { '' }
     $guiHash = Get-Sha256Bytes $gui
@@ -90,7 +91,7 @@ if (Test-Path -LiteralPath $gui -PathType Leaf) {
     # The launcher is only a launcher: it runs the dll beside it, and a mod that ships the launcher alone
     # gives the player a shortcut that opens an error. Each file the pin records is checked against the
     # copy in vendor, hashed the way it was recorded - bytes for a dll, LF-folded text for json.
-    $guiDll = Join-Path $VendorDir 'ModLoaderGui.dll'
+    $guiDll = Join-Path $VendorDir "$ManagerName.dll"
     Check 'and the pinned manager has its own dll beside the launcher' (Test-Path -LiteralPath $guiDll -PathType Leaf)
     if ($record -and $record.guiFiles) {
         foreach ($side in @($record.guiFiles.PSObject.Properties)) {
@@ -103,6 +104,15 @@ if (Test-Path -LiteralPath $gui -PathType Leaf) {
             Check "and the pinned manager's $($side.Name) matches its recorded hash" `
                 ([string]$side.Value -and ($sideHash -eq ([string]$side.Value).ToLowerInvariant()))
         }
+    }
+}
+
+# One manager, under the name the player sees. A vendor folder still holding the file this loader first
+# built - ModLoaderGui.exe - means the pin was taken from an older loader, and a setup program that
+# copies what it finds would ship two managers into one loader folder.
+foreach ($retired in @('ModLoaderGui.exe', 'ModLoaderGui.dll')) {
+    if (Test-Path -LiteralPath (Join-Path $VendorDir $retired) -PathType Leaf) {
+        Check "and the retired $retired is out of vendor" $false
     }
 }
 

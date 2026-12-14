@@ -6,15 +6,15 @@
   "compilationOptions": {},
   "targets": {
     ".NETCoreApp,Version=v8.0": {
-      "ModLoaderGui/1.0.0": {
+      "DiscGolfMastersModManager/1.0.0": {
         "runtime": {
-          "ModLoaderGui.dll": {}
+          "DiscGolfMastersModManager.dll": {}
         }
       }
     }
   },
   "libraries": {
-    "ModLoaderGui/1.0.0": {
+    "DiscGolfMastersModManager/1.0.0": {
       "type": "project",
       "serviceable": false,
       "sha512": ""

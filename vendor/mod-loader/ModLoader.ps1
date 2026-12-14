@@ -14,7 +14,7 @@
 # that writes takes -DryRun. Windows PowerShell 5.1 is supported: the installed panel's tools and
 # a player's plain "powershell" are 5.1, and a mod install run from a setup program runs there.
 
-$LoaderToolVersion = '1.1.0'
+$LoaderToolVersion = '1.2.0'
 
 # The first line of every doorstop_config.ini this loader writes. Ownership of the game folder's
 # two files is decided on it, and on the markers below: an ini carrying neither is somebody
@@ -34,13 +34,26 @@ $Il2CppName = 'GameAssembly.dll'
 $SteamAppId = '2819400'
 $ProcessName = 'Disc Golf Masters'
 $LoaderDirName = 'loader'
-# The loader's own manager: the window a player opens to switch mods off and on and to take them
-# out. It is the loader's file, not a mod's, so it is installed with the loader and removed with
-# it - a mod's setup brings it in, and no mod ships one of its own.
-$GuiExeName = 'ModLoaderGui.exe'
-$GuiShortcutName = 'Disc Golf Masters Mod Loader.lnk'
+# The Disc Golf Masters Mod Manager: the one window both mods leave to the player, which lists every
+# mod on this loader and lets each be installed, switched off and on, and taken out on its own - or
+# all of them taken out at once. It is the loader's file, not a mod's: a mod's setup brings it in, no
+# mod ships one of its own, and it is removed with the loader. Its name names the game rather than
+# either mod, because it belongs to neither.
+$GuiExeName = 'DiscGolfMastersModManager.exe'
+$GuiShortcutName = 'Disc Golf Masters Mod Manager.lnk'
 $GuiShortcutFolderName = 'Disc Golf Masters'
 $GuiCliName = 'loader.ps1'
+# The manager was first named for the loader. Its files and its shortcut are named here so an install
+# made under that name is replaced rather than left beside the new window: two shortcuts in one Start
+# Menu folder, one of them opening a file nothing installs any more, is how a player finds an error.
+$LegacyGuiExeNames = @('ModLoaderGui.exe')
+$LegacyGuiShortcutNames = @('Disc Golf Masters Mod Loader.lnk')
+# What each mod leaves in the loader so it can be put back without its setup program: a copy of its
+# plugin dll, in a folder of its own. This is the loader's file, not the mod's - the mod's own folder
+# goes when the mod is uninstalled, and a manager that could only install a mod still on disk could
+# not install the one that was just taken out.
+$OfferDirName = 'mods'
+$OfferKeyName = 'offers'
 $CoreDllTail = 'BepInEx\core\BepInEx.Unity.IL2CPP.dll'
 $CoreclrTail = 'dotnet\coreclr.dll'
 # The runtime's own core library: a dotnet folder with coreclr.dll and nothing beside it is a loader
@@ -890,6 +903,10 @@ function New-DgmModRegistry {
         loaderOwner   = $LoaderOwner
         adopted       = $false
         mods          = @()
+        # What each mod left here so the manager can put it back: the offers outlive a mod's own
+        # uninstall, because a mod that is gone has no folder to install from. They are the loader's
+        # part of the registry and go with the loader, never with a mod.
+        $OfferKeyName  = @()
     }
 }
 
@@ -921,6 +938,10 @@ function Register-DgmMod {
         [string[]]$Keep = @(),
         [string]$Installer = '',
         [string]$RecordFile = '',
+        # The mod's own control panel, where it is installed. The manager's button for a mod runs
+        # this file when it is there; naming it is the mod's business, and reading it is the
+        # manager's, which is why it is a field on a record rather than a name this loader knows.
+        [string]$ControlPanel = '',
         [switch]$DryRun
     )
     if (-not $ModId) { throw 'A mod record needs an id.' }
@@ -945,6 +966,10 @@ function Register-DgmMod {
     $record = [ordered]@{
         id         = $ModId
         name       = if ($Name) { $Name } else { $ModId }
+        # a reinstall that names no panel does not lose the panel the player already has
+        controlPanel = $(if ($ControlPanel) { $ControlPanel }
+                         elseif ($existing -and $existing.Contains('controlPanel')) { $existing['controlPanel'] }
+                         else { '' })
         version    = $Version
         pluginPath = $PluginPath
         enabled    = $(if ($existing -and $existing.Contains('enabled')) { [bool]$existing['enabled'] } else { $true })
@@ -977,6 +1002,217 @@ function Unregister-DgmMod {
     $registry['mods'] = @($mods)
     $write = Set-DgmModRegistry -LoaderRoot $LoaderRoot -Registry $registry -DryRun:$DryRun
     return [pscustomobject]@{ Write = $write; Registry = $registry }
+}
+
+# ---- what a mod leaves in the loader so it can be installed again --------------------------------
+
+# A mod's setup program records here what the manager needs to put that mod back: a copy of what it
+# installs, where each file goes under the loader root, the files an uninstall keeps, and where that
+# mod's own control panel is. The copies live under the loader, in `mods\<id>`, because the mod's own
+# folder is gone the moment the mod is uninstalled - and a manager that could only install a mod still
+# on disk could not install the one that was just taken out.
+#
+# Nothing here names a mod. A mod that hands over a payload reads the same as the two this repo was
+# written beside; a mod that hands over nothing is listed as needing its own setup program, which is
+# the truth rather than a button that does nothing.
+
+function Get-DgmOfferDir([string]$LoaderRoot, [string]$ModId) {
+    DgmPath $LoaderRoot (DgmPath $OfferDirName $ModId)
+}
+
+function Get-DgmModOffers([hashtable]$Registry) {
+    if (-not $Registry) { return @() }
+    if (-not $Registry.Contains($OfferKeyName)) { return @() }
+    return @($(foreach ($offer in @($Registry[$OfferKeyName])) { if ($offer -is [hashtable]) { $offer } }))
+}
+
+function Get-DgmModOffer([hashtable]$Registry, [string]$ModId) {
+    foreach ($offer in (Get-DgmModOffers $Registry)) {
+        if ($offer.Contains('id') -and ($offer['id'].ToString() -eq $ModId)) { return $offer }
+    }
+    return $null
+}
+
+# What an offer would put back, as it stands on disk. A copy somebody deleted by hand answers as
+# missing, which is what makes an install refuse rather than place half a mod.
+function Get-DgmOfferEntries([hashtable]$Offer) {
+    if (-not $Offer) { return @() }
+    $out = @()
+    foreach ($entry in @($(if ($Offer.Contains('payload')) { @($Offer['payload']) } else { @() }))) {
+        if ($entry -isnot [hashtable]) { continue }
+        $file = if ($entry.Contains('file')) { [string]$entry['file'] } else { '' }
+        $tail = if ($entry.Contains('dest')) { [string]$entry['dest'] } else { '' }
+        if (-not $file -or -not $tail) { continue }
+        $out += [pscustomobject]@{
+            File    = $file
+            Tail    = $tail
+            Present = (Test-Path -LiteralPath $file -PathType Leaf)
+        }
+    }
+    return $out
+}
+
+# Whether an offer can put its mod back: the copies are there and one of them is named as the plugin.
+function Test-DgmOfferComplete([hashtable]$Offer) {
+    if (-not $Offer) { return $false }
+    $entries = @(Get-DgmOfferEntries $Offer)
+    if (@($entries).Count -eq 0) { return $false }
+    if (@($entries | Where-Object { -not $_.Present }).Count -gt 0) { return $false }
+    if (-not $Offer.Contains('pluginDest') -or (-not $Offer['pluginDest'])) { return $false }
+    return $true
+}
+
+# Record what a mod left, and copy it into the loader. The files come in pairs: the n-th payload file
+# goes where the n-th tail says, under the loader root - a tail rather than a full path, because the
+# loader root of the player's machine is not the folder the mod was staged in.
+function Set-DgmModOffer {
+    param(
+        [string]$LoaderRoot,
+        [string]$ModId,
+        [string]$Name = '',
+        [string]$Version = '',
+        [string[]]$Payload = @(),
+        [string[]]$PayloadDest = @(),
+        # where the plugin dll goes: the file an uninstall takes out, and the one a switch renames
+        [string]$PluginDest = '',
+        [string[]]$Keep = @(),
+        [string]$ControlPanel = '',
+        [string]$Setup = '',
+        [string]$RecordFile = '',
+        # The registry to write the offer on. Left out, the loader reads it from its file; a dry run
+        # hands over the copy its registration built in memory, because a dry run writes no file and
+        # an offer cannot be recorded on a registry that is not there yet.
+        [hashtable]$Registry = $null,
+        [switch]$DryRun
+    )
+    if (-not $ModId) { throw 'An offer needs a mod id.' }
+    if (-not $Registry) { $Registry = Get-DgmModRegistry $LoaderRoot }
+    if (-not $Registry) { throw "No mod registry in $LoaderRoot, so there is nothing to record an offer on." }
+    $dir = Get-DgmOfferDir $LoaderRoot $ModId
+    $actions = @()
+    $sources = @($Payload | Where-Object { $_ })
+    $dests = @($PayloadDest)
+    $entries = @()
+    for ($i = 0; $i -lt $sources.Count; $i++) {
+        $src = $sources[$i]
+        if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
+            throw "nothing to offer at ${src}: a payload file has to be there to be copied into the loader."
+        }
+        $tail = $(if ($i -lt $dests.Count -and $dests[$i]) { $dests[$i] }
+                  else { DgmPath 'BepInEx\plugins' (Split-Path -Leaf $src) })
+        $kept = DgmPath $dir (Split-Path -Leaf $src)
+        $actions += @{ Action = 'copy-offer-file'; Path = $kept; Source = (Resolve-DgmFullPath $src) }
+        if (-not $DryRun) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            Copy-Item -LiteralPath $src -Destination $kept -Force
+        }
+        $entries += [ordered]@{ file = $kept; dest = $tail }
+    }
+    # A payload that names no plugin is a payload that cannot be switched or uninstalled: the record
+    # below says which of these files is the dll BepInEx loads.
+    if (-not $PluginDest -and (@($entries).Count -gt 0)) {
+        $dll = @($entries | Where-Object { $_['dest'].ToLowerInvariant().EndsWith('.dll') } | Select-Object -First 1)
+        if ($dll) { $PluginDest = $dll['dest'] }
+    }
+
+    $offers = New-Object System.Collections.ArrayList
+    foreach ($offer in (Get-DgmModOffers $registry)) {
+        if ($offer.Contains('id') -and ($offer['id'].ToString() -eq $ModId)) { continue }
+        [void]$offers.Add($offer)
+    }
+    $offer = [ordered]@{
+        id           = $ModId
+        name         = $(if ($Name) { $Name } else { $ModId })
+        version      = $Version
+        payload      = @($entries)
+        pluginDest   = $PluginDest
+        keep         = @($Keep)
+        controlPanel = $ControlPanel
+        setup        = $Setup
+        recordFile   = $RecordFile
+        offeredAt    = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
+    }
+    [void]$offers.Add($offer)
+    $registry[$OfferKeyName] = @($offers)
+    $write = Set-DgmModRegistry -LoaderRoot $LoaderRoot -Registry $registry -DryRun:$DryRun
+    return [pscustomobject]@{ Offer = $offer; Write = $write; Actions = $actions; Registry = $registry }
+}
+
+# Put a mod back from what it left in the loader. The loader is asked to be a loader first: this puts
+# a plugin on a loader that is already here, and a game with no loader at all is a setup program's
+# job - that setup brings the loader, which is the only way a player installs the first mod.
+function Install-DgmOfferedMod {
+    param(
+        [string]$LoaderRoot,
+        [string]$ModId,
+        [string]$GameDir = '',
+        [switch]$DryRun
+    )
+    $registry = Get-DgmModRegistry $LoaderRoot
+    if (-not $registry) { throw "No mod registry in $LoaderRoot, so nothing is installed on this loader." }
+    $offer = Get-DgmModOffer $registry $ModId
+    if (-not $offer) {
+        throw "Nothing is recorded for '$ModId' to install it from. That mod's own setup program has to be run once; from then on the manager can put it back on its own."
+    }
+    if (-not (Test-DgmLoaderRoot $LoaderRoot)) {
+        throw "The loader in $LoaderRoot cannot start a mod: its BepInEx core or its .NET runtime is not there. Run that mod's own setup program to bring the loader back."
+    }
+    if (Test-DgmGameRunning) { throw 'Disc Golf Masters is running; close it first.' }
+    if (Test-DgmReparsePath $LoaderRoot) { throw "$LoaderRoot is a link or junction, which the loader will not write into." }
+
+    $entries = @(Get-DgmOfferEntries $offer)
+    $missing = @($entries | Where-Object { -not $_.Present } | ForEach-Object { $_.File })
+    if (@($missing).Count -gt 0) {
+        throw "what this mod left in the loader is gone: $($missing -join ', '). Run that mod's own setup program instead."
+    }
+
+    $actions = @()
+    $placed = @()
+    foreach ($entry in $entries) {
+        $to = DgmPath $LoaderRoot $entry.Tail
+        $actions += @{ Action = 'copy-offer-file'; Path = $to; Source = $entry.File }
+        if (-not $DryRun) {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
+            Copy-Item -LiteralPath $entry.File -Destination $to -Force
+        }
+        $placed += $to
+    }
+    $pluginPath = $(if ($offer.Contains('pluginDest') -and $offer['pluginDest']) {
+        DgmPath $LoaderRoot $offer['pluginDest'] } else { '' })
+    $keep = @($(if ($offer.Contains('keep')) { @($offer['keep']) } else { @() }))
+    $files = @($placed | Where-Object { $_ } | Where-Object { $keep -notcontains $_ } | Select-Object -Unique)
+    $game = $(if ($GameDir) { $GameDir } elseif ($registry.Contains('gameDir')) { $registry['gameDir'] } else { '' })
+
+    $register = Register-DgmMod -GameDir $game -LoaderRoot $LoaderRoot -ModId $ModId `
+        -Name $(if ($offer.Contains('name')) { $offer['name'] } else { $ModId }) `
+        -Version $(if ($offer.Contains('version')) { $offer['version'] } else { '' }) `
+        -PluginPath $pluginPath -Files $files -Keep $keep `
+        -Installer 'the mod manager, from what this mod left in the loader' `
+        -RecordFile $(if ($offer.Contains('recordFile')) { $offer['recordFile'] } else { '' }) `
+        -ControlPanel $(if ($offer.Contains('controlPanel')) { $offer['controlPanel'] } else { '' }) `
+        -DryRun:$DryRun
+    # An install of a mod that was switched off leaves it switched off, the same rule a mod's own
+    # install keeps: one dll, not a dll beside its own renamed copy.
+    foreach ($a in @(Sync-DgmPluginSwitch -LoaderRoot $LoaderRoot -ModId $ModId -PluginPath $pluginPath -DryRun:$DryRun)) {
+        $actions += $a
+    }
+    $failed = @()
+    if (-not $DryRun) {
+        foreach ($f in $files) {
+            if (Test-Path -LiteralPath $f) { continue }
+            if ($f.ToLowerInvariant().EndsWith('.dll') -and (Test-Path -LiteralPath ($f + '.disabled'))) { continue }
+            $failed += $f
+        }
+    }
+    return [pscustomobject]@{
+        ModId      = $ModId
+        Name       = $(if ($offer.Contains('name')) { $offer['name'] } else { $ModId })
+        Actions    = $actions
+        PluginPath = $pluginPath
+        Files      = $files
+        Failed     = $failed
+        Registry   = $register.Registry
+    }
 }
 
 # One plugin off and on again without disturbing the other mod or the loader. The dll is renamed
@@ -1284,7 +1520,7 @@ function Remove-DgmLoader {
         }
     }
     foreach ($tail in @('BepInEx\core', 'BepInEx\plugins', 'BepInEx\config', 'BepInEx\interop', 'BepInEx\cache',
-                        'BepInEx\patchers', 'BepInEx', 'dotnet')) {
+                        'BepInEx\patchers', 'BepInEx', 'dotnet', $OfferDirName)) {
         $dir = DgmPath $LoaderRoot $tail
         if (-not (Test-Path -LiteralPath $dir)) { continue }
         foreach ($file in @(Get-ChildItem -LiteralPath $dir -File -Recurse -Force -ErrorAction SilentlyContinue)) {
@@ -1346,18 +1582,27 @@ function Remove-DgmLoader {
     }
 }
 
-# ---- the loader's own manager -------------------------------------------------------------------
+# ---- the Disc Golf Masters Mod Manager -----------------------------------------------------------
 
-# The window a player opens to switch each mod off and on and to take mods out. It is the loader's
-# file and the loader's shortcut: whoever brings the loader in installs it, so a player installs a
-# mod and gets the manager without installing the loader as a thing of its own. The manager holds no
-# mod's code - it reads the registry below and calls the library's own verbs, which is why a mod
-# developed on its own, under an id this repo has never heard of, appears in it and behaves the same.
+# The one window both mods leave the player: every mod on this loader, installed, switched off and on,
+# and taken out on its own, or all of them taken out at once. It is the loader's file and the loader's
+# shortcut: whoever brings the loader in installs it, so a player installs a mod and gets the manager
+# without installing the loader as a thing of its own. It is named for the game rather than for either
+# mod, because it is neither mod's: it holds no mod's code, reads the registry below, and calls the
+# library's own verbs, which is why a mod developed on its own, under an id this repo has never heard
+# of, appears in it and behaves the same.
 
 function Get-DgmGuiExePath([string]$LoaderRoot) { DgmPath $LoaderRoot (DgmPath $LoaderDirName $GuiExeName) }
 
-# The manager is a framework-dependent app: `ModLoaderGui.exe` is only its launcher, which reads the
-# app's own `ModLoaderGui.dll`, `ModLoaderGui.deps.json` and `ModLoaderGui.runtimeconfig.json` from the
+# Where the manager under its earlier name sits on this loader. An install made under that name is
+# replaced, not left beside the new window: its files would hold the loader's folder open at removal
+# and its shortcut would open a file nothing installs any more.
+function Get-DgmLegacyGuiExePaths([string]$LoaderRoot) {
+    @($LegacyGuiExeNames | ForEach-Object { DgmPath $LoaderRoot (DgmPath $LoaderDirName $_) })
+}
+
+# The manager is a framework-dependent app: `DiscGolfMastersModManager.exe` is only its launcher, which
+# reads the app's own `DiscGolfMastersModManager.dll`, `.deps.json` and `.runtimeconfig.json` from the
 # folder it stands in. A copy of the launcher alone installs a shortcut that answers 'the application
 # to execute does not exist', so these are the files that travel with it.
 function Get-DgmGuiSupportPaths([string]$ExePath) {
@@ -1368,6 +1613,17 @@ function Get-DgmGuiSupportPaths([string]$ExePath) {
         $side = DgmPath $dir "$stem.$_"
         if (Test-Path -LiteralPath $side -PathType Leaf) { $side }
     }
+}
+
+# The three names the launcher reads, under the name the manager is installed as. A build's files are
+# named after its own assembly, and the loader installs the manager under the name its shortcut says,
+# so the copies are renamed as they land: `ModLoaderGui.dll` copied beside
+# `DiscGolfMastersModManager.exe` is a launcher that finds nothing to run.
+function Get-DgmGuiSupportTargets([string]$ExePath) {
+    if (-not $ExePath) { return @() }
+    $dir = Split-Path -Parent $ExePath
+    $stem = [IO.Path]::GetFileNameWithoutExtension($ExePath)
+    @('dll', 'deps.json', 'runtimeconfig.json') | ForEach-Object { DgmPath $dir ("$stem.$_") }
 }
 
 # Whether a manager file can open: the launcher and the app's dll beside it. This is asked before a
@@ -1397,6 +1653,28 @@ function Get-DgmDefaultShortcutDirs([switch]$Desktop) {
             if ($desk) { $out += $desk }
         } catch { }
     }
+    return $out
+}
+
+# What a .lnk opens. '' when there is no such file or Windows cannot read it, which is read as 'not
+# this loader's' by the callers below: a shortcut is only this loader's when it opens this loader's
+# window.
+function Get-DgmShortcutTarget([string]$LnkPath) {
+    if (-not $LnkPath -or -not (Test-Path -LiteralPath $LnkPath -PathType Leaf)) { return '' }
+    try { return [string](New-Object -ComObject WScript.Shell).CreateShortcut($LnkPath).TargetPath }
+    catch { return '' }
+}
+
+# Take a file out but say why: the loader's removal says 'deleted', and a file this verb is only
+# clearing away because it carries an old name is said as that, so what a person reads back from an
+# install matches what the install did.
+function Remove-DgmManagerFile([string]$Path, [string]$Action, [switch]$DryRun) {
+    $result = Remove-DgmTrackedFile -Path $Path -DryRun:$DryRun
+    if ($result.Action -eq 'absent' -or $result.Action -eq 'skip' -or $result.Action -eq 'kept') {
+        return $result
+    }
+    $out = @{ Action = $Action; Path = $result.Path }
+    if ($result.Reason) { $out['Reason'] = $result.Reason }
     return $out
 }
 
@@ -1441,9 +1719,11 @@ function New-DgmShortcut {
     }
 }
 
-# Which shortcuts point at this loader's manager. The registry's own list is the answer when it is
-# there; without it - a loader adopted from an install made before this repo, or a manager put in by
-# hand - the folders Windows names are searched for a shortcut that points at this exe.
+# Which shortcuts open this loader's manager, and which still open the manager under its earlier
+# name. The registry's own list is the answer when it is there; without it - a loader adopted from an
+# install made before this repo, or a manager put in by hand - the folders Windows names are searched
+# for a shortcut that points at this exe. A shortcut to another loader's manager is never named here,
+# however it is spelled, because it is not this loader's to touch.
 function Get-DgmLoaderGui {
     param(
         [string]$LoaderRoot,
@@ -1451,32 +1731,45 @@ function Get-DgmLoaderGui {
     )
     if (-not $Registry) { $Registry = Get-DgmModRegistry $LoaderRoot }
     $exe = Get-DgmGuiExePath $LoaderRoot
-    $shortcuts = @()
+    $legacyExes = @(Get-DgmLegacyGuiExePaths $LoaderRoot)
+    $current = @()
+    $retired = @()
+    $seen = @()
+    $candidates = @()
     if ($Registry -and $Registry.Contains('guiShortcuts')) {
-        $shortcuts = @($Registry['guiShortcuts'] | Where-Object { $_ })
+        $candidates += @($Registry['guiShortcuts'] | Where-Object { $_ })
     }
-    if (@($shortcuts).Count -eq 0) {
-        foreach ($dir in @(Get-DgmDefaultShortcutDirs -Desktop)) {
-            $lnk = DgmPath $dir $GuiShortcutName
-            if (-not (Test-Path -LiteralPath $lnk -PathType Leaf)) { continue }
-            try {
-                $shell = New-Object -ComObject WScript.Shell
-                # the whole path, not the file's name: two loaders on one machine install a manager of
-                # the same name, and a shortcut to the other one is not this loader's to delete
-                $target = $shell.CreateShortcut($lnk).TargetPath
-                if ($target -and ($target.ToLowerInvariant() -eq $exe.ToLowerInvariant())) {
-                    $shortcuts += $lnk
-                }
-            } catch { }
+    foreach ($dir in @(Get-DgmDefaultShortcutDirs -Desktop)) {
+        foreach ($name in @(@($GuiShortcutName) + $LegacyGuiShortcutNames)) {
+            $candidates += (DgmPath $dir $name)
+        }
+    }
+    foreach ($lnk in @($candidates)) {
+        if (-not $lnk) { continue }
+        if ($seen -contains $lnk.ToLowerInvariant()) { continue }
+        $seen += $lnk.ToLowerInvariant()
+        $target = Get-DgmShortcutTarget $lnk
+        if (-not $target) { continue }
+        if ($target.ToLowerInvariant() -eq $exe.ToLowerInvariant()) { $current += $lnk }
+        else {
+            foreach ($legacy in $legacyExes) {
+                if ($target.ToLowerInvariant() -eq $legacy.ToLowerInvariant()) { $retired += $lnk; break }
+            }
         }
     }
     $onDisk = if (Test-Path -LiteralPath $exe -PathType Leaf) { 'present' } else { 'absent' }
+    $legacyOnDisk = @(foreach ($legacy in $legacyExes) {
+        if (Test-Path -LiteralPath $legacy -PathType Leaf) { $legacy }
+    })
     return [pscustomobject]@{
-        LoaderRoot = $LoaderRoot
-        Exe        = $exe
-        OnDisk     = $onDisk
-        Installed  = ($onDisk -eq 'present')
-        Shortcuts  = @($shortcuts)
+        LoaderRoot      = $LoaderRoot
+        Exe             = $exe
+        OnDisk          = $onDisk
+        Installed       = ($onDisk -eq 'present')
+        Shortcuts       = @($current)
+        LegacyExe       = $(if (@($legacyOnDisk).Count -gt 0) { $legacyOnDisk[0] } else { '' })
+        LegacyOnDisk    = $(if (@($legacyOnDisk).Count -gt 0) { 'present' } else { 'absent' })
+        LegacyShortcuts = @($retired)
     }
 }
 
@@ -1509,14 +1802,16 @@ function Install-DgmLoaderGui {
             throw "$GuiPath has no $([IO.Path]::GetFileNameWithoutExtension($GuiPath)).dll beside it, which is what the launcher runs. Build the manager with tools\build-gui.ps1 and pin its files with tools\pin-loader.ps1."
         }
         $actions += @{ Action = 'copy-loader-gui'; Path = $exe; Source = (Resolve-DgmFullPath $GuiPath) }
-        foreach ($side in @(Get-DgmGuiSupportPaths $GuiPath)) {
-            $actions += @{ Action = 'copy-loader-gui-file'; Path = (DgmPath (Split-Path -Parent $exe) (Split-Path -Leaf $side)); Source = (Resolve-DgmFullPath $side) }
+        $sourceSides = @(Get-DgmGuiSupportPaths $GuiPath)
+        $targets = @(Get-DgmGuiSupportTargets $exe)
+        for ($i = 0; $i -lt $sourceSides.Count; $i++) {
+            $actions += @{ Action = 'copy-loader-gui-file'; Path = $targets[$i]; Source = (Resolve-DgmFullPath $sourceSides[$i]) }
         }
         if (-not $DryRun) {
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $exe) | Out-Null
             Copy-Item -LiteralPath $GuiPath -Destination $exe -Force
-            foreach ($side in @(Get-DgmGuiSupportPaths $GuiPath)) {
-                Copy-Item -LiteralPath $side -Destination (DgmPath (Split-Path -Parent $exe) (Split-Path -Leaf $side)) -Force
+            for ($i = 0; $i -lt $sourceSides.Count; $i++) {
+                Copy-Item -LiteralPath $sourceSides[$i] -Destination $targets[$i] -Force
             }
         }
     } elseif (Test-DgmGuiInstall $exe) {
@@ -1543,13 +1838,31 @@ function Install-DgmLoaderGui {
         }
     }
 
+    # The window this loader installed under its earlier name, and the shortcut that opened it, go now:
+    # a Start Menu holding 'Disc Golf Masters Mod Loader' beside 'Disc Golf Masters Mod Manager', one of
+    # them opening a file nothing installs any more, reads to a player as two tools that disagree.
+    $before = @(Get-DgmLoaderGui -LoaderRoot $LoaderRoot)
+    if ($before.LegacyOnDisk -eq 'present') {
+        foreach ($side in @((@($before.LegacyExe) + @(Get-DgmGuiSupportPaths $before.LegacyExe)))) {
+            $actions += Remove-DgmManagerFile -Path $side -Action 'remove-old-manager' -DryRun:$DryRun
+        }
+    }
+    foreach ($lnk in @($before.LegacyShortcuts)) {
+        if (-not $lnk) { continue }
+        $actions += Remove-DgmManagerFile -Path $lnk -Action 'remove-old-shortcut' -DryRun:$DryRun
+    }
+
     $dirs = @($ShortcutDirs | Where-Object { $_ })
     if (@($dirs).Count -eq 0) {
         # Nothing was named to write into. Keep the shortcuts this loader already has - a second mod
         # installing over the same loader must not move them or leave a stale pair behind - and write
         # the Windows ones only when the manager has none at all, which is the loader installed before
-        # this window existed and whose player has no way to open it.
-        $already = @(Get-DgmLoaderGui -LoaderRoot $LoaderRoot).Shortcuts
+        # this window existed, or under its earlier name, and whose player has no way to open it.
+        # PowerShell gives nothing back for a property that holds an empty array, so this reads the
+        # window's record into a name first and only then wraps it: `@(Get-DgmLoaderGui ...).Shortcuts`
+        # is $null rather than an empty list, and @($null) counts as one shortcut that is no path.
+        $guiNow = Get-DgmLoaderGui -LoaderRoot $LoaderRoot
+        $already = @($guiNow.Shortcuts | Where-Object { $_ })
         if (@($already).Count -gt 0) {
             $actions += @{ Action = 'shortcuts-present'; Path = (@($already) -join ', ') }
             return [pscustomobject]@{
@@ -1566,7 +1879,7 @@ function Install-DgmLoaderGui {
         $lnk = DgmPath (Resolve-DgmFullPath $dir) $GuiShortcutName
         $target = $(if (Test-DgmGuiInstall $exe) { $exe } elseif ($GuiPath) { (Resolve-DgmFullPath $GuiPath) } else { $exe })
         $actions += New-DgmShortcut -Target $target -LnkPath $lnk `
-            -Description 'Switch the Disc Golf Masters mods on and off, and take them out' -DryRun:$DryRun
+            -Description 'Install, switch and uninstall the Disc Golf Masters mods' -DryRun:$DryRun
         if ($lnk) { $shortcuts += $lnk }
     }
     return [pscustomobject]@{
@@ -1589,7 +1902,8 @@ function Set-DgmLoaderGuiRecord {
     )
     if (-not $Registry) { return @{ Action = 'skip'; Reason = 'no registry to record on' } }
     if ($Exe) { $Registry['guiPath'] = $Exe }
-    if (@($Shortcuts).Count -gt 0) { $Registry['guiShortcuts'] = @($Shortcuts) }
+    $kept = @($Shortcuts | Where-Object { $_ })
+    if (@($kept).Count -gt 0) { $Registry['guiShortcuts'] = @($kept) }
     return Set-DgmModRegistry -LoaderRoot $LoaderRoot -Registry $Registry -DryRun:$DryRun
 }
 
@@ -1608,7 +1922,7 @@ function Remove-DgmLoaderGui {
     if (-not $Registry) { $Registry = Get-DgmModRegistry $LoaderRoot }
     $gui = Get-DgmLoaderGui -LoaderRoot $LoaderRoot -Registry $Registry
     $actions = @()
-    foreach ($lnk in @($gui.Shortcuts)) {
+    foreach ($lnk in @(@($gui.Shortcuts) + @($gui.LegacyShortcuts))) {
         if (-not $lnk) { continue }
         $actions += Remove-DgmTrackedFile -Path $lnk -DryRun:$DryRun
     }
@@ -1617,6 +1931,14 @@ function Remove-DgmLoaderGui {
     # folder out only once it is empty, and a dll left in it would keep the folder standing.
     foreach ($side in @(Get-DgmGuiSupportPaths $gui.Exe)) {
         $actions += Remove-DgmTrackedFile -Path $side -DryRun:$DryRun
+    }
+    # And the manager under its earlier name goes with it, by the same rule: a dll left in the loader's
+    # own folder keeps that folder standing after the last mod is gone, which reads as a loader that
+    # would not leave.
+    if ($gui.LegacyOnDisk -eq 'present') {
+        foreach ($side in @((@($gui.LegacyExe) + @(Get-DgmGuiSupportPaths $gui.LegacyExe)))) {
+            $actions += Remove-DgmTrackedFile -Path $side -DryRun:$DryRun
+        }
     }
     $cleared = $false
     if ($Registry) {
@@ -1869,8 +2191,33 @@ function Get-DgmLoaderStatus {
                         elseif (Test-Path -LiteralPath ($plugin + '.disabled')) { 'disabled' }
                         else { 'missing' })
             Installer = if ($m.Contains('installer')) { $m['installer'] } else { '' }
+            ControlPanel = if ($m.Contains('controlPanel')) { $m['controlPanel'] } else { '' }
+            # the mod's own control panel, as it stands: the manager's button for a mod runs it when
+            # it is there, and says nothing about it when the mod that wrote it is gone
+            PanelOnDisk = $(if ($m.Contains('controlPanel') -and $m['controlPanel']) {
+                            Test-Path -LiteralPath $m['controlPanel'] -PathType Leaf } else { $false })
             Files    = @($(if ($m.Contains('files')) { @($m['files']) } else { @() }))
             Keep     = @($(if ($m.Contains('keep')) { @($m['keep']) } else { @() }))
+        }
+    })
+    # What each mod left in the loader so it can be put back without its setup program. An offer out-
+    # lives its mod's uninstall - that is what makes 'install this mod' mean something for the mod that
+    # is not installed - and goes with the loader itself.
+    $offers = @(foreach ($o in (Get-DgmModOffers $registry)) {
+        $entries = @(Get-DgmOfferEntries $o)
+        [pscustomobject]@{
+            Id           = if ($o.Contains('id')) { $o['id'] } else { '' }
+            Name         = if ($o.Contains('name')) { $o['name'] } else { '' }
+            Version      = if ($o.Contains('version')) { $o['version'] } else { '' }
+            PluginDest   = $(if ($o.Contains('pluginDest')) { DgmPath $root $o['pluginDest'] } else { '' })
+            PayloadCount = @($entries).Count
+            PayloadReady = (Test-DgmOfferComplete $o)
+            ControlPanel = if ($o.Contains('controlPanel')) { $o['controlPanel'] } else { '' }
+            PanelOnDisk  = $(if ($o.Contains('controlPanel') -and $o['controlPanel']) {
+                            Test-Path -LiteralPath $o['controlPanel'] -PathType Leaf } else { $false })
+            Setup        = if ($o.Contains('setup')) { $o['setup'] } else { '' }
+            SetupOnDisk  = $(if ($o.Contains('setup') -and $o['setup']) {
+                            Test-Path -LiteralPath $o['setup'] -PathType Leaf } else { $false })
         }
     })
     $dlls = @(Get-DgmPluginDlls -LoaderRoot $root)
@@ -1900,6 +2247,7 @@ function Get-DgmLoaderStatus {
         LoaderVersion = $(if ($registry -and $registry.Contains('loaderVersion')) { $registry['loaderVersion'] } else { '' })
         PluginDir    = if ($root) { DgmPath $root 'BepInEx\plugins' } else { $null }
         Mods         = $mods
+        Offers       = $offers
         PluginDlls   = $dlls
         Unrecorded   = $unrecorded
         RegistryPath = $registryPath
