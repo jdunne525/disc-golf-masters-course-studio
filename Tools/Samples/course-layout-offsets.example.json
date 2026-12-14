@@ -5,7 +5,7 @@
   "name": "Ported Forest Nine",
   "baseCourse": "CanonPark",
   "baseLayout": "",
-  "description": "Example normalized layout with local course offsets.",
+  "description": "Example normalized layout with local course offsets. Hole 1 reads its basket offset from the base tee; hole 2 keeps the default basket anchor.",
   "coordinateSpace": "courseOffsets",
   "holes": [
     {
@@ -14,6 +14,7 @@
       "shotLimit": 0,
       "teeOffset": { "right": 0, "up": 0, "forward": 0 },
       "basketOffset": { "right": 4, "up": 0, "forward": 72 },
+      "basketAnchor": "tee",
       "teeYawDegrees": 0,
       "basketYawDegrees": 15,
       "obZones": [

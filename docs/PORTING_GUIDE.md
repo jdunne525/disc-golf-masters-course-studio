@@ -8,6 +8,7 @@ Course Studio separates course layout data from imported terrain. A layout conve
 | --- | --- | --- | --- |
 | `Tools/ConvertBonelabPallet.ps1` | BONELAB **PC** packed pallet folder or ZIP plus a scene name | DGM `Courses/<id>.json`, card image, and `Maps/<id>` bundles | Reads the pallet catalog, selects a scene bundle, extracts common MonoScripts/Unity built-in shader bundles and requested dependencies, then creates a starter DGM course definition. |
 | `Tools/ConvertUnitySceneBundle.ps1` | UnityFS scene AssetBundle, its internal `.unity` path, and optional dependency bundles | Same DGM package structure | Packages an already-extracted compatible scene from another Unity game. It leaves bundle data unchanged. |
+| `Tools/ConvertGlideLineCourse.ps1` | GlideLine Studio course document (`.dgcourse.json`) plus the Course Editor catalog or `-BaseLengths` | Interchange layout JSON (`courseOffsets`) | Reads the plan in feet, the terrain height grid, tees, baskets, doglegs and out-of-bounds areas and lines; converts to metres in each hole's own frame. Writes no course JSON, card, or bundles. |
 | `Tools/ConvertCourseLayoutJson.ps1` | Normalized course-layout interchange JSON | DGM `Courses/<id>.json` and generated card | Converts hole settings and either DGM local offsets or imported-scene world coordinates. Can update a starter definition after explicit `-Overwrite`; it does not parse source-game files or copy bundles. |
 | Course Studio **Open JSON…** | DGM course JSON v1/v2 | Editable draft | Opens an existing DGM course definition. Game-specific adapters can translate a game's exported layout to this format. |
 
@@ -57,6 +58,26 @@ The bundle and dependencies must be built for a platform and Unity runtime that 
 Some older Unity bundles can load in a newer player, but source shaders, lighting, scripts and collisions can still differ. A successful conversion only packages the files; it does not prove that a map will render or play correctly.
 
 Unity's [AssetBundle documentation](https://docs.unity.com/en-us/engine/6000.3/manual/assets-and-media/assets-managing-runtime/assetbundles-section/asset-bundles-intro) describes TypeTree-based backward compatibility and notes that significant feature changes can still require a rebuild. It does not support forward compatibility (a newer bundle loaded by an older player). Check the game's Unity version and test each map in DGM before sharing.
+
+## Convert a GlideLine Studio course
+
+GlideLine Studio saves a course as one JSON document, commonly named `<course>.dgcourse.json`. The adapter turns that into a `courseOffsets` layout, then the layout converter writes the course JSON and selector card.
+
+~~~powershell
+.\Tools\ConvertGlideLineCourse.ps1 `
+  -ProjectPath 'C:\Maps\thunder-hollow.dgcourse.json' `
+  -LayoutPath 'C:\Maps\thunder-hollow.layout.json' `
+  -CatalogPath 'C:\Games\Disc Golf Masters\BepInEx\plugins\CustomCourseLoader\CourseEditor\catalog.js' `
+  -CourseId 'thunder-hollow'
+
+.\Tools\ConvertCourseLayoutJson.ps1 `
+  -LayoutPath 'C:\Maps\thunder-hollow.layout.json' `
+  -PluginDirectory 'C:\Games\Disc Golf Masters\BepInEx\plugins\CustomCourseLoader'
+~~~
+
+`-CatalogPath` is the generated `CourseEditor/catalog.js` inside the plugin folder; it supplies the base course's per-hole distances and tee/pin variants. If you have no catalog, pass one base distance per hole with `-BaseLengths`. With no `-BaseCourse` or `-BaseLayout`, the adapter takes the built-in layout with the same hole count whose per-hole distances sit closest to the ported course — that choice decides which ground each hole plays on, because each ported hole writes `basketAnchor: "tee"` and its basket lands on its own tee-to-basket vector from the base tee. Name a course and layout when you want a particular ground or want to avoid a base course whose hazards fall in your fairways.
+
+The ported holes play on the base course's terrain and scenery: GlideLine's own ground shape, trees, structures, paths, mandos and drop zones are not carried over, and elevation only affects par. Out-of-bounds areas and lines become OB polygons for the holes they serve, on top of the base course's own OB, so check the played fairways in game. Review the layout in Course Studio, export, restart the game, and play every hole before sharing the course.
 
 ## Porting course layout data
 

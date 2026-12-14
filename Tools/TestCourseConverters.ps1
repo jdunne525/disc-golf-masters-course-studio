@@ -12,6 +12,7 @@ $converterDirectory = $PSScriptRoot
 $sampleDirectory = Join-Path $converterDirectory 'Samples'
 $layoutConverter = Join-Path $converterDirectory 'ConvertCourseLayoutJson.ps1'
 $bonelabConverter = Join-Path $converterDirectory 'ConvertBonelabPallet.ps1'
+$glidelineConverter = Join-Path $converterDirectory 'ConvertGlideLineCourse.ps1'
 $unityConverter = Join-Path $converterDirectory 'ConvertUnitySceneBundle.ps1'
 $validator = Join-Path $converterDirectory 'ValidateCoursePackage.ps1'
 $projectRoot = [IO.Path]::GetFullPath((Split-Path -Parent $converterDirectory))
@@ -64,6 +65,67 @@ function New-SyntheticBonelabPallet([string]$PalletRoot) {
     Write-UnityBundle (Join-Path $packageRoot 'demo_marsh_levels_scenes_level/demomarshnight.bundle') '2021.3.16f1'
     Write-UnityBundle (Join-Path $packageRoot ($packageName + '_monoscripts.bundle')) '2021.3.16f1'
     Write-UnityBundle (Join-Path $packageRoot ($packageName + '_unitybuiltinshaders.bundle')) '2021.3.16f1'
+}
+
+function New-SyntheticGlideLineCatalog([string]$Path) {
+    # The GlideLine adapter reads the Course Editor catalog for base hole distances and tee/pin
+    # variants; the fixture holds two Maple Hill layouts and two Minoka Springs layouts, so both the
+    # within-course and the across-course closest per-hole choice are checked.
+    $catalog = [ordered]@{
+        version = 1
+        courses = @([ordered]@{
+            id = 'MapleHill'
+            name = 'Maple Hill Fixture'
+            layouts = @(
+                [ordered]@{
+                    id = 'Maple_Short'
+                    name = 'Short'
+                    holes = @(
+                        [ordered]@{ number = 1; lengthMeters = 60; teeVariant = 'Gold'; pinVariant = 'B' },
+                        [ordered]@{ number = 2; lengthMeters = 110; teeVariant = 'Gold'; pinVariant = 'B' },
+                        [ordered]@{ number = 3; lengthMeters = 140; teeVariant = 'Gold'; pinVariant = 'B' }
+                    )
+                },
+                [ordered]@{
+                    id = 'Maple_Long'
+                    name = 'Long'
+                    holes = @(
+                        [ordered]@{ number = 1; lengthMeters = 90; teeVariant = 'Blue'; pinVariant = 'A' },
+                        [ordered]@{ number = 2; lengthMeters = 180; teeVariant = 'Blue'; pinVariant = 'A' },
+                        [ordered]@{ number = 3; lengthMeters = 240; teeVariant = 'Blue'; pinVariant = 'A' }
+                    )
+                }
+            )
+        }, [ordered]@{
+            id = 'MinokaSprings'
+            name = 'Minoka Springs Fixture'
+            layouts = @(
+                [ordered]@{
+                    id = 'Sc_Far'
+                    name = 'Far'
+                    holes = @(
+                        [ordered]@{ number = 1; lengthMeters = 120; teeVariant = 'Black'; pinVariant = 'A' },
+                        [ordered]@{ number = 2; lengthMeters = 220; teeVariant = 'Black'; pinVariant = 'A' },
+                        [ordered]@{ number = 3; lengthMeters = 300; teeVariant = 'Black'; pinVariant = 'A' }
+                    )
+                },
+                [ordered]@{
+                    id = 'Sc_Closest'
+                    name = 'Closest'
+                    holes = @(
+                        [ordered]@{ number = 1; lengthMeters = 61; teeVariant = 'Blue'; pinVariant = 'A' },
+                        [ordered]@{ number = 2; lengthMeters = 127; teeVariant = 'Blue'; pinVariant = 'A' },
+                        [ordered]@{ number = 3; lengthMeters = 152; teeVariant = 'Blue'; pinVariant = 'A' }
+                    )
+                }
+            )
+        })
+    }
+    [IO.File]::WriteAllText(
+        $Path,
+        ('window.DGM_BUILTIN_COURSES = ' + (ConvertTo-Json -InputObject $catalog -Depth 12) + ';'),
+        [Text.UTF8Encoding]::new($false)
+    )
 }
 
 New-Item -ItemType Directory -Force -Path $tempRootFull | Out-Null
@@ -179,6 +241,95 @@ try {
     Assert-True ($zipBundleHeader.StartsWith('UnityFS 6.0 2021.3.16f1', [StringComparison]::Ordinal)) 'BONELAB ZIP adapter did not preserve the source Unity version header'
     $script:passed++
 
+    $glidelineSample = Join-Path $sampleDirectory 'glideline-course.example.dgcourse.json'
+    $glidelineCatalog = Join-Path $tempRootFull 'glideline-catalog.js'
+    New-SyntheticGlideLineCatalog $glidelineCatalog
+    $glidelineLayout = Join-Path $tempRootFull 'glideline.layout.json'
+    & $glidelineConverter -ProjectPath $glidelineSample -LayoutPath $glidelineLayout -CatalogPath $glidelineCatalog -BaseCourse MapleHill -CourseId 'glideline-hollow' | Out-Null
+    $glidelinePorted = Get-Content -LiteralPath $glidelineLayout -Raw | ConvertFrom-Json
+    Assert-True ($glidelinePorted.coordinateSpace -eq 'courseOffsets') 'GlideLine adapter did not emit a courseOffsets layout'
+    Assert-True ($glidelinePorted.baseCourse -eq 'MapleHill' -and $glidelinePorted.baseLayout -eq 'Maple_Short') 'GlideLine adapter did not select the base layout whose per-hole distances sit closest'
+    Assert-True ((@($glidelinePorted.holes | ForEach-Object { $_.lengthMeters }) -join ',') -eq '61,127,152') 'GlideLine foot distances were not converted to metres'
+    Assert-True ((@($glidelinePorted.holes | ForEach-Object { $_.par }) -join ',') -eq '3,4,4') 'GlideLine elevation and foliage par factors were not applied'
+    Assert-True ($glidelinePorted.holes[0].teeVariant -eq 'Gold' -and $glidelinePorted.holes[0].pinVariant -eq 'B') 'base tee and pin variants were not taken from the catalog'
+    Assert-True ($glidelinePorted.holes[0].basketAnchor -eq 'tee') 'GlideLine adapter did not anchor its basket offsets to the base tee'
+    Assert-True ((@($glidelinePorted.holes | ForEach-Object { @($_.obZones).Count }) -join ',') -eq '1,1,0') 'GlideLine out-of-bounds areas were not filtered to the ob kind and the named hole'
+    $glidelineBeyond = @($glidelinePorted.holes[1].obZones)[0]
+    $glidelineRights = @($glidelineBeyond.points | ForEach-Object { $_.right })
+    $glidelineForwards = @($glidelineBeyond.points | ForEach-Object { $_.forward })
+    $glidelineRightSpan = ($glidelineRights | Measure-Object -Maximum).Maximum - ($glidelineRights | Measure-Object -Minimum).Minimum
+    $glidelineForwardSpan = ($glidelineForwards | Measure-Object -Maximum).Maximum - ($glidelineForwards | Measure-Object -Minimum).Minimum
+    Assert-True (($glidelineRightSpan + $glidelineForwardSpan) -ge 60) 'beyond-the-line out-of-bounds polygon did not extend away from the hole'
+
+    $glidelineAutoLayout = Join-Path $tempRootFull 'glideline-auto.layout.json'
+    & $glidelineConverter -ProjectPath $glidelineSample -LayoutPath $glidelineAutoLayout -CatalogPath $glidelineCatalog -CourseId 'glideline-auto' | Out-Null
+    $glidelineAuto = Get-Content -LiteralPath $glidelineAutoLayout -Raw | ConvertFrom-Json
+    Assert-True ($glidelineAuto.baseCourse -eq 'MinokaSprings' -and $glidelineAuto.baseLayout -eq 'Sc_Closest') 'GlideLine adapter did not choose the closest base layout across catalog courses'
+    Assert-True ($glidelineAuto.holes[0].teeVariant -eq 'Blue' -and $glidelineAuto.holes[0].pinVariant -eq 'A') 'the chosen base course variants were not applied'
+    # The basket lands on the ported hole's own tee-to-basket vector, so the base layout that was
+    # chosen for the ground does not move it: both conversions give the same basket offset.
+    Assert-True ([Math]::Abs($glidelineAuto.holes[0].basketOffset.forward - $glidelinePorted.holes[0].basketOffset.forward) -lt 0.001 -and [Math]::Abs($glidelineAuto.holes[0].basketOffset.right - $glidelinePorted.holes[0].basketOffset.right) -lt 0.001) 'a tee-anchored basket offset changed with the chosen base layout'
+    $glidelineUnknownBaseFailed = $false
+    try {
+        & $glidelineConverter -ProjectPath $glidelineSample -LayoutPath (Join-Path $tempRootFull 'glideline-unknown-base.layout.json') -CatalogPath $glidelineCatalog -BaseCourse CanonPark -CourseId 'glideline-unknown-base' *>&1 | Out-Null
+    }
+    catch { $glidelineUnknownBaseFailed = $true }
+    Assert-True $glidelineUnknownBaseFailed 'GlideLine adapter accepted a base course the catalog does not list'
+
+    $glidelineGoldLayout = Join-Path $tempRootFull 'glideline-gold.layout.json'
+    & $glidelineConverter -ProjectPath $glidelineSample -LayoutPath $glidelineGoldLayout -CatalogPath $glidelineCatalog -CourseId 'glideline-hollow-gold' -TeeLevel gold -Pin B -ObZones $false | Out-Null
+    $glidelineGold = Get-Content -LiteralPath $glidelineGoldLayout -Raw | ConvertFrom-Json
+    Assert-True ((@($glidelineGold.holes | ForEach-Object { $_.par }) -join ',') -eq '3,3,4') 'tee colour override did not change the par thresholds'
+    Assert-True ((@($glidelineGold.holes | ForEach-Object { $_.lengthMeters }) -join ',') -eq '68,131,159') 'pin override did not move the baskets'
+    Assert-True ((@($glidelineGold.holes | ForEach-Object { @($_.obZones).Count }) | Measure-Object -Sum).Sum -eq 0) 'ObZones switch was ignored'
+
+    $glidelineLayoutHash = (Get-FileHash -LiteralPath $glidelineLayout -Algorithm SHA256).Hash
+    $glidelineOverwriteRefused = $false
+    try {
+        & $glidelineConverter -ProjectPath $glidelineSample -LayoutPath $glidelineLayout -CatalogPath $glidelineCatalog -BaseCourse MapleHill -CourseId 'glideline-hollow' *>&1 | Out-Null
+    }
+    catch { $glidelineOverwriteRefused = $true }
+    Assert-True $glidelineOverwriteRefused 'GlideLine adapter replaced an existing layout without -Overwrite'
+    Assert-True ((Get-FileHash -LiteralPath $glidelineLayout -Algorithm SHA256).Hash -eq $glidelineLayoutHash) 'refused GlideLine overwrite changed the existing layout'
+    & $glidelineConverter -ProjectPath $glidelineSample -LayoutPath $glidelineLayout -CatalogPath $glidelineCatalog -BaseCourse MapleHill -CourseId 'glideline-hollow' -Overwrite | Out-Null
+    Assert-True ((Get-FileHash -LiteralPath $glidelineLayout -Algorithm SHA256).Hash -eq $glidelineLayoutHash) 'GlideLine conversion was not reproducible'
+
+    $glidelineDocument = Get-Content -LiteralPath $glidelineSample -Raw | ConvertFrom-Json
+    $glidelineDocument.version = 2
+    $glidelineVersionPath = Join-Path $tempRootFull 'glideline-version-2.json'
+    $glidelineVersionLayoutPath = Join-Path $tempRootFull 'glideline-version-2.layout.json'
+    Write-JsonFile $glidelineVersionPath $glidelineDocument
+    $glidelineVersionRefused = $false
+    try {
+        & $glidelineConverter -ProjectPath $glidelineVersionPath -LayoutPath $glidelineVersionLayoutPath -CatalogPath $glidelineCatalog -CourseId 'glideline-version-2' *>&1 | Out-Null
+    }
+    catch { $glidelineVersionRefused = $true }
+    Assert-True $glidelineVersionRefused 'GlideLine adapter accepted a document version it does not read'
+    Assert-True (-not (Test-Path -LiteralPath $glidelineVersionLayoutPath)) 'rejected GlideLine document wrote a layout file'
+
+    $glidelineDocument = Get-Content -LiteralPath $glidelineSample -Raw | ConvertFrom-Json
+    $glidelineDocument.items = @($glidelineDocument.items | Where-Object { -not ($_.type -eq 'basket' -and $_.holeId -eq 'hole-3') })
+    $glidelineMissingBasketPath = Join-Path $tempRootFull 'glideline-missing-basket.json'
+    $glidelineMissingBasketLayoutPath = Join-Path $tempRootFull 'glideline-missing-basket.layout.json'
+    Write-JsonFile $glidelineMissingBasketPath $glidelineDocument
+    $glidelineMissingBasketRefused = $false
+    try {
+        & $glidelineConverter -ProjectPath $glidelineMissingBasketPath -LayoutPath $glidelineMissingBasketLayoutPath -CatalogPath $glidelineCatalog -CourseId 'glideline-missing-basket' *>&1 | Out-Null
+    }
+    catch { $glidelineMissingBasketRefused = $true }
+    Assert-True $glidelineMissingBasketRefused 'GlideLine adapter accepted a hole with no basket'
+    Assert-True (-not (Test-Path -LiteralPath $glidelineMissingBasketLayoutPath)) 'GlideLine hole without basket wrote a layout file'
+
+    $glidelinePlugin = Join-Path $tempRootFull 'glideline-plugin'
+    & $layoutConverter -LayoutPath $glidelineLayout -PluginDirectory $glidelinePlugin
+    $glidelineCourse = Validate-ConvertedCourse $glidelinePlugin 'glideline-hollow'
+    Assert-True ($glidelineCourse.baseCourse -eq 'MapleHill' -and $glidelineCourse.baseLayout -eq 'Maple_Short') 'GlideLine base course and layout were not carried into the course JSON'
+    Assert-True (@($glidelineCourse.holes).Count -eq 3) 'GlideLine course JSON hole count changed'
+    Assert-True ($glidelineCourse.holes[0].basketAnchor -eq 'tee') 'the tee basket anchor was not carried into the course JSON'
+    Assert-True (@($glidelineCourse.holes[0].obZones).Count -eq 1) 'GlideLine out-of-bounds polygon was not carried into the course JSON'
+    Assert-True (@($glidelineCourse.holes[2].obZones).Count -eq 0) 'excluded GlideLine areas reached the course JSON as out-of-bounds'
+    $script:passed++
+
     $rollbackPlugin = Join-Path $tempRootFull 'rollback-plugin'
     $rollbackCourses = Join-Path $rollbackPlugin 'Courses'
     New-Item -ItemType Directory -Force -Path $rollbackCourses | Out-Null
@@ -214,7 +365,7 @@ try {
     Assert-True ($leftovers.Count -eq 0) 'failed overwrite left temporary or backup files behind'
     $script:passed++
 
-    Write-Host "Course converter smoke checks passed: $script:passed scenarios (offset layout, Unity-world settings, generic Unity scene, invalid dependency rejection, interrupted-copy cleanup, nested Marrow catalog folder and ZIP with scene variants, overwrite rollback)."
+    Write-Host "Course converter smoke checks passed: $script:passed scenarios (offset layout, Unity-world settings, generic Unity scene, invalid dependency rejection, interrupted-copy cleanup, nested Marrow catalog folder and ZIP with scene variants, GlideLine document with base-layout choice, par factors, out-of-bounds filtering, tee and pin overrides, overwrite refusal, rejected version and missing basket, course JSON, overwrite rollback)."
 }
 finally {
     $currentRoot = [IO.Path]::GetFullPath($tempRootFull)

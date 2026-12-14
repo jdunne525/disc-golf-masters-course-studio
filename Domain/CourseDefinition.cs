@@ -101,6 +101,9 @@ internal sealed class CourseDefinition
 
             hole.TeeOffset.Validate($"holes[{i}].teeOffset");
             hole.BasketOffset.Validate($"holes[{i}].basketOffset");
+            if (!string.Equals(hole.BasketAnchor, "basket", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(hole.BasketAnchor, "tee", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"holes[{i}].basketAnchor must be \"basket\" or \"tee\".");
             if (!float.IsFinite(hole.TeeYawDegrees))
                 throw new InvalidDataException($"holes[{i}].teeYawDegrees must be finite.");
             if (!float.IsFinite(hole.BasketYawDegrees))
@@ -168,6 +171,14 @@ internal sealed class HoleDefinition
 
     [JsonPropertyName("basketOffset")]
     public LocalOffset BasketOffset { get; init; } = new();
+
+    /// Which object basketOffset is read from: the base hole's basket ("basket", the default, and
+    /// what the editor's basket drag writes) or the base hole's tee ("tee"). A converter that lays
+    /// a foreign hole onto the base course needs the tee anchor, because a built-in hole's nominal
+    /// distance is not the straight line from its tee to its basket, so a basket offset measured
+    /// from the base basket against that nominal distance lands the basket somewhere else.
+    [JsonPropertyName("basketAnchor")]
+    public string BasketAnchor { get; init; } = "basket";
 
     [JsonPropertyName("teeYawDegrees")]
     public float TeeYawDegrees { get; init; }

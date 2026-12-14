@@ -7,6 +7,7 @@ This guide is for contributors who want to port course layouts from another game
 | Path | Layout data | Scene content |
 | --- | --- | --- |
 | BONELAB PC pallet adapter | Creates a starter layout; tee and basket data must be mapped separately. | Selects a packed pallet scene and dependencies without rebuilding them. |
+| GlideLine Studio document adapter | Ports holes, the played tee colour and pin, doglegs, tee aim, length, par, and OB polygons as `courseOffsets`. | None; the ported holes play on the chosen built-in base course. |
 | Generic Unity bundle adapter | Uses a normalized layout or manual authoring. | Packages a compatible UnityFS scene bundle and caller-supplied scene path/dependencies. |
 | Normalized layout adapter | Converts the shared JSON format to DGM course JSON. | None for an original DGM course; for an imported scene, the JSON points to bundle files already installed by a scene adapter. |
 
@@ -16,10 +17,12 @@ See [Tools/README.md](../Tools/README.md), the [porting guide](PORTING_GUIDE.md)
 
 Choose one coordinate space for the whole layout:
 
-- `courseOffsets`: use an existing DGM course as the scene. `teeOffset` and `basketOffset` are meters in the DGM local right/up/forward axes relative to that hole's original tee and basket. Do not include `mapScene`, imported world bounds, lighting, or absolute tee/basket positions.
+- `courseOffsets`: use an existing DGM course as the scene. `teeOffset` and `basketOffset` are meters in the DGM local right/up/forward axes; `teeOffset` is read from that hole's original tee, and `basketOffset` from its original basket unless the hole sets `basketAnchor: "tee"`, which reads it from the original tee instead. Do not include `mapScene`, imported world bounds, lighting, or absolute tee/basket positions.
 - `unityWorld`: use an already-installed imported Unity scene. `teePosition` and `basketPosition` are absolute Unity X/Y/Z coordinates in meters. Include `mapScene` with the internal `.unity` scene path and plugin-relative bundle paths. Bounds and lighting settings are optional.
 
 For both spaces, yaw values are degrees. OB polygon points are meters in right/forward coordinates local to the original tee orientation; they do not use absolute map X/Z. Convert source units and axes explicitly. Do not guess whether a source coordinate is world-relative or tee-relative.
+
+The GlideLine adapter states its contract in its own header comment: the plan is feet with `x` east and `y` south, and a clockwise turn on the plan is a right-hand turn for the player facing down the hole. Each hole is re-expressed in its own tee frame, so the plan's absolute coordinates never reach the layout, and the ported basket offset carries `basketAnchor: "tee"`: the hole's own tee-to-basket vector goes onto the base tee unchanged, because a built-in hole's nominal distance is not the straight line from its tee to its basket. The base layout's per-hole distances, read from the Course Editor catalog or `-BaseLengths`, decide which base ground each hole is laid onto, not where its basket ends up. Terrain heights are read from the document's grid only to carry climb into par, because `courseOffsets` keeps the base course's ground.
 
 ## Adding a native source-game adapter
 

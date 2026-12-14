@@ -33,6 +33,26 @@ You can pass a ZIP instead, for example `-ArchivePath 'C:\Maps\Pallet.zip'`. The
 
 The ID must be unique. Review the source's sharing terms before distributing converted files. The converter creates default hole records; it does not extract BONELAB tee/basket placements or scoring rules.
 
+## GlideLine Studio course-document adapter
+
+Use `ConvertGlideLineCourse.ps1` with one course document saved by GlideLine Studio (the JSON file, commonly named `<course>.dgcourse.json`). It writes interchange JSON with `coordinateSpace: 'courseOffsets'`; `ConvertCourseLayoutJson.ps1` then writes the DGM course JSON and card. GlideLine plans in feet with `x` east and `y` south, so the adapter converts feet to metres and turns the plan into each hole's own right/forward frame. `units` only changes how GlideLine displays distances, so it is never read as a scale.
+
+The adapter needs the base course's per-hole distances and tee/pin variants: pass the Course Editor catalog with `-CatalogPath` (the generated `CourseEditor/catalog.js` inside the plugin folder), or give every hole's base distance in `-BaseLengths`. It stops rather than guessing. With no `-BaseCourse` or `-BaseLayout` it searches the catalog's built-in courses and takes the layout with the same hole count whose per-hole distances sit closest to the ported course's, because a hole laid onto a base hole of a very different length would drag its basket a long way across the base ground; name a course and layout when you want a particular ground. Each ported hole writes `basketAnchor: "tee"`, so its basket lands on the hole's own tee-to-basket vector measured from the base tee, which needs nothing about where the base basket stands. `-TeeLevel` and `-Pin` choose the GlideLine tee colour and pin when the document holds several, `-ObZones $false` drops out-of-bounds polygons, and the layout file is only replaced with `-Overwrite`.
+
+~~~powershell
+.\Tools\ConvertGlideLineCourse.ps1 `
+  -ProjectPath 'C:\Maps\thunder-hollow.dgcourse.json' `
+  -LayoutPath 'C:\Maps\thunder-hollow.layout.json' `
+  -CatalogPath 'C:\Games\Disc Golf Masters\BepInEx\plugins\CustomCourseLoader\CourseEditor\catalog.js' `
+  -CourseId 'thunder-hollow'
+
+.\Tools\ConvertCourseLayoutJson.ps1 `
+  -LayoutPath 'C:\Maps\thunder-hollow.layout.json' `
+  -PluginDirectory 'C:\Games\Disc Golf Masters\BepInEx\plugins\CustomCourseLoader'
+~~~
+
+Ported: hole order, the played layout's tee colour and pin, the tee-to-basket line with its doglegs, the tee's aim, each hole's length and par (GlideLine's own PDGA rule, so climb, doglegs and foliage carry the par), and out-of-bounds areas and lines as per-hole OB polygons clipped to that hole's corridor. Left out: the terrain shape as ground, trees, structures, amenities, paths and roads, mandos, drop zones, and out-of-play areas that are not OB. A `courseOffsets` course plays the base course's ground and scenery, so every hole sits in its own tee's frame and holes are not placed relative to one another. `Tools/Samples/glideline-course.example.dgcourse.json` is a synthetic fixture, not a real course.
+
 ## Normalized course-layout converter
 
 `ConvertCourseLayoutJson.ps1` converts a portable layout description to DGM course JSON. It handles either local offsets on a built-in DGM course (`courseOffsets`) or absolute Unity coordinates on an already-installed imported scene (`unityWorld`). Any source game can use this path if its exporter or a separate mapping step can produce the documented interchange JSON; the converter does not parse proprietary formats itself.

@@ -198,6 +198,9 @@ for ($index = 0; $index -lt $holes.Count; $index++) {
     if ($coordinateSpace -eq 'unityWorld' -and ($null -ne $hole.teeOffset -or $null -ne $hole.basketOffset)) {
         throw "holes[$index] must not mix courseOffsets with unityWorld positions."
     }
+    if ($coordinateSpace -eq 'unityWorld' -and $null -ne $hole.basketAnchor) {
+        throw "holes[$index].basketAnchor belongs to courseOffsets coordinates; a unityWorld hole places its basket absolutely."
+    }
     $par = 3
     if ($null -ne $hole.par) { $par = Assert-Number $hole.par "holes[$index].par" 1 8 -Integer }
     $lengthMeters = 60
@@ -209,6 +212,13 @@ for ($index = 0; $index -lt $holes.Count; $index++) {
     if ($null -ne $hole.pinVariant) { $pinVariant = Assert-Text $hole.pinVariant "holes[$index].pinVariant" 1 64 }
     $teeVariant = 'Default'
     if ($null -ne $hole.teeVariant) { $teeVariant = Assert-Text $hole.teeVariant "holes[$index].teeVariant" 1 64 }
+    $basketAnchor = 'basket'
+    if ($null -ne $hole.basketAnchor) {
+        $basketAnchor = Assert-Text $hole.basketAnchor "holes[$index].basketAnchor" 1 16
+        if ($basketAnchor -notin @('basket', 'tee')) {
+            throw "holes[$index].basketAnchor must be 'basket' (offset from the base basket) or 'tee' (offset from the base tee)."
+        }
+    }
     $converted = [ordered]@{
         par = $par
         lengthMeters = $lengthMeters
@@ -240,6 +250,7 @@ for ($index = 0; $index -lt $holes.Count; $index++) {
     if ($coordinateSpace -eq 'courseOffsets') {
         $converted.teeOffset = Convert-Offset $hole.teeOffset "holes[$index].teeOffset"
         $converted.basketOffset = Convert-Offset $hole.basketOffset "holes[$index].basketOffset"
+        $converted.basketAnchor = $basketAnchor
     }
     else {
         $converted.mapTeePosition = Convert-WorldPosition $hole.teePosition "holes[$index].teePosition"

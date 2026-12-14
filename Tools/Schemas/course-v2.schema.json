@@ -78,6 +78,7 @@
         "teeVariant": { "type": "string" },
         "teeOffset": { "$ref": "#/$defs/localOffset" },
         "basketOffset": { "$ref": "#/$defs/localOffset" },
+        "basketAnchor": { "enum": ["basket", "tee"] },
         "teeYawDegrees": { "type": "number" },
         "basketYawDegrees": { "type": "number" },
         "teeEnabled": { "type": "boolean" },

@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "id": "synthetic-hollow-three",
+  "name": "Synthetic Hollow Three",
+  "units": "ft",
+  "canvas": { "width": 600, "height": 900 },
+  "gridSize": 20,
+  "terrainHeights": {
+    "100,100": 0, "120,100": 0, "100,120": 0, "120,120": 0,
+    "100,300": 0, "120,300": 0, "100,320": 0, "120,320": 0,
+    "200,100": 0, "220,100": 0, "200,120": 0, "220,120": 0,
+    "200,500": 30, "220,500": 30, "200,520": 30, "220,520": 30,
+    "400,100": 0, "420,100": 0, "400,120": 0, "420,120": 0,
+    "400,600": 60, "420,600": 60, "400,620": 60, "420,620": 60
+  },
+  "holes": [
+    {
+      "id": "hole-1",
+      "number": 1,
+      "fairwayWidth": 30,
+      "doglegs": [],
+      "flyKeys": { "holeId": "hole-1", "flyover": false }
+    },
+    {
+      "id": "hole-2",
+      "number": 2,
+      "fairwayWidth": 30,
+      "foliage": "heavy",
+      "doglegs": [ { "x": 260, "y": 300 } ]
+    },
+    {
+      "id": "hole-3",
+      "number": 3,
+      "fairwayWidth": 30,
+      "foliage": "light",
+      "doglegs": []
+    }
+  ],
+  "layouts": [
+    { "id": "layout-blue", "name": "Blue", "tee": "blue", "pin": "A" },
+    { "id": "layout-gold", "name": "Gold", "tee": "gold", "pin": "B" }
+  ],
+  "activeLayout": "layout-blue",
+  "items": [
+    { "type": "tee", "id": "tee-1-gold", "holeId": "hole-1", "level": "gold", "x": 100, "y": 100, "rotation": 90 },
+    { "type": "tee", "id": "tee-1-blue", "holeId": "hole-1", "level": "blue", "x": 100, "y": 100, "rotation": 90 },
+    { "type": "tee", "id": "tee-2-gold", "holeId": "hole-2", "level": "gold", "x": 200, "y": 100, "rotation": 90 },
+    { "type": "tee", "id": "tee-2-blue", "holeId": "hole-2", "level": "blue", "x": 200, "y": 100, "rotation": 90 },
+    { "type": "tee", "id": "tee-3-gold", "holeId": "hole-3", "level": "gold", "x": 400, "y": 100, "rotation": 90 },
+    { "type": "tee", "id": "tee-3-blue", "holeId": "hole-3", "level": "blue", "x": 400, "y": 100, "rotation": 90 },
+    { "type": "basket", "id": "basket-1-a", "holeId": "hole-1", "position": "A", "x": 100, "y": 300 },
+    { "type": "basket", "id": "basket-1-b", "holeId": "hole-1", "position": "B", "x": 130, "y": 320 },
+    { "type": "basket", "id": "basket-2-a", "holeId": "hole-2", "position": "A", "x": 200, "y": 500 },
+    { "type": "basket", "id": "basket-2-b", "holeId": "hole-2", "position": "B", "x": 230, "y": 520 },
+    { "type": "basket", "id": "basket-3-a", "holeId": "hole-3", "position": "A", "x": 400, "y": 600 },
+    { "type": "basket", "id": "basket-3-b", "holeId": "hole-3", "position": "B", "x": 430, "y": 620 },
+    { "type": "tree", "id": "tree-1", "x": 95, "y": 150 },
+    { "type": "tree", "id": "tree-2", "x": 105, "y": 180 },
+    { "type": "tree", "id": "tree-3", "x": 92, "y": 220 },
+    { "type": "tree", "id": "tree-4", "x": 108, "y": 250 },
+    { "type": "tree", "id": "tree-5", "x": 99, "y": 280 },
+    { "type": "tree", "id": "tree-6", "x": 500, "y": 700 },
+    { "type": "area", "id": "ob-1", "kind": "ob", "straight": true, "points": [
+      { "x": 60, "y": 150 }, { "x": 140, "y": 150 }, { "x": 140, "y": 250 }, { "x": 60, "y": 250 }
+    ] },
+    { "type": "area", "id": "nogo-1", "kind": "nogo", "straight": true, "points": [
+      { "x": 130, "y": 160 }, { "x": 170, "y": 160 }, { "x": 170, "y": 240 }, { "x": 130, "y": 240 }
+    ] },
+    { "type": "area", "id": "water-2", "kind": "water", "ob": false, "straight": true, "points": [
+      { "x": 240, "y": 200 }, { "x": 300, "y": 200 }, { "x": 300, "y": 260 }, { "x": 240, "y": 260 }
+    ] },
+    { "type": "line", "id": "road-2", "kind": "road", "ob": true, "obBeyond": true, "obHoles": ["hole-2"], "width": 22, "straight": true, "points": [
+      { "x": 230, "y": 140 }, { "x": 230, "y": 360 }
+    ] },
+    { "type": "line", "id": "path-1", "kind": "path", "straight": true, "points": [
+      { "x": 40, "y": 100 }, { "x": 40, "y": 300 }
+    ] },
+    { "type": "mando", "id": "mando-1", "holeId": "hole-1", "x": 110, "y": 140, "rotation": 90 },
+    { "type": "structure", "id": "pavilion-1", "kind": "pavilion", "x": 500, "y": 120, "rotation": 0 },
+    { "type": "amenity", "id": "bench-1", "kind": "bench", "x": 110, "y": 310, "rotation": 90 },
+    { "type": "label", "id": "label-1", "text": "Synthetic", "x": 100, "y": 60 }
+  ]
+}

@@ -33,6 +33,7 @@ To temporarily remove and later restore **all BepInEx mods**, including the load
 - Hole par, nominal length, shot limit, tee and basket placement, marker visibility, OB polygons, and per-hole tee cards.
 - Custom Unity scene bundles when their scene path, dependencies, platform, and Unity build are compatible with the installed game.
 - BONELAB PC packed-pallet folder or ZIP conversion through `Tools/ConvertBonelabPallet.ps1`.
+- GlideLine Studio course-document conversion through `Tools/ConvertGlideLineCourse.ps1` (layout only; the ported holes play on the chosen base course's ground).
 - Generic Unity AssetBundle packaging through `Tools/ConvertUnitySceneBundle.ps1`.
 - Cross-game course-layout conversion through the normalized JSON format in `Tools/Schemas/course-layout-interchange.schema.json`.
 - Separate per-course ZIP packaging for layouts and authorized imported map bundles through `Tools/New-CourseModPackage.ps1`.

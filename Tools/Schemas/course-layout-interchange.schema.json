@@ -101,7 +101,7 @@
           "holes": {
             "items": {
               "required": ["teePosition", "basketPosition"],
-              "not": { "anyOf": [{ "required": ["teeOffset"] }, { "required": ["basketOffset"] }] }
+              "not": { "anyOf": [{ "required": ["teeOffset"] }, { "required": ["basketOffset"] }, { "required": ["basketAnchor"] }] }
             }
           }
         }
@@ -159,6 +159,7 @@
         "teeVariant": { "type": "string", "minLength": 1, "maxLength": 64 },
         "teeOffset": { "$ref": "#/$defs/offset" },
         "basketOffset": { "$ref": "#/$defs/offset" },
+        "basketAnchor": { "enum": ["basket", "tee"] },
         "teePosition": { "$ref": "#/$defs/position" },
         "basketPosition": { "$ref": "#/$defs/position" },
         "teeYawDegrees": { "type": "number" },

@@ -75,7 +75,8 @@ For example, add `"autoLayout": "long"` to an imported course with `mapScene` an
 | `pinVariant` | `Default` | DGM basket pin variant name. |
 | `teeVariant` | `Default` | DGM tee variant name. |
 | `teeOffset` | zero | Local right/up/forward offsets in meters on original course terrain. |
-| `basketOffset` | zero | Local right/up/forward offsets in meters on original course terrain. |
+| `basketOffset` | zero | Local right/up/forward offsets in meters on original course terrain. Read from the object named by `basketAnchor`. |
+| `basketAnchor` | `basket` | `basket` measures `basketOffset` from the base hole's basket, which is what the editor's basket drag writes. `tee` measures it from the base hole's tee, so a course written by a converter can lay a foreign hole onto the base tee exactly: a built-in hole's nominal distance is not the straight tee-to-basket line, so an offset measured from the base basket against that distance lands the basket somewhere else on the ground. The tee anchor needs no knowledge of where the base basket sits. |
 | `teeYawDegrees` | `0` | Additional tee yaw in degrees. |
 | `basketYawDegrees` | `0` | Basket yaw in degrees. |
 | `teeEnabled` | `false` | Show the tee pad artwork. The starting position and gameplay remain active when hidden. |

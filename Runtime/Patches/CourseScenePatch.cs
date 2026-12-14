@@ -43,20 +43,32 @@ internal static class CourseScenePatch
             return;
         }
 
-        if (__instance is not OfflineRoundManager)
-        {
-            Plugin.LogSource.LogInfo($"Round scene hook saw a non-offline round ({(__instance == null ? "<null>" : __instance.GetType().Name)}); non-map custom course changes were skipped.");
-            CourseScenePatcher.RestoreAll();
-            return;
-        }
+        var managerName = __instance == null ? "<null>" : __instance.GetType().Name;
 
+        // An imported map scene is put in place whatever kind of round this is; only the non-map
+        // offset layouts care about who built the round, and even they only care when the round
+        // carries no custom course at all. The game builds its solo rounds from the plain
+        // RoundManager, so a custom course chosen from the course list arrives here on that
+        // manager too; refusing it there meant an imported course could be picked and played as
+        // the course it borrows its ground from, with this plugin's tee and basket placements left
+        // out. A custom course is the only thing this plugin changes in a round it did not build,
+        // so it is applied whenever the round names one - and a round that names none is restored
+        // exactly as before, hiding nothing and changing nothing.
         if (custom == null)
         {
+            if (__instance is not OfflineRoundManager)
+            {
+                Plugin.LogSource.LogInfo($"Round scene hook saw a non-offline round ({managerName}) with no custom course; nothing was changed.");
+                CourseScenePatcher.RestoreAll();
+                return;
+            }
+
             CourseScenePatcher.RestoreAll();
             CourseScenePatcher.HideOriginalCourseTeeArt(courseManager);
             return;
         }
 
+        Plugin.LogSource.LogInfo($"Round scene hook applies '{custom.Definition.Id}' offsets in a {managerName} round.");
         CourseScenePatcher.Apply(courseManager, playerBehaviour, startHoleNr, custom);
     }
 }
@@ -277,12 +289,19 @@ internal static partial class CourseScenePatcher
             var forward = teeStart.Rotation * Vector3.forward;
             var teeOffset = ToWorldOffset(holeDefinition.TeeOffset, right, forward);
             var basketOffset = ToWorldOffset(holeDefinition.BasketOffset, right, forward);
+            // basketOffset is read from the base basket unless the course asks for the tee anchor.
+            // The tee anchor is what a converter that rebuilds a hole onto the base tee needs: a
+            // built-in hole's nominal distance is not the straight tee-to-basket line, so a basket
+            // offset measured against that distance puts the basket somewhere else on the ground.
+            var basketAnchor = string.Equals(holeDefinition.BasketAnchor, "tee", StringComparison.OrdinalIgnoreCase)
+                ? teeStart.Position
+                : basketStart.Position;
 
             tee.transform.SetPositionAndRotation(
                 teeStart.Position + teeOffset,
                 Quaternion.AngleAxis(holeDefinition.TeeYawDegrees, Vector3.up) * teeStart.Rotation);
             basket.transform.SetPositionAndRotation(
-                basketStart.Position + basketOffset,
+                basketAnchor + basketOffset,
                 Quaternion.AngleAxis(holeDefinition.BasketYawDegrees, Vector3.up) * basketStart.Rotation);
             WakeMovedBasketChains(basket);
 
@@ -310,7 +329,7 @@ internal static partial class CourseScenePatcher
         }
 
         CourseSceneCardCapture.Schedule(custom, currentHole);
-        Plugin.LogSource.LogInfo($"Applied '{custom.Definition.Name}' to {count} hole(s) in the offline round.");
+        Plugin.LogSource.LogInfo($"Applied '{custom.Definition.Name}' to {count} hole(s) in the round.");
     }
 
     public static void RestoreAll()

@@ -61,13 +61,19 @@ function mapToOffset(position, anchor, hole) {
   const mapDelta = { x: (position.x - anchor.x) * size.width, y: -(position.y - anchor.y) * size.height };
   return { right: round1(mapDelta.x * right.x + mapDelta.y * right.y), forward: round1(mapDelta.x * forward.x + mapDelta.y * forward.y) };
 }
+function basketAnchorFor(hole, anchors) {
+  // basketAnchor "tee" means the loader reads basketOffset from the base hole's tee, so the map
+  // marker and the drag have to be measured from the tee too, or the preview would show the basket
+  // somewhere other than where the game puts it.
+  return hole && hole.basketAnchor === "tee" ? anchors.tee : anchors.basket;
+}
 function markerMapPosition(hole, type) {
   const anchors = mapAnchors(hole);
   if (state.draft && state.draft.sourceMode === "imported") {
     const fallback = type === "tee" ? anchors.tee : anchors.basket;
     return worldToMapNorm(type === "tee" ? hole.mapTeePosition : hole.mapBasketPosition, fallback);
   }
-  return type === "tee" ? offsetToMap(anchors.tee, hole.teeOffset, hole) : offsetToMap(anchors.basket, hole.basketOffset, hole);
+  return type === "tee" ? offsetToMap(anchors.tee, hole.teeOffset, hole) : offsetToMap(basketAnchorFor(hole, anchors), hole.basketOffset, hole);
 }
 function obPointToMap(point, hole) { return offsetToMap(obAnchor(hole), point, hole); }
 // Reinterpret old image-space drawings using the actual padded capture bounds.
@@ -111,7 +117,7 @@ function updateMarkerFromMap(hole, type, position) {
     const offset = mapToOffset(position, anchors.tee, hole);
     hole.teeOffset.right = offset.right; hole.teeOffset.forward = offset.forward;
   } else {
-    const offset = mapToOffset(position, anchors.basket, hole);
+    const offset = mapToOffset(position, basketAnchorFor(hole, anchors), hole);
     hole.basketOffset.right = offset.right; hole.basketOffset.forward = offset.forward;
   }
 }
