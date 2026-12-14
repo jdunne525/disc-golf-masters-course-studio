@@ -14,7 +14,7 @@
 # that writes takes -DryRun. Windows PowerShell 5.1 is supported: the installed panel's tools and
 # a player's plain "powershell" are 5.1, and a mod install run from a setup program runs there.
 
-$LoaderToolVersion = '1.2.0'
+$LoaderToolVersion = '1.2.1'
 
 # The first line of every doorstop_config.ini this loader writes. Ownership of the game folder's
 # two files is decided on it, and on the markers below: an ini carrying neither is somebody
@@ -1656,6 +1656,86 @@ function Get-DgmDefaultShortcutDirs([switch]$Desktop) {
     return $out
 }
 
+# Is this path under the machine's temp folder? A loader home down there is a fixture - a scratch
+# folder a test built - and not a player's install. Such a root takes only the shortcut folders its
+# caller names: a shortcut written into the real Start Menu opens a file the run deletes when it
+# finishes, which leaves a window in a person's menu that opens nothing and no way to find out why.
+# A real loader root is never under the temp folder, so this refuses nothing a player installs.
+function Test-DgmScratchPath([string]$Path) {
+    if (-not $Path) { return $false }
+    $full = Resolve-DgmFullPath $Path
+    if (-not $full) { return $false }
+    $temp = Resolve-DgmFullPath ([System.IO.Path]::GetTempPath())
+    if (-not $temp) { return $false }
+    $temp = $temp.TrimEnd('\', '/')
+    # Both sides lowered: StartsWith is case-sensitive, and a temp folder spelled differently than
+    # the path under it is the same folder.
+    return $full.ToLowerInvariant().StartsWith(
+        ($temp + [IO.Path]::DirectorySeparatorChar).ToLowerInvariant())
+}
+
+# Is this folder one Windows keeps for a person - inside their Start Menu, or on their Desktop? A
+# fixture may take a shortcut folder of its own, and the tests do; it has no business writing into
+# these, because what such a shortcut points at is deleted when the run finishes.
+function Test-DgmShellFolder([string]$Dir) {
+    if (-not $Dir) { return $false }
+    $full = Resolve-DgmFullPath $Dir
+    if (-not $full) { return $false }
+    foreach ($known in @([Environment]::GetFolderPath('StartMenu'), [Environment]::GetFolderPath('Desktop'))) {
+        if (-not $known) { continue }
+        $root = (Resolve-DgmFullPath $known).TrimEnd('\', '/')
+        $lower = $full.ToLowerInvariant()
+        if (($lower -eq $root.ToLowerInvariant()) -or
+            $lower.StartsWith(($root + [IO.Path]::DirectorySeparatorChar).ToLowerInvariant())) {
+            return $true
+        }
+    }
+    return $false
+}
+
+# Every manager shortcut this machine has: the folder this loader writes its shortcut to, the
+# Desktop, and any other Start Menu folder a mod's setup program put a manager shortcut in - read by
+# file name, so an install finds a stray whoever wrote it.
+function Get-DgmManagerShortcutPaths {
+    $names = @(@($GuiShortcutName) + $LegacyGuiShortcutNames)
+    $found = @()
+    foreach ($dir in @(Get-DgmDefaultShortcutDirs -Desktop:$true)) {
+        foreach ($name in $names) { $found += (DgmPath $dir $name) }
+    }
+    try {
+        $start = [Environment]::GetFolderPath('StartMenu')
+        $programs = if ($start) { DgmPath $start 'Programs' } else { '' }
+        if ($programs -and (Test-Path -LiteralPath $programs -PathType Container)) {
+            foreach ($folder in @(Get-ChildItem -LiteralPath $programs -Directory -Force -ErrorAction SilentlyContinue)) {
+                foreach ($name in $names) {
+                    $candidate = Join-Path $folder.FullName $name
+                    if (Test-Path -LiteralPath $candidate -PathType Leaf) { $found += $candidate }
+                }
+            }
+        }
+    } catch { }
+    return @($found | Where-Object { $_ })
+}
+
+# The manager shortcuts that open a manager under this machine's temp folder, which is what a scratch
+# run leaves behind. Named so the install that finds one can say it is going. With folders given it
+# reads only those; with none it reads the whole Start Menu tree, because a setup program writes its
+# own group rather than this loader's folder.
+function Get-DgmStrayShortcutPaths([string[]]$Dirs = @()) {
+    $out = @()
+    $candidates = if (@($Dirs | Where-Object { $_ }).Count -gt 0) {
+        @(foreach ($dir in @($Dirs | Where-Object { $_ })) {
+            foreach ($name in @(@($GuiShortcutName) + $LegacyGuiShortcutNames)) { (DgmPath $dir $name) }
+        })
+    } else { @(Get-DgmManagerShortcutPaths) }
+    foreach ($lnk in @($candidates)) {
+        if (-not $lnk) { continue }
+        $target = Get-DgmShortcutTarget $lnk
+        if ($target -and (Test-DgmScratchPath $target)) { $out += $lnk }
+    }
+    return $out
+}
+
 # What a .lnk opens. '' when there is no such file or Windows cannot read it, which is read as 'not
 # this loader's' by the callers below: a shortcut is only this loader's when it opens this loader's
 # window.
@@ -1852,6 +1932,17 @@ function Install-DgmLoaderGui {
         $actions += Remove-DgmManagerFile -Path $lnk -Action 'remove-old-shortcut' -DryRun:$DryRun
     }
 
+    # A shortcut in a real Start Menu or on the Desktop that opens a manager under this machine's temp
+    # folder is a leftover of a scratch run: it opens a folder that is gone, or going, and nothing
+    # installs it any more. Only a real install clears it - a fixture must not reach into a person's
+    # menu either way - and only where the target really is under the temp folder, so a shortcut aimed
+    # at any real loader, this loader's or another's, is left exactly where it stands.
+    if (-not (Test-DgmScratchPath $LoaderRoot)) {
+        foreach ($lnk in @(Get-DgmStrayShortcutPaths)) {
+            $actions += Remove-DgmManagerFile -Path $lnk -Action 'remove-stray-shortcut' -DryRun:$DryRun
+        }
+    }
+
     $dirs = @($ShortcutDirs | Where-Object { $_ })
     if (@($dirs).Count -eq 0) {
         # Nothing was named to write into. Keep the shortcuts this loader already has - a second mod
@@ -1874,6 +1965,34 @@ function Install-DgmLoaderGui {
         }
         $dirs = @(Get-DgmDefaultShortcutDirs -Desktop:(-not $NoDesktop))
     }
+
+    # A fixture's loader takes no shortcut in a person's shell folders, whether those folders were
+    # named by the caller or left to Windows: the manager such a shortcut opens is under the temp
+    # folder, and the run deletes it. Scratch folders the caller named are its own business and are
+    # written to, which is what the tests read.
+    if (Test-DgmScratchPath $LoaderRoot) {
+        $kept = @()
+        foreach ($dir in @($dirs)) {
+            if (Test-DgmShellFolder $dir) {
+                $actions += @{ Action = 'skip-shortcut'; Path = (Resolve-DgmFullPath $dir); Reason = (
+                    "$LoaderRoot sits under this machine's temp folder, so it is a fixture rather " +
+                    "than a player's install; $dir is a real Start Menu or Desktop folder and is " +
+                    'left alone. Name a scratch folder to write a shortcut for this fixture.') }
+            } else {
+                $kept += $dir
+            }
+        }
+        $dirs = @($kept)
+        if (@($dirs).Count -eq 0) {
+            return [pscustomobject]@{
+                LoaderRoot = $LoaderRoot
+                Exe        = $exe
+                Shortcuts  = @()
+                Actions    = $actions
+            }
+        }
+    }
+
     $shortcuts = @()
     foreach ($dir in $dirs) {
         $lnk = DgmPath (Resolve-DgmFullPath $dir) $GuiShortcutName

@@ -1,17 +1,17 @@
 {
-    "loaderRepo":  "DiscGolfMasters_ModLoader",
-    "version":  "1.2.0",
-    "sourcePath":  "loader/ModLoader.ps1",
-    "sha256":  "e54f7b3b92a250c54be87afe0c25f959cf3e716d1914d1beb6e9bb97d6ba0bfa",
-    "cliPath":  "tools/loader.ps1",
-    "cliSha256":  "a108111f3a8a42c921e2f2aa5eb030648c6a61daf7e99214584daa35f0eb60c3",
-    "guiPath":  "loader/ModManager/bin/Release/net8.0-windows/DiscGolfMastersModManager.exe",
-    "guiSha256":  "a177f8261ec10db38144ea129b52315d01a12909a893f26919d63b8971691cb1",
-    "guiFiles":  {
-                     "DiscGolfMastersModManager.dll":  "65e0f06e26e88b2be04eb13676995cd8908d893160e5f8c46ace903ee7a68731",
-                     "DiscGolfMastersModManager.deps.json":  "c7c678d337081ad8314f4ee70e01a58c52693cdc9ea50b6c828fa7f7bcfe31b5",
-                     "DiscGolfMastersModManager.runtimeconfig.json":  "afdbca850f5be1b62c52f34d0b666bf6f514f8081dc82546128a3fa000279842"
-                 },
-    "pinnedAt":  "2026-12-14",
-    "checkoutFile":  "loader-repo.txt"
+  "loaderRepo": "DiscGolfMasters_ModLoader",
+  "version": "1.2.1",
+  "sourcePath": "loader/ModLoader.ps1",
+  "sha256": "a39d87bee0ec379750be1e069185d6a15e2c590661b1d2961b3bf96d4fd5a8d7",
+  "cliPath": "tools/loader.ps1",
+  "cliSha256": "a108111f3a8a42c921e2f2aa5eb030648c6a61daf7e99214584daa35f0eb60c3",
+  "guiPath": "loader/ModManager/bin/Release/net8.0-windows/DiscGolfMastersModManager.exe",
+  "guiSha256": "a177f8261ec10db38144ea129b52315d01a12909a893f26919d63b8971691cb1",
+  "guiFiles": {
+    "DiscGolfMastersModManager.dll": "65e0f06e26e88b2be04eb13676995cd8908d893160e5f8c46ace903ee7a68731",
+    "DiscGolfMastersModManager.deps.json": "c7c678d337081ad8314f4ee70e01a58c52693cdc9ea50b6c828fa7f7bcfe31b5",
+    "DiscGolfMastersModManager.runtimeconfig.json": "afdbca850f5be1b62c52f34d0b666bf6f514f8081dc82546128a3fa000279842"
+  },
+  "pinnedAt": "2026-12-14",
+  "checkoutFile": "loader-repo.txt"
 }
