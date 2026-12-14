@@ -11,6 +11,9 @@ param(
     [string]$CourseName = '',
     [string[]]$BaseLengths = @(),
     [bool]$ObZones = $true,
+    [ValidateSet('courseOffsets', 'unityWorld')][string]$CoordinateSpace = 'courseOffsets',
+    [string]$ScenePath = '',
+    [string]$BundlePath = '',
     [switch]$Overwrite
 )
 
@@ -592,6 +595,41 @@ if ($null -ne $document.terrainHeights) {
 }
 $hasTerrain = $heights.Count -gt 0
 
+# unityWorld ports place holes in an imported Unity scene's world: GlideLine x (east, ft) becomes Unity
+# x (metres), GlideLine y (south, ft) becomes Unity z (metres), and terrain height becomes y. The
+# terrain grid is required because the imported scene has real ground to stand on.
+$worldExtent = $null
+if ($CoordinateSpace -eq 'unityWorld') {
+    if (-not $hasTerrain) { throw 'unityWorld ports need the document terrain height grid; the imported scene has real ground, so every tee and basket needs a sampled height.' }
+    if ([string]::IsNullOrWhiteSpace($ScenePath)) { throw 'unityWorld ports need -ScenePath: the .unity asset path inside the scene bundle.' }
+    if ([string]::IsNullOrWhiteSpace($BundlePath)) { throw 'unityWorld ports need -BundlePath: the bundle path for the scene, relative to the plugin directory.' }
+    $sceneAssetPath = $ScenePath.Trim().Replace('\', '/')
+    if (-not $sceneAssetPath.EndsWith('.unity', [StringComparison]::OrdinalIgnoreCase) -or
+        $sceneAssetPath.StartsWith('/') -or $sceneAssetPath.Split('/') -contains '..') {
+        throw "-ScenePath '$ScenePath' must be a relative .unity asset path inside the scene bundle."
+    }
+    $bundleAssetPath = $BundlePath.Trim().Replace('\', '/')
+    if ([string]::IsNullOrWhiteSpace($bundleAssetPath) -or $bundleAssetPath.StartsWith('/') -or $bundleAssetPath.Split('/') -contains '..') {
+        throw "-BundlePath '$BundlePath' must be a relative path under the plugin directory."
+    }
+    $extentMinX = [double]::MaxValue; $extentMaxX = [double]::MinValue
+    $extentMinY = [double]::MaxValue; $extentMaxY = [double]::MinValue
+    $extentMinH = [double]::MaxValue; $extentMaxH = [double]::MinValue
+    foreach ($key in $heights.Keys) {
+        $parts = $key.Split(',')
+        $x = [double]::Parse($parts[0], [Globalization.CultureInfo]::InvariantCulture)
+        $y = [double]::Parse($parts[1], [Globalization.CultureInfo]::InvariantCulture)
+        $h = $heights[$key]
+        if ($x -lt $extentMinX) { $extentMinX = $x }
+        if ($x -gt $extentMaxX) { $extentMaxX = $x }
+        if ($y -lt $extentMinY) { $extentMinY = $y }
+        if ($y -gt $extentMaxY) { $extentMaxY = $y }
+        if ($h -lt $extentMinH) { $extentMinH = $h }
+        if ($h -gt $extentMaxH) { $extentMaxH = $h }
+    }
+    $worldExtent = @{ minX = $extentMinX; maxX = $extentMaxX; minY = $extentMinY; maxY = $extentMaxY; minH = $extentMinH; maxH = $extentMaxH }
+}
+
 $layouts = @($document.layouts)
 $activeLayout = @($layouts | Where-Object { $_.id -eq $document.activeLayout })[0]
 if ($null -eq $activeLayout) { $activeLayout = @($layouts)[0] }
@@ -844,6 +882,21 @@ foreach ($position in 0..($orderedHoles.Count - 1)) {
         }
     }
 
+    $teeWorld = $null
+    $basketWorld = $null
+    if ($CoordinateSpace -eq 'unityWorld') {
+        $teeWorld = [ordered]@{
+            x = [Math]::Round($tee.x * $metersPerFoot, 2)
+            y = [Math]::Round((Get-TerrainHeightFt $tee $heights $gridSize) * $metersPerFoot, 2)
+            z = [Math]::Round($tee.y * $metersPerFoot, 2)
+        }
+        $basketWorld = [ordered]@{
+            x = [Math]::Round($basket.x * $metersPerFoot, 2)
+            y = [Math]::Round((Get-TerrainHeightFt $basket $heights $gridSize) * $metersPerFoot, 2)
+            z = [Math]::Round($basket.y * $metersPerFoot, 2)
+        }
+    }
+
     $portableHoles.Add([pscustomobject]@{
         Number = $number
         Id = $holeId
@@ -855,6 +908,8 @@ foreach ($position in 0..($orderedHoles.Count - 1)) {
         Zones = @($zones)
         Foliage = $foliage
         ElevationChangeFeet = $elevationChangeFeet
+        TeeWorld = $teeWorld
+        BasketWorld = $basketWorld
     })
 }
 
@@ -868,7 +923,16 @@ foreach ($hole in $portableHoles) { $totalPar += $hole.Par }
 # distances are needed for that choice of base layout (and for -BaseLengths, which stands in for a
 # catalog), not for the basket's position: a built-in hole's nominal distance is not the straight line
 # from its tee to its basket, so taking it off would shorten the ported hole.
-if ($BaseLengths.Count -gt 0) {
+if ($CoordinateSpace -eq 'unityWorld') {
+    # Holes are placed in the imported scene's world, so no base layout distances are needed; the base
+    # course still supplies the tee and basket objects, sky and player assets.
+    if ([string]::IsNullOrWhiteSpace($BaseCourse)) { throw 'unityWorld ports need -BaseCourse: the imported scene supplies ground and trees, but tees, baskets and player assets come from a built-in course.' }
+    if ($BaseCourse -notin $allowedBases) { throw "baseCourse '$BaseCourse' is not a known DGM built-in course ID." }
+    if (-not [string]::IsNullOrWhiteSpace($BaseLayout)) { throw 'unityWorld ports do not use -BaseLayout; holes are placed in the imported scene world.' }
+    $baseHoleLengths = @()
+    $baseLengthSource = "-BaseCourse $BaseCourse"
+}
+elseif ($BaseLengths.Count -gt 0) {
     $baseHoleLengths = @(foreach ($value in $BaseLengths) { Assert-Number $value 'BaseLengths entry' 1 2000 })
     $baseTeeVariants = @($baseHoleLengths | ForEach-Object { 'Default' })
     $basePinVariants = @($baseHoleLengths | ForEach-Object { 'Default' })
@@ -933,7 +997,7 @@ else {
     $baseLengthSource = "$BaseCourse/$($chosen.id), $([Math]::Round($chosenBase.Fit, 0)) m of hole-distance difference over $($portableHoles.Count) holes"
     $BaseLayout = [string]$chosen.id
 }
-if ($baseHoleLengths.Count -ne $portableHoles.Count) {
+if ($CoordinateSpace -ne 'unityWorld' -and $baseHoleLengths.Count -ne $portableHoles.Count) {
     throw "The base layout gives $($baseHoleLengths.Count) hole distances but the GlideLine course has $($portableHoles.Count) holes."
 }
 
@@ -948,7 +1012,7 @@ for ($position = 0; $position -lt $portableHoles.Count; $position++) {
     # are laid onto.
     $basketForward = $hole.BasketForwardFeet * $metersPerFoot
     $basketRight = $hole.BasketRightFeet * $metersPerFoot
-    if ([Math]::Abs($basketForward) -gt 2000 -or [Math]::Abs($basketRight) -gt 2000) {
+    if ($CoordinateSpace -eq 'courseOffsets' -and ([Math]::Abs($basketForward) -gt 2000 -or [Math]::Abs($basketRight) -gt 2000)) {
         throw "Hole $number ('$($hole.Id)') needs its basket $([Math]::Round($basketForward, 1)) m forward and $([Math]::Round($basketRight, 1)) m right of the base tee, past the 2000 m limit. Choose a base layout whose holes are nearer this hole's distance."
     }
     $zones = @($hole.Zones)
@@ -964,28 +1028,52 @@ for ($position = 0; $position -lt $portableHoles.Count; $position++) {
         }
     }
 
-    $convertedHoles.Add([ordered]@{
-        par = $hole.Par
-        lengthMeters = $hole.LengthMeters
-        shotLimit = 0
-        pinVariant = $basePinVariants[$position]
-        teeVariant = $baseTeeVariants[$position]
-        teeYawDegrees = 0
-        basketYawDegrees = 0
-        teeEnabled = $false
-        cardEnabled = $false
-        basketEnabled = $true
-        teeOffset = [ordered]@{ right = 0.0; up = 0.0; forward = 0.0 }
-        basketAnchor = 'tee'
-        basketOffset = [ordered]@{
-            right = [Math]::Round($basketRight, 2)
-            up = 0.0
-            forward = [Math]::Round($basketForward, 2)
-        }
-        obZones = @($zones)
-    })
-    $report.Add(('hole {0}: {1} m, par {2}, tee aim {3:F0} deg, basket {4:F1} m right / {5:F1} m forward from the base tee, base hole {6} m, OB zones {7}, foliage {8}, elevation change {9:F1} ft' -f
-        $number, $hole.LengthMeters, $hole.Par, $hole.AimDegrees, $basketRight, ($hole.BasketForwardFeet * $metersPerFoot), $baseHoleLengths[$position], $zones.Count, $hole.Foliage, $hole.ElevationChangeFeet))
+    if ($CoordinateSpace -eq 'unityWorld') {
+        $convertedHoles.Add([ordered]@{
+            par = $hole.Par
+            lengthMeters = $hole.LengthMeters
+            shotLimit = 0
+            pinVariant = 'Default'
+            teeVariant = 'Default'
+            teeYawDegrees = 0
+            basketYawDegrees = 0
+            teeEnabled = $false
+            cardEnabled = $false
+            basketEnabled = $true
+            teePosition = $hole.TeeWorld
+            basketPosition = $hole.BasketWorld
+            obZones = @($zones)
+        })
+        $report.Add(('hole {0}: {1} m, par {2}, tee aim {3:F0} deg, tee ({4:F1}, {5:F1}, {6:F1}) m, basket ({7:F1}, {8:F1}, {9:F1}) m, OB zones {10}, foliage {11}, elevation change {12:F1} ft' -f
+            $number, $hole.LengthMeters, $hole.Par, $hole.AimDegrees,
+            $hole.TeeWorld.x, $hole.TeeWorld.y, $hole.TeeWorld.z,
+            $hole.BasketWorld.x, $hole.BasketWorld.y, $hole.BasketWorld.z,
+            $zones.Count, $hole.Foliage, $hole.ElevationChangeFeet))
+    }
+    else {
+        $convertedHoles.Add([ordered]@{
+            par = $hole.Par
+            lengthMeters = $hole.LengthMeters
+            shotLimit = 0
+            pinVariant = $basePinVariants[$position]
+            teeVariant = $baseTeeVariants[$position]
+            teeYawDegrees = 0
+            basketYawDegrees = 0
+            teeEnabled = $false
+            cardEnabled = $false
+            basketEnabled = $true
+            teeOffset = [ordered]@{ right = 0.0; up = 0.0; forward = 0.0 }
+            basketAnchor = 'tee'
+            basketOffset = [ordered]@{
+                right = [Math]::Round($basketRight, 2)
+                up = 0.0
+                forward = [Math]::Round($basketForward, 2)
+            }
+            obZones = @($zones)
+        })
+        $report.Add(('hole {0}: {1} m, par {2}, tee aim {3:F0} deg, basket {4:F1} m right / {5:F1} m forward from the base tee, base hole {6} m, OB zones {7}, foliage {8}, elevation change {9:F1} ft' -f
+            $number, $hole.LengthMeters, $hole.Par, $hole.AimDegrees, $basketRight, ($hole.BasketForwardFeet * $metersPerFoot), $baseHoleLengths[$position], $zones.Count, $hole.Foliage, $hole.ElevationChangeFeet))
+    }
 }
 
 $derivedId = ($courseTitle.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
@@ -1004,9 +1092,24 @@ $layout = [ordered]@{
     id = $derivedId
     name = $courseTitle
     baseCourse = $BaseCourse
-    baseLayout = $BaseLayout
-    coordinateSpace = 'courseOffsets'
+    coordinateSpace = $CoordinateSpace
     holes = @($convertedHoles)
+}
+if ($CoordinateSpace -eq 'courseOffsets') {
+    $layout.baseLayout = $BaseLayout
+}
+else {
+    $layout.mapScene = [ordered]@{
+        scenePath = $sceneAssetPath
+        bundlePath = $bundleAssetPath
+    }
+    $layout.mapWorldBounds = [ordered]@{
+        minX = [Math]::Round($worldExtent.minX * $metersPerFoot, 2)
+        maxX = [Math]::Round($worldExtent.maxX * $metersPerFoot, 2)
+        minZ = [Math]::Round($worldExtent.minY * $metersPerFoot, 2)
+        maxZ = [Math]::Round($worldExtent.maxY * $metersPerFoot, 2)
+        groundY = [Math]::Round($worldExtent.minH * $metersPerFoot, 2)
+    }
 }
 
 $outputPath = [IO.Path]::GetFullPath($LayoutPath)
@@ -1040,7 +1143,11 @@ finally {
 
 foreach ($line in $report) { Write-Host $line }
 $leftOut = @($items | Where-Object { -not (Test-IsOb $_) } | Group-Object { $_.type } | ForEach-Object { "$($_.Name) $($_.Count)" })
-Write-Host "Left out of the DGM layout: $($leftOut -join '; '). DGM plays the base course's own ground, trees and structures."
-Write-Host "Base hole distances and tee/pin variants from $baseLengthSource."
+if ($CoordinateSpace -eq 'unityWorld') {
+    Write-Host "Left out of the DGM layout: $($leftOut -join '; '). The imported scene supplies ground and trees; tee and basket models still come from $BaseCourse."
+} else {
+    Write-Host "Left out of the DGM layout: $($leftOut -join '; '). DGM plays the base course's own ground, trees and structures."
+}
+Write-Host "Base course and hole framing from $baseLengthSource."
 Write-Host "Converted '$courseTitle' to interchange layout: $outputPath"
 Write-Host "Next: .\Tools\ConvertCourseLayoutJson.ps1 -LayoutPath '$outputPath' -PluginDirectory '<CustomCourseLoader folder>'"

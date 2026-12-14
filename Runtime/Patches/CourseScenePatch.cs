@@ -754,6 +754,7 @@ internal static partial class CourseScenePatcher
         if (autoHoles != null)
             Plugin.Registry.RefreshAutoLayoutMetadata(custom);
 
+        RegisterImportedTerrainHeightfields(mapScene, custom.Definition.Name);
         UnityMember.CallStatic(typeof(Physics), "SyncTransforms");
         var currentHole = GetCurrentHole(courseManager, startHoleIndex, custom.Definition.Holes.Count);
         if (currentHole != null && player != null)
@@ -793,6 +794,49 @@ internal static partial class CourseScenePatcher
         Plugin.LogSource.LogInfo($"Loaded '{custom.Definition.Name}' and placed its DGM holes on the imported map scene.");
         CourseMapPreviewExporter.CaptureIfMissing(mapScene, mapBounds, custom.Definition.Id);
         return true;
+    }
+
+    // DGM's ground is the heightfield solver behind SurfaceMapper, and that solver only learns
+    // about a terrain when the game's own component enables it. An imported scene bundle cannot
+    // serialize that component (its script GUID belongs to the game build), so an imported
+    // Terrain would never register and the disc would fall through the world. Add the same
+    // component the base course's terrains carry, at runtime, using the game's own OnEnable
+    // registration path; it dies with the additive scene on unload.
+    private static void RegisterImportedTerrainHeightfields(Scene mapScene, string courseName)
+    {
+        if (mapScene.handle == 0)
+            return;
+
+        int registered = 0;
+        var roots = mapScene.GetRootGameObjects();
+        for (var r = 0; r < roots.Length; r++)
+        {
+            var root = roots[r];
+            if (root == null)
+                continue;
+            var terrains = root.GetComponentsInChildren<Terrain>(true);
+            for (var i = 0; i < terrains.Length; i++)
+            {
+                var terrain = terrains[i];
+                if (terrain == null || ImportedTerrainIsolation.IsHidden(terrain))
+                    continue;
+                if (terrain.GetComponent<SurfaceMapper>() != null)
+                    continue;
+                try
+                {
+                    terrain.gameObject.AddComponent<SurfaceMapper>();
+                    registered++;
+                    Plugin.LogSource.LogInfo($"Registered a SurfaceMapper heightfield on imported terrain '{terrain.name}' so DGM's ground solver samples it.");
+                }
+                catch (Exception ex)
+                {
+                    Plugin.LogSource.LogWarning($"Could not register a heightfield on imported terrain '{terrain.name}' for '{courseName}': {ex.Message}");
+                }
+            }
+        }
+
+        if (registered > 0)
+            Plugin.LogSource.LogInfo($"Registered {registered} imported-terrain heightfield(s) for '{courseName}'.");
     }
 
     internal static bool IsImportedMapActive => HasImportedPlayBounds;

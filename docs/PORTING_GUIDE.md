@@ -8,7 +8,7 @@ Course Studio separates course layout data from imported terrain. A layout conve
 | --- | --- | --- | --- |
 | `Tools/ConvertBonelabPallet.ps1` | BONELAB **PC** packed pallet folder or ZIP plus a scene name | DGM `Courses/<id>.json`, card image, and `Maps/<id>` bundles | Reads the pallet catalog, selects a scene bundle, extracts common MonoScripts/Unity built-in shader bundles and requested dependencies, then creates a starter DGM course definition. |
 | `Tools/ConvertUnitySceneBundle.ps1` | UnityFS scene AssetBundle, its internal `.unity` path, and optional dependency bundles | Same DGM package structure | Packages an already-extracted compatible scene from another Unity game. It leaves bundle data unchanged. |
-| `Tools/ConvertGlideLineCourse.ps1` | GlideLine Studio course document (`.dgcourse.json`) plus the Course Editor catalog or `-BaseLengths` | Interchange layout JSON (`courseOffsets`) | Reads the plan in feet, the terrain height grid, tees, baskets, doglegs and out-of-bounds areas and lines; converts to metres in each hole's own frame. Writes no course JSON, card, or bundles. |
+| `Tools/ConvertGlideLineCourse.ps1` | GlideLine Studio course document (`.dgcourse.json`) plus the Course Editor catalog or `-BaseLengths` | Interchange layout JSON (`courseOffsets`, or `unityWorld` with `-CoordinateSpace unityWorld`, `-ScenePath`, `-BundlePath`) | Reads the plan in feet, the terrain height grid, tees, baskets, doglegs and out-of-bounds areas and lines; converts to metres in each hole's own frame, or to imported-scene world coordinates when a scene bundle is named. Writes no course JSON, card, or bundles. |
 | `Tools/ConvertCourseLayoutJson.ps1` | Normalized course-layout interchange JSON | DGM `Courses/<id>.json` and generated card | Converts hole settings and either DGM local offsets or imported-scene world coordinates. Can update a starter definition after explicit `-Overwrite`; it does not parse source-game files or copy bundles. |
 | Course Studio **Open JSON…** | DGM course JSON v1/v2 | Editable draft | Opens an existing DGM course definition. Game-specific adapters can translate a game's exported layout to this format. |
 
@@ -78,6 +78,17 @@ GlideLine Studio saves a course as one JSON document, commonly named `<course>.d
 `-CatalogPath` is the generated `CourseEditor/catalog.js` inside the plugin folder; it supplies the base course's per-hole distances and tee/pin variants. If you have no catalog, pass one base distance per hole with `-BaseLengths`. With no `-BaseCourse` or `-BaseLayout`, the adapter takes the built-in layout with the same hole count whose per-hole distances sit closest to the ported course — that choice decides which ground each hole plays on, because each ported hole writes `basketAnchor: "tee"` and its basket lands on its own tee-to-basket vector from the base tee. Name a course and layout when you want a particular ground or want to avoid a base course whose hazards fall in your fairways.
 
 The ported holes play on the base course's terrain and scenery: GlideLine's own ground shape, trees, structures, paths, mandos and drop zones are not carried over, and elevation only affects par. Out-of-bounds areas and lines become OB polygons for the holes they serve, on top of the base course's own OB, so check the played fairways in game. Review the layout in Course Studio, export, restart the game, and play every hole before sharing the course.
+
+### The visual route: a Unity scene for the GlideLine ground
+
+When the GlideLine ground and its trees should be the played world instead of the base course's, build the ground as a real Unity scene and port it as an imported map:
+
+1. Build the scene with the editor version the installed player ships (AssetBundles have no forward compatibility): a `Terrain` with the document's height grid (plan feet to metres, document y to Unity z), a `TerrainCollider`, and the terrain on the game's Terrain layer; foliage as ordinary mesh renderers placed at the document's tree positions and heights.
+2. Package the bundle with `Tools/ConvertUnitySceneBundle.ps1` and its internal `.unity` path (check the path in the editor with `GetAllScenePaths()`; a streamed scene bundle reports no asset names at runtime).
+3. Convert the layout with `-CoordinateSpace unityWorld -ScenePath <Assets/Scenes/....unity> -BundlePath <Maps/<id>/scene.bundle>` and `-BaseCourse`: hole tees and baskets become world positions sampled from the terrain grid, and the layout carries `mapScene` and `mapWorldBounds`.
+4. The loader grounds discs on an imported terrain by adding the game's own `SurfaceMapper` component to it at load time; DGM's ground is that heightfield solver, and a bundle scene cannot serialize the component itself. Without it the disc falls through the world. Keep a `TerrainCollider` in the scene for physical contact and put the terrain on the game's Terrain layer.
+
+Procedural foliage from a standalone editor is a placeholder, not the source game's trees; verify trees, ground contact and every hole in game before sharing.
 
 ## Porting course layout data
 
