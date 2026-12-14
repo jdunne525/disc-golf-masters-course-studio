@@ -6085,10 +6085,10 @@ index 0000000..09c4b29
 +if (@($result.Missing).Count -gt 0) { exit 1 } else { exit 0 }
 diff --git a/vendor/mod-loader/ModLoader.ps1 b/vendor/mod-loader/ModLoader.ps1
 new file mode 100644
-index 0000000..2d8deeb
+index 0000000..32baf6f
 --- /dev/null
 +++ b/vendor/mod-loader/ModLoader.ps1
-@@ -0,0 +1,2261 @@
+@@ -0,0 +1,2409 @@
 +# ModLoader.ps1 - the loader a Disc Golf Masters mod loads through, and the record of the mods
 +# installed on it.
 +#
@@ -6105,7 +6105,7 @@ index 0000000..2d8deeb
 +# that writes takes -DryRun. Windows PowerShell 5.1 is supported: the installed panel's tools and
 +# a player's plain "powershell" are 5.1, and a mod install run from a setup program runs there.
 +
-+$LoaderToolVersion = '1.2.0'
++$LoaderToolVersion = '1.2.2'
 +
 +# The first line of every doorstop_config.ini this loader writes. Ownership of the game folder's
 +# two files is decided on it, and on the markers below: an ini carrying neither is somebody
@@ -7747,6 +7747,106 @@ index 0000000..2d8deeb
 +    return $out
 +}
 +
++# Is this path under the machine's temp folder? A loader home down there is a fixture - a scratch
++# folder a test built - and not a player's install. Such a root takes only the shortcut folders its
++# caller names: a shortcut written into the real Start Menu opens a file the run deletes when it
++# finishes, which leaves a window in a person's menu that opens nothing and no way to find out why.
++# A real loader root is never under the temp folder, so this refuses nothing a player installs.
++function Test-DgmScratchPath([string]$Path) {
++    if (-not $Path) { return $false }
++    $full = Resolve-DgmFullPath $Path
++    if (-not $full) { return $false }
++    $temp = Resolve-DgmFullPath ([System.IO.Path]::GetTempPath())
++    if (-not $temp) { return $false }
++    $temp = $temp.TrimEnd('\', '/')
++    # Both sides lowered: StartsWith is case-sensitive, and a temp folder spelled differently than
++    # the path under it is the same folder.
++    return $full.ToLowerInvariant().StartsWith(
++        ($temp + [IO.Path]::DirectorySeparatorChar).ToLowerInvariant())
++}
++
++# Is this folder one Windows keeps for a person - inside their Start Menu, or on their Desktop? A
++# fixture may take a shortcut folder of its own, and the tests do; it has no business writing into
++# these, because what such a shortcut points at is deleted when the run finishes.
++function Test-DgmShellFolder([string]$Dir) {
++    if (-not $Dir) { return $false }
++    $full = Resolve-DgmFullPath $Dir
++    if (-not $full) { return $false }
++    foreach ($known in @([Environment]::GetFolderPath('StartMenu'), [Environment]::GetFolderPath('Desktop'))) {
++        if (-not $known) { continue }
++        $root = (Resolve-DgmFullPath $known).TrimEnd('\', '/')
++        $lower = $full.ToLowerInvariant()
++        if (($lower -eq $root.ToLowerInvariant()) -or
++            $lower.StartsWith(($root + [IO.Path]::DirectorySeparatorChar).ToLowerInvariant())) {
++            return $true
++        }
++    }
++    return $false
++}
++
++# Every manager shortcut this machine has: the folder this loader writes its shortcut to, the
++# Desktop, and any other Start Menu folder a mod's setup program put a manager shortcut in - read by
++# file name, so an install finds a stray whoever wrote it.
++function Get-DgmManagerShortcutPaths {
++    $names = @(@($GuiShortcutName) + $LegacyGuiShortcutNames)
++    $found = @()
++    foreach ($dir in @(Get-DgmDefaultShortcutDirs -Desktop:$true)) {
++        foreach ($name in $names) { $found += (DgmPath $dir $name) }
++    }
++    try {
++        $start = [Environment]::GetFolderPath('StartMenu')
++        $programs = if ($start) { DgmPath $start 'Programs' } else { '' }
++        if ($programs -and (Test-Path -LiteralPath $programs -PathType Container)) {
++            foreach ($folder in @(Get-ChildItem -LiteralPath $programs -Directory -Force -ErrorAction SilentlyContinue)) {
++                foreach ($name in $names) {
++                    $candidate = Join-Path $folder.FullName $name
++                    if (Test-Path -LiteralPath $candidate -PathType Leaf) { $found += $candidate }
++                }
++            }
++        }
++    } catch { }
++    return @($found | Where-Object { $_ })
++}
++
++# The manager shortcuts that open a manager under this machine's temp folder, which is what a scratch
++# run leaves behind. Named so the install that finds one can say it is going. With folders given it
++# reads only those; with none it reads the whole Start Menu tree, because a setup program writes its
++# own group rather than this loader's folder.
++function Get-DgmStrayShortcutPaths([string[]]$Dirs = @()) {
++    $out = @()
++    $candidates = if (@($Dirs | Where-Object { $_ }).Count -gt 0) {
++        @(foreach ($dir in @($Dirs | Where-Object { $_ })) {
++            foreach ($name in @(@($GuiShortcutName) + $LegacyGuiShortcutNames)) { (DgmPath $dir $name) }
++        })
++    } else { @(Get-DgmManagerShortcutPaths) }
++    foreach ($lnk in @($candidates)) {
++        if (-not $lnk) { continue }
++        $target = Get-DgmShortcutTarget $lnk
++        if ($target -and (Test-DgmScratchPath $target)) { $out += $lnk }
++    }
++    return $out
++}
++
++# Shortcuts carrying the manager's earlier name that open nothing: Windows cannot read their target,
++# or the file they name is gone. That name is this loader's own, retired, so nothing installs it and
++# nothing maintains it; a shortcut of that name that still opens a manager file on disk belongs to
++# whichever loader put it down and is left to that loader. With nothing handed in it reads the folders
++# a manager shortcut can sit in on this machine; a caller can hand folders or the paths a registry
++# recorded, which is where a shortcut this loader wrote earlier is found.
++function Get-DgmDeadLegacyShortcutPaths([string[]]$Dirs = @(), [string[]]$Records = @()) {
++    $candidates = @(foreach ($dir in @($Dirs | Where-Object { $_ })) {
++        foreach ($name in @($LegacyGuiShortcutNames)) { (DgmPath $dir $name) }
++    }) + @(foreach ($path in @($Records | Where-Object { $_ })) { $path })
++    if (@($candidates | Where-Object { $_ }).Count -eq 0) { $candidates = @(Get-DgmManagerShortcutPaths) }
++    $out = @()
++    foreach ($lnk in @($candidates | Where-Object { $_ })) {
++        if (-not (@($LegacyGuiShortcutNames) -contains [IO.Path]::GetFileName($lnk))) { continue }
++        $target = Get-DgmShortcutTarget $lnk
++        if (-not $target -or -not (Test-Path -LiteralPath $target -PathType Leaf)) { $out += $lnk }
++    }
++    return $out
++}
++
 +# What a .lnk opens. '' when there is no such file or Windows cannot read it, which is read as 'not
 +# this loader's' by the callers below: a shortcut is only this loader's when it opens this loader's
 +# window.
@@ -7943,6 +8043,26 @@ index 0000000..2d8deeb
 +        $actions += Remove-DgmManagerFile -Path $lnk -Action 'remove-old-shortcut' -DryRun:$DryRun
 +    }
 +
++    # A shortcut in a real Start Menu or on the Desktop that opens a manager under this machine's temp
++    # folder is a leftover of a scratch run: it opens a folder that is gone, or going, and nothing
++    # installs it any more. Only a real install clears it - a fixture must not reach into a person's
++    # menu either way - and only where the target really is under the temp folder, so a shortcut aimed
++    # at any real loader, this loader's or another's, is left exactly where it stands.
++    if (-not (Test-DgmScratchPath $LoaderRoot)) {
++        foreach ($lnk in @(Get-DgmStrayShortcutPaths)) {
++            $actions += Remove-DgmManagerFile -Path $lnk -Action 'remove-stray-shortcut' -DryRun:$DryRun
++        }
++        # A shortcut this loader recorded under the old name is its own to clear even where that name
++        # is not read by folder - a setup program writes its own group, not this loader's.
++        $registryNow = Get-DgmModRegistry $LoaderRoot
++        $recorded = if ($registryNow -and $registryNow.Contains('guiShortcuts')) {
++            @(foreach ($p in @($registryNow['guiShortcuts'] | Where-Object { $_ })) { $p })
++        } else { @() }
++        foreach ($lnk in @(Get-DgmDeadLegacyShortcutPaths -Records (@(Get-DgmManagerShortcutPaths) + $recorded))) {
++            $actions += Remove-DgmManagerFile -Path $lnk -Action 'remove-old-shortcut' -DryRun:$DryRun
++        }
++    }
++
 +    $dirs = @($ShortcutDirs | Where-Object { $_ })
 +    if (@($dirs).Count -eq 0) {
 +        # Nothing was named to write into. Keep the shortcuts this loader already has - a second mod
@@ -7965,6 +8085,34 @@ index 0000000..2d8deeb
 +        }
 +        $dirs = @(Get-DgmDefaultShortcutDirs -Desktop:(-not $NoDesktop))
 +    }
++
++    # A fixture's loader takes no shortcut in a person's shell folders, whether those folders were
++    # named by the caller or left to Windows: the manager such a shortcut opens is under the temp
++    # folder, and the run deletes it. Scratch folders the caller named are its own business and are
++    # written to, which is what the tests read.
++    if (Test-DgmScratchPath $LoaderRoot) {
++        $kept = @()
++        foreach ($dir in @($dirs)) {
++            if (Test-DgmShellFolder $dir) {
++                $actions += @{ Action = 'skip-shortcut'; Path = (Resolve-DgmFullPath $dir); Reason = (
++                    "$LoaderRoot sits under this machine's temp folder, so it is a fixture rather " +
++                    "than a player's install; $dir is a real Start Menu or Desktop folder and is " +
++                    'left alone. Name a scratch folder to write a shortcut for this fixture.') }
++            } else {
++                $kept += $dir
++            }
++        }
++        $dirs = @($kept)
++        if (@($dirs).Count -eq 0) {
++            return [pscustomobject]@{
++                LoaderRoot = $LoaderRoot
++                Exe        = $exe
++                Shortcuts  = @()
++                Actions    = $actions
++            }
++        }
++    }
++
 +    $shortcuts = @()
 +    foreach ($dir in $dirs) {
 +        $lnk = DgmPath (Resolve-DgmFullPath $dir) $GuiShortcutName
@@ -9285,24 +9433,24 @@ index 0000000..9e6dd4d
 +}
 diff --git a/vendor/mod-loader/pin.json b/vendor/mod-loader/pin.json
 new file mode 100644
-index 0000000..4cc2b64
+index 0000000..9f060fe
 --- /dev/null
 +++ b/vendor/mod-loader/pin.json
 @@ -0,0 +1,17 @@
 +{
-+    "loaderRepo":  "DiscGolfMasters_ModLoader",
-+    "version":  "1.2.0",
-+    "sourcePath":  "loader/ModLoader.ps1",
-+    "sha256":  "e54f7b3b92a250c54be87afe0c25f959cf3e716d1914d1beb6e9bb97d6ba0bfa",
-+    "cliPath":  "tools/loader.ps1",
-+    "cliSha256":  "a108111f3a8a42c921e2f2aa5eb030648c6a61daf7e99214584daa35f0eb60c3",
-+    "guiPath":  "loader/ModManager/bin/Release/net8.0-windows/DiscGolfMastersModManager.exe",
-+    "guiSha256":  "a177f8261ec10db38144ea129b52315d01a12909a893f26919d63b8971691cb1",
-+    "guiFiles":  {
-+                     "DiscGolfMastersModManager.dll":  "65e0f06e26e88b2be04eb13676995cd8908d893160e5f8c46ace903ee7a68731",
-+                     "DiscGolfMastersModManager.deps.json":  "c7c678d337081ad8314f4ee70e01a58c52693cdc9ea50b6c828fa7f7bcfe31b5",
-+                     "DiscGolfMastersModManager.runtimeconfig.json":  "afdbca850f5be1b62c52f34d0b666bf6f514f8081dc82546128a3fa000279842"
-+                 },
-+    "pinnedAt":  "2026-12-14",
-+    "checkoutFile":  "loader-repo.txt"
++  "loaderRepo": "DiscGolfMasters_ModLoader",
++  "version": "1.2.2",
++  "sourcePath": "loader/ModLoader.ps1",
++  "sha256": "030e287bb88527968c497a42fa263c823a0e8f74b9434e7f0c1bcc455ab830b2",
++  "cliPath": "tools/loader.ps1",
++  "cliSha256": "a108111f3a8a42c921e2f2aa5eb030648c6a61daf7e99214584daa35f0eb60c3",
++  "guiPath": "loader/ModManager/bin/Release/net8.0-windows/DiscGolfMastersModManager.exe",
++  "guiSha256": "a177f8261ec10db38144ea129b52315d01a12909a893f26919d63b8971691cb1",
++  "guiFiles": {
++    "DiscGolfMastersModManager.dll": "65e0f06e26e88b2be04eb13676995cd8908d893160e5f8c46ace903ee7a68731",
++    "DiscGolfMastersModManager.deps.json": "c7c678d337081ad8314f4ee70e01a58c52693cdc9ea50b6c828fa7f7bcfe31b5",
++    "DiscGolfMastersModManager.runtimeconfig.json": "afdbca850f5be1b62c52f34d0b666bf6f514f8081dc82546128a3fa000279842"
++  },
++  "pinnedAt": "2026-12-14",
++  "checkoutFile": "loader-repo.txt"
 +}

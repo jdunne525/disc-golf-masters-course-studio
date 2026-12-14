@@ -1,7 +1,7 @@
 From 1ee6b82957b0ea824962736232ae8daec92cbce1 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 14:49:42 -0600
-Subject: [PATCH 01/20] Take the plugin out of the game's disc and throw
+Subject: [PATCH 01/22] Take the plugin out of the game's disc and throw
  lifecycle, and build against this build's interop
 
 Both mods loaded through one BepInEx and a thrown disc never landed: ImportedMapWaterCheckPatch was
@@ -2387,7 +2387,7 @@ index 0000000..97676bd
 From af08137dbdc70ce1e89580b62ccf902a7b114265 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 14:50:22 -0600
-Subject: [PATCH 02/20] Load through the shared Disc Golf Masters mod loader,
+Subject: [PATCH 02/22] Load through the shared Disc Golf Masters mod loader,
  and register what is installed on it
 
 The loader is its own repo (DiscGolfMasters_ModLoader) and owns the game folder's doorstop_config.ini
@@ -4842,7 +4842,7 @@ index 0000000..16598ca
 From 3db37856bfbc2f64926c781d07024aa196c4d96e Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 15:30:52 -0600
-Subject: [PATCH 03/20] Re-pin the loader copy: its plugin dlls now carry a
+Subject: [PATCH 03/22] Re-pin the loader copy: its plugin dlls now carry a
  name and a version
 
 Tools\Loader.ps1 prints the plugin dlls on the loader with $_.Name and $_.Version, and the pinned
@@ -4975,7 +4975,7 @@ index 16598ca..c2396fb 100644
 From 0121b36fea51715f86ea051d863bd230218a42d6 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 23:37:53 -0600
-Subject: [PATCH 04/20] Register an imported course whose layout list arrives
+Subject: [PATCH 04/22] Register an imported course whose layout list arrives
  while the selector is set up
 
 The offline selector holds a loading gate: Awake opens it, the list's height has to
@@ -5063,7 +5063,7 @@ index 8580b9c..dfa4c9c 100644
 From 9d68ac7242a29c9f4cc3f2e64af799c9f4dc73ed Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 00:08:53 -0600
-Subject: [PATCH 05/20] X0.(main).31 Hash the built plugin with the algorithm
+Subject: [PATCH 05/22] X0.(main).31 Hash the built plugin with the algorithm
  type's own Create
 
 build.ps1 carries a Get-FileHash shim for a Windows PowerShell without Get-FileHash,
@@ -5105,7 +5105,7 @@ index 17012a6..76e9073 100644
 From d9481e5970588795d81de2450a0573027d0b26ba Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 00:09:40 -0600
-Subject: [PATCH 06/20] X0.(main).32 Re-pin the loader copy, and say what a
+Subject: [PATCH 06/22] X0.(main).32 Re-pin the loader copy, and say what a
  loader holds after an uninstall
 
 The loader library gained the last-mod removal: the last mod off a loader takes the
@@ -5297,7 +5297,7 @@ index c2396fb..230c265 100644
 From 7f106f1083a950e5723307d52c4ded21d4cbbf40 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 01:06:55 -0600
-Subject: [PATCH 07/20] X0.(main).34 Install onto a loader that exists hands
+Subject: [PATCH 07/22] X0.(main).34 Install onto a loader that exists hands
  over no loader package
 
 Tools/Loader.ps1 defaulted -SourceDir to this repo's folder and passed it to the
@@ -5372,7 +5372,7 @@ index 86a6532..31f2972 100644
 From 142108a0d8b37a137d367b9658c0f1ddfd15ea35 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 03:15:27 -0600
-Subject: [PATCH 08/20] X0.(main).36 Name the hash shim's algorithm object so
+Subject: [PATCH 08/22] X0.(main).36 Name the hash shim's algorithm object so
  it is not the parameter
 
 The first fix to this shim named its algorithm object $algorithm, and PowerShell names are
@@ -5507,7 +5507,7 @@ index 230c265..063ba58 100644
 From e981f8598cd6507767a6d4af27c976363861ab36 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 05:05:28 -0600
-Subject: [PATCH 09/20] X0.(main).37 one dll per mod, and the loader's answer
+Subject: [PATCH 09/22] X0.(main).37 one dll per mod, and the loader's answer
  said as lines
 
 An install over a Course Studio that is switched off copied the dll to its live name while the
@@ -5769,7 +5769,7 @@ index 063ba58..55fa83a 100644
 From f39a662164630279280d76ccf46b14891eccf5b8 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 06:16:20 -0600
-Subject: [PATCH 10/20] X0.(main).39 A build records what it installed, on the
+Subject: [PATCH 10/22] X0.(main).39 A build records what it installed, on the
  loader it installed into
 
 build.ps1 copies the plugin straight into the plugin folder, which left the
@@ -6004,7 +6004,7 @@ index 55fa83a..81c7168 100644
 From 8e692076dbd16bc5b3340ce707af84b6fb2ca38f Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 11:26:54 -0600
-Subject: [PATCH 11/20] X0.(main).41 Install brings the loader from the loader
+Subject: [PATCH 11/22] X0.(main).41 Install brings the loader from the loader
  repo's package, and a build in a folder of its own registers on the loader
 
 _Branch:main
@@ -6351,7 +6351,7 @@ index 81c7168..c5ca54d 100644
 From c242829d30e6ae60c3eb2ee953407fbcc5795e2e Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 11:27:10 -0600
-Subject: [PATCH 12/20] X0.(main).42 One Get-FileHash for the tools that need
+Subject: [PATCH 12/22] X0.(main).42 One Get-FileHash for the tools that need
  it, and setup hands the BepInEx it brings to the mod loader
 
 _Branch:main
@@ -6680,7 +6680,7 @@ index 82e6850..6575ffb 100644
 From 309ecf007268f6a3d25d9cf5b1d6791a0ac38e10 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 14:03:25 -0600
-Subject: [PATCH 13/20] X0.(main).44 The version the loader records is this
+Subject: [PATCH 13/22] X0.(main).44 The version the loader records is this
  plugin's release version, from Plugin.cs, on both install paths
 
 _Branch:main
@@ -6838,7 +6838,7 @@ index c5ca54d..5f8b33c 100644
 From c83de6df4ce8cf30ea0f82f79ca9d53cd0ce86cc Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 14:35:33 -0600
-Subject: [PATCH 14/20] X0.(main).46 The pinned mod loader is checked before a
+Subject: [PATCH 14/22] X0.(main).46 The pinned mod loader is checked before a
  build and before a verb that changes what loads
 
 _Branch:main
@@ -6910,7 +6910,7 @@ index 6819ab7..073abf8 100644
 From 0bf409329f88367144140617555067efee30304b Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sun, 13 Dec 2026 08:49:50 -0600
-Subject: [PATCH 15/20] X0.(main).48 The setup program installs Course Studio
+Subject: [PATCH 15/22] X0.(main).48 The setup program installs Course Studio
  onto the mod loader and brings the loader's manager with it
 
 _Branch:main
@@ -11288,7 +11288,7 @@ index 5f8b33c..4027180 100644
 From 1f2fb7655499dc3b0691ce0a5fc7d8addcb9704b Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sun, 13 Dec 2026 08:50:05 -0600
-Subject: [PATCH 16/20] X0.(main).49 Scratch folders stay out of the plugin
+Subject: [PATCH 16/22] X0.(main).49 Scratch folders stay out of the plugin
  build and the release archive, and the release carries the pinned loader
 
 _Branch:main
@@ -11687,7 +11687,7 @@ index 2208145..9a4e4e5 100644
 From 5196b96cf9803326c9ee5d87be70b19b65ed0447 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sun, 13 Dec 2026 12:37:17 -0600
-Subject: [PATCH 17/20] X0.(main).50 The pinned manager arrives with the files
+Subject: [PATCH 17/22] X0.(main).50 The pinned manager arrives with the files
  that make it a window
 
 ModLoaderGui.exe is a launcher: it runs ModLoaderGui.dll beside it and reads that
@@ -12403,7 +12403,7 @@ index 4027180..9cab745 100644
 From 336e017205607b38e9983a661cb337b70d20b7c4 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sun, 13 Dec 2026 12:37:19 -0600
-Subject: [PATCH 18/20] X0.(main).51 The player-facing pages say what one
+Subject: [PATCH 18/22] X0.(main).51 The player-facing pages say what one
  install now gives: one loader, one manager
 
 Either mod can be installed first with either setup, and whichever ran first brings
@@ -12491,7 +12491,7 @@ index 8a69728..35a1d95 100644
 From d465bfecf71cedd6216623325677977ffc5c6ec7 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 01:29:39 -0600
-Subject: [PATCH 19/20] X0.(main).52 Pin the loader repo's current library,
+Subject: [PATCH 19/22] X0.(main).52 Pin the loader repo's current library,
  command line and Mod Manager files
 
 The loader's window is DiscGolfMastersModManager - launcher, dll, deps and runtime
@@ -14707,7 +14707,7 @@ index 9cab745..4cc2b64 100644
 From 9a4a4cdae08cb2446893bb7246ef08c0a04518c3 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 01:30:02 -0600
-Subject: [PATCH 20/20] X0.(main).53 Course Studio names its editor to the
+Subject: [PATCH 20/22] X0.(main).53 Course Studio names its editor to the
  manager and leaves a copy to install from
 
 The setup records this mod's control panel - CourseStudioEditor.cmd, the editor
@@ -15226,6 +15226,309 @@ index d316182..e8d48df 100644
     other mod's setup leaves. Nothing in this setup is a command line you have to run.
  
  Your own content is never deleted
+-- 
+2.55.0.windows.3
+
+
+From 24dd8d362c80e1b5a2546353627309d46a1df314 Mon Sep 17 00:00:00 2001
+From: jdunne <jdunne525@hotmail.com>
+Date: Mon, 14 Dec 2026 03:12:25 -0600
+Subject: [PATCH 21/22] X0.(main).55 The pinned loader keeps scratch shortcuts
+ out of a player's menu
+
+vendor/mod-loader carries the loader repo's 1.2.1 library. A loader home under
+this machine's temp folder now reads as a fixture: it installs its manager under
+itself but writes no shortcut into the Start Menu or on the Desktop, even when one
+of those folders was named, and a real install removes any manager shortcut whose
+target sits under the temp folder. Both mods pin the same bytes, so the manager
+that lists them is one program rather than two that drifted.
+
+Tools/TestLoaderIntegration.ps1 == 109 passed, 0 failed ==;
+vendor/mod-loader/check-loader-sync.ps1 == 12 passed, 0 failed ==.
+
+_Branch:main
+---
+ vendor/mod-loader/ModLoader.ps1 | 121 +++++++++++++++++++++++++++++++-
+ vendor/mod-loader/pin.json      |  30 ++++----
+ 2 files changed, 135 insertions(+), 16 deletions(-)
+
+diff --git a/vendor/mod-loader/ModLoader.ps1 b/vendor/mod-loader/ModLoader.ps1
+index 2d8deeb..0244673 100644
+--- a/vendor/mod-loader/ModLoader.ps1
++++ b/vendor/mod-loader/ModLoader.ps1
+@@ -14,7 +14,7 @@
+ # that writes takes -DryRun. Windows PowerShell 5.1 is supported: the installed panel's tools and
+ # a player's plain "powershell" are 5.1, and a mod install run from a setup program runs there.
+ 
+-$LoaderToolVersion = '1.2.0'
++$LoaderToolVersion = '1.2.1'
+ 
+ # The first line of every doorstop_config.ini this loader writes. Ownership of the game folder's
+ # two files is decided on it, and on the markers below: an ini carrying neither is somebody
+@@ -1656,6 +1656,86 @@ function Get-DgmDefaultShortcutDirs([switch]$Desktop) {
+     return $out
+ }
+ 
++# Is this path under the machine's temp folder? A loader home down there is a fixture - a scratch
++# folder a test built - and not a player's install. Such a root takes only the shortcut folders its
++# caller names: a shortcut written into the real Start Menu opens a file the run deletes when it
++# finishes, which leaves a window in a person's menu that opens nothing and no way to find out why.
++# A real loader root is never under the temp folder, so this refuses nothing a player installs.
++function Test-DgmScratchPath([string]$Path) {
++    if (-not $Path) { return $false }
++    $full = Resolve-DgmFullPath $Path
++    if (-not $full) { return $false }
++    $temp = Resolve-DgmFullPath ([System.IO.Path]::GetTempPath())
++    if (-not $temp) { return $false }
++    $temp = $temp.TrimEnd('\', '/')
++    # Both sides lowered: StartsWith is case-sensitive, and a temp folder spelled differently than
++    # the path under it is the same folder.
++    return $full.ToLowerInvariant().StartsWith(
++        ($temp + [IO.Path]::DirectorySeparatorChar).ToLowerInvariant())
++}
++
++# Is this folder one Windows keeps for a person - inside their Start Menu, or on their Desktop? A
++# fixture may take a shortcut folder of its own, and the tests do; it has no business writing into
++# these, because what such a shortcut points at is deleted when the run finishes.
++function Test-DgmShellFolder([string]$Dir) {
++    if (-not $Dir) { return $false }
++    $full = Resolve-DgmFullPath $Dir
++    if (-not $full) { return $false }
++    foreach ($known in @([Environment]::GetFolderPath('StartMenu'), [Environment]::GetFolderPath('Desktop'))) {
++        if (-not $known) { continue }
++        $root = (Resolve-DgmFullPath $known).TrimEnd('\', '/')
++        $lower = $full.ToLowerInvariant()
++        if (($lower -eq $root.ToLowerInvariant()) -or
++            $lower.StartsWith(($root + [IO.Path]::DirectorySeparatorChar).ToLowerInvariant())) {
++            return $true
++        }
++    }
++    return $false
++}
++
++# Every manager shortcut this machine has: the folder this loader writes its shortcut to, the
++# Desktop, and any other Start Menu folder a mod's setup program put a manager shortcut in - read by
++# file name, so an install finds a stray whoever wrote it.
++function Get-DgmManagerShortcutPaths {
++    $names = @(@($GuiShortcutName) + $LegacyGuiShortcutNames)
++    $found = @()
++    foreach ($dir in @(Get-DgmDefaultShortcutDirs -Desktop:$true)) {
++        foreach ($name in $names) { $found += (DgmPath $dir $name) }
++    }
++    try {
++        $start = [Environment]::GetFolderPath('StartMenu')
++        $programs = if ($start) { DgmPath $start 'Programs' } else { '' }
++        if ($programs -and (Test-Path -LiteralPath $programs -PathType Container)) {
++            foreach ($folder in @(Get-ChildItem -LiteralPath $programs -Directory -Force -ErrorAction SilentlyContinue)) {
++                foreach ($name in $names) {
++                    $candidate = Join-Path $folder.FullName $name
++                    if (Test-Path -LiteralPath $candidate -PathType Leaf) { $found += $candidate }
++                }
++            }
++        }
++    } catch { }
++    return @($found | Where-Object { $_ })
++}
++
++# The manager shortcuts that open a manager under this machine's temp folder, which is what a scratch
++# run leaves behind. Named so the install that finds one can say it is going. With folders given it
++# reads only those; with none it reads the whole Start Menu tree, because a setup program writes its
++# own group rather than this loader's folder.
++function Get-DgmStrayShortcutPaths([string[]]$Dirs = @()) {
++    $out = @()
++    $candidates = if (@($Dirs | Where-Object { $_ }).Count -gt 0) {
++        @(foreach ($dir in @($Dirs | Where-Object { $_ })) {
++            foreach ($name in @(@($GuiShortcutName) + $LegacyGuiShortcutNames)) { (DgmPath $dir $name) }
++        })
++    } else { @(Get-DgmManagerShortcutPaths) }
++    foreach ($lnk in @($candidates)) {
++        if (-not $lnk) { continue }
++        $target = Get-DgmShortcutTarget $lnk
++        if ($target -and (Test-DgmScratchPath $target)) { $out += $lnk }
++    }
++    return $out
++}
++
+ # What a .lnk opens. '' when there is no such file or Windows cannot read it, which is read as 'not
+ # this loader's' by the callers below: a shortcut is only this loader's when it opens this loader's
+ # window.
+@@ -1852,6 +1932,17 @@ function Install-DgmLoaderGui {
+         $actions += Remove-DgmManagerFile -Path $lnk -Action 'remove-old-shortcut' -DryRun:$DryRun
+     }
+ 
++    # A shortcut in a real Start Menu or on the Desktop that opens a manager under this machine's temp
++    # folder is a leftover of a scratch run: it opens a folder that is gone, or going, and nothing
++    # installs it any more. Only a real install clears it - a fixture must not reach into a person's
++    # menu either way - and only where the target really is under the temp folder, so a shortcut aimed
++    # at any real loader, this loader's or another's, is left exactly where it stands.
++    if (-not (Test-DgmScratchPath $LoaderRoot)) {
++        foreach ($lnk in @(Get-DgmStrayShortcutPaths)) {
++            $actions += Remove-DgmManagerFile -Path $lnk -Action 'remove-stray-shortcut' -DryRun:$DryRun
++        }
++    }
++
+     $dirs = @($ShortcutDirs | Where-Object { $_ })
+     if (@($dirs).Count -eq 0) {
+         # Nothing was named to write into. Keep the shortcuts this loader already has - a second mod
+@@ -1874,6 +1965,34 @@ function Install-DgmLoaderGui {
+         }
+         $dirs = @(Get-DgmDefaultShortcutDirs -Desktop:(-not $NoDesktop))
+     }
++
++    # A fixture's loader takes no shortcut in a person's shell folders, whether those folders were
++    # named by the caller or left to Windows: the manager such a shortcut opens is under the temp
++    # folder, and the run deletes it. Scratch folders the caller named are its own business and are
++    # written to, which is what the tests read.
++    if (Test-DgmScratchPath $LoaderRoot) {
++        $kept = @()
++        foreach ($dir in @($dirs)) {
++            if (Test-DgmShellFolder $dir) {
++                $actions += @{ Action = 'skip-shortcut'; Path = (Resolve-DgmFullPath $dir); Reason = (
++                    "$LoaderRoot sits under this machine's temp folder, so it is a fixture rather " +
++                    "than a player's install; $dir is a real Start Menu or Desktop folder and is " +
++                    'left alone. Name a scratch folder to write a shortcut for this fixture.') }
++            } else {
++                $kept += $dir
++            }
++        }
++        $dirs = @($kept)
++        if (@($dirs).Count -eq 0) {
++            return [pscustomobject]@{
++                LoaderRoot = $LoaderRoot
++                Exe        = $exe
++                Shortcuts  = @()
++                Actions    = $actions
++            }
++        }
++    }
++
+     $shortcuts = @()
+     foreach ($dir in $dirs) {
+         $lnk = DgmPath (Resolve-DgmFullPath $dir) $GuiShortcutName
+diff --git a/vendor/mod-loader/pin.json b/vendor/mod-loader/pin.json
+index 4cc2b64..c0169f8 100644
+--- a/vendor/mod-loader/pin.json
++++ b/vendor/mod-loader/pin.json
+@@ -1,17 +1,17 @@
+ {
+-    "loaderRepo":  "DiscGolfMasters_ModLoader",
+-    "version":  "1.2.0",
+-    "sourcePath":  "loader/ModLoader.ps1",
+-    "sha256":  "e54f7b3b92a250c54be87afe0c25f959cf3e716d1914d1beb6e9bb97d6ba0bfa",
+-    "cliPath":  "tools/loader.ps1",
+-    "cliSha256":  "a108111f3a8a42c921e2f2aa5eb030648c6a61daf7e99214584daa35f0eb60c3",
+-    "guiPath":  "loader/ModManager/bin/Release/net8.0-windows/DiscGolfMastersModManager.exe",
+-    "guiSha256":  "a177f8261ec10db38144ea129b52315d01a12909a893f26919d63b8971691cb1",
+-    "guiFiles":  {
+-                     "DiscGolfMastersModManager.dll":  "65e0f06e26e88b2be04eb13676995cd8908d893160e5f8c46ace903ee7a68731",
+-                     "DiscGolfMastersModManager.deps.json":  "c7c678d337081ad8314f4ee70e01a58c52693cdc9ea50b6c828fa7f7bcfe31b5",
+-                     "DiscGolfMastersModManager.runtimeconfig.json":  "afdbca850f5be1b62c52f34d0b666bf6f514f8081dc82546128a3fa000279842"
+-                 },
+-    "pinnedAt":  "2026-12-14",
+-    "checkoutFile":  "loader-repo.txt"
++  "loaderRepo": "DiscGolfMasters_ModLoader",
++  "version": "1.2.1",
++  "sourcePath": "loader/ModLoader.ps1",
++  "sha256": "a39d87bee0ec379750be1e069185d6a15e2c590661b1d2961b3bf96d4fd5a8d7",
++  "cliPath": "tools/loader.ps1",
++  "cliSha256": "a108111f3a8a42c921e2f2aa5eb030648c6a61daf7e99214584daa35f0eb60c3",
++  "guiPath": "loader/ModManager/bin/Release/net8.0-windows/DiscGolfMastersModManager.exe",
++  "guiSha256": "a177f8261ec10db38144ea129b52315d01a12909a893f26919d63b8971691cb1",
++  "guiFiles": {
++    "DiscGolfMastersModManager.dll": "65e0f06e26e88b2be04eb13676995cd8908d893160e5f8c46ace903ee7a68731",
++    "DiscGolfMastersModManager.deps.json": "c7c678d337081ad8314f4ee70e01a58c52693cdc9ea50b6c828fa7f7bcfe31b5",
++    "DiscGolfMastersModManager.runtimeconfig.json": "afdbca850f5be1b62c52f34d0b666bf6f514f8081dc82546128a3fa000279842"
++  },
++  "pinnedAt": "2026-12-14",
++  "checkoutFile": "loader-repo.txt"
+ }
+-- 
+2.55.0.windows.3
+
+
+From 051347c73e212ad1f672e57d394900e0d758bfa1 Mon Sep 17 00:00:00 2001
+From: jdunne <jdunne525@hotmail.com>
+Date: Mon, 14 Dec 2026 05:02:26 -0600
+Subject: [PATCH 22/22] X0.(main).56 The pinned loader retires a dead shortcut
+ of the manager's earlier name
+
+_Branch:main
+---
+ vendor/mod-loader/ModLoader.ps1 | 31 ++++++++++++++++++++++++++++++-
+ vendor/mod-loader/pin.json      |  4 ++--
+ 2 files changed, 32 insertions(+), 3 deletions(-)
+
+diff --git a/vendor/mod-loader/ModLoader.ps1 b/vendor/mod-loader/ModLoader.ps1
+index 0244673..32baf6f 100644
+--- a/vendor/mod-loader/ModLoader.ps1
++++ b/vendor/mod-loader/ModLoader.ps1
+@@ -14,7 +14,7 @@
+ # that writes takes -DryRun. Windows PowerShell 5.1 is supported: the installed panel's tools and
+ # a player's plain "powershell" are 5.1, and a mod install run from a setup program runs there.
+ 
+-$LoaderToolVersion = '1.2.1'
++$LoaderToolVersion = '1.2.2'
+ 
+ # The first line of every doorstop_config.ini this loader writes. Ownership of the game folder's
+ # two files is decided on it, and on the markers below: an ini carrying neither is somebody
+@@ -1736,6 +1736,26 @@ function Get-DgmStrayShortcutPaths([string[]]$Dirs = @()) {
+     return $out
+ }
+ 
++# Shortcuts carrying the manager's earlier name that open nothing: Windows cannot read their target,
++# or the file they name is gone. That name is this loader's own, retired, so nothing installs it and
++# nothing maintains it; a shortcut of that name that still opens a manager file on disk belongs to
++# whichever loader put it down and is left to that loader. With nothing handed in it reads the folders
++# a manager shortcut can sit in on this machine; a caller can hand folders or the paths a registry
++# recorded, which is where a shortcut this loader wrote earlier is found.
++function Get-DgmDeadLegacyShortcutPaths([string[]]$Dirs = @(), [string[]]$Records = @()) {
++    $candidates = @(foreach ($dir in @($Dirs | Where-Object { $_ })) {
++        foreach ($name in @($LegacyGuiShortcutNames)) { (DgmPath $dir $name) }
++    }) + @(foreach ($path in @($Records | Where-Object { $_ })) { $path })
++    if (@($candidates | Where-Object { $_ }).Count -eq 0) { $candidates = @(Get-DgmManagerShortcutPaths) }
++    $out = @()
++    foreach ($lnk in @($candidates | Where-Object { $_ })) {
++        if (-not (@($LegacyGuiShortcutNames) -contains [IO.Path]::GetFileName($lnk))) { continue }
++        $target = Get-DgmShortcutTarget $lnk
++        if (-not $target -or -not (Test-Path -LiteralPath $target -PathType Leaf)) { $out += $lnk }
++    }
++    return $out
++}
++
+ # What a .lnk opens. '' when there is no such file or Windows cannot read it, which is read as 'not
+ # this loader's' by the callers below: a shortcut is only this loader's when it opens this loader's
+ # window.
+@@ -1941,6 +1961,15 @@ function Install-DgmLoaderGui {
+         foreach ($lnk in @(Get-DgmStrayShortcutPaths)) {
+             $actions += Remove-DgmManagerFile -Path $lnk -Action 'remove-stray-shortcut' -DryRun:$DryRun
+         }
++        # A shortcut this loader recorded under the old name is its own to clear even where that name
++        # is not read by folder - a setup program writes its own group, not this loader's.
++        $registryNow = Get-DgmModRegistry $LoaderRoot
++        $recorded = if ($registryNow -and $registryNow.Contains('guiShortcuts')) {
++            @(foreach ($p in @($registryNow['guiShortcuts'] | Where-Object { $_ })) { $p })
++        } else { @() }
++        foreach ($lnk in @(Get-DgmDeadLegacyShortcutPaths -Records (@(Get-DgmManagerShortcutPaths) + $recorded))) {
++            $actions += Remove-DgmManagerFile -Path $lnk -Action 'remove-old-shortcut' -DryRun:$DryRun
++        }
+     }
+ 
+     $dirs = @($ShortcutDirs | Where-Object { $_ })
+diff --git a/vendor/mod-loader/pin.json b/vendor/mod-loader/pin.json
+index c0169f8..9f060fe 100644
+--- a/vendor/mod-loader/pin.json
++++ b/vendor/mod-loader/pin.json
+@@ -1,8 +1,8 @@
+ {
+   "loaderRepo": "DiscGolfMasters_ModLoader",
+-  "version": "1.2.1",
++  "version": "1.2.2",
+   "sourcePath": "loader/ModLoader.ps1",
+-  "sha256": "a39d87bee0ec379750be1e069185d6a15e2c590661b1d2961b3bf96d4fd5a8d7",
++  "sha256": "030e287bb88527968c497a42fa263c823a0e8f74b9434e7f0c1bcc455ab830b2",
+   "cliPath": "tools/loader.ps1",
+   "cliSha256": "a108111f3a8a42c921e2f2aa5eb030648c6a61daf7e99214584daa35f0eb60c3",
+   "guiPath": "loader/ModManager/bin/Release/net8.0-windows/DiscGolfMastersModManager.exe",
 -- 
 2.55.0.windows.3
 
