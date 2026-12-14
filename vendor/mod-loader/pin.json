@@ -1,8 +1,8 @@
 {
   "loaderRepo": "DiscGolfMasters_ModLoader",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "sourcePath": "loader/ModLoader.ps1",
-  "sha256": "a39d87bee0ec379750be1e069185d6a15e2c590661b1d2961b3bf96d4fd5a8d7",
+  "sha256": "030e287bb88527968c497a42fa263c823a0e8f74b9434e7f0c1bcc455ab830b2",
   "cliPath": "tools/loader.ps1",
   "cliSha256": "a108111f3a8a42c921e2f2aa5eb030648c6a61daf7e99214584daa35f0eb60c3",
   "guiPath": "loader/ModManager/bin/Release/net8.0-windows/DiscGolfMastersModManager.exe",

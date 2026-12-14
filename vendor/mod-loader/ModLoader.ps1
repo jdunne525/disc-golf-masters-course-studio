@@ -14,7 +14,7 @@
 # that writes takes -DryRun. Windows PowerShell 5.1 is supported: the installed panel's tools and
 # a player's plain "powershell" are 5.1, and a mod install run from a setup program runs there.
 
-$LoaderToolVersion = '1.2.1'
+$LoaderToolVersion = '1.2.2'
 
 # The first line of every doorstop_config.ini this loader writes. Ownership of the game folder's
 # two files is decided on it, and on the markers below: an ini carrying neither is somebody
@@ -1736,6 +1736,26 @@ function Get-DgmStrayShortcutPaths([string[]]$Dirs = @()) {
     return $out
 }
 
+# Shortcuts carrying the manager's earlier name that open nothing: Windows cannot read their target,
+# or the file they name is gone. That name is this loader's own, retired, so nothing installs it and
+# nothing maintains it; a shortcut of that name that still opens a manager file on disk belongs to
+# whichever loader put it down and is left to that loader. With nothing handed in it reads the folders
+# a manager shortcut can sit in on this machine; a caller can hand folders or the paths a registry
+# recorded, which is where a shortcut this loader wrote earlier is found.
+function Get-DgmDeadLegacyShortcutPaths([string[]]$Dirs = @(), [string[]]$Records = @()) {
+    $candidates = @(foreach ($dir in @($Dirs | Where-Object { $_ })) {
+        foreach ($name in @($LegacyGuiShortcutNames)) { (DgmPath $dir $name) }
+    }) + @(foreach ($path in @($Records | Where-Object { $_ })) { $path })
+    if (@($candidates | Where-Object { $_ }).Count -eq 0) { $candidates = @(Get-DgmManagerShortcutPaths) }
+    $out = @()
+    foreach ($lnk in @($candidates | Where-Object { $_ })) {
+        if (-not (@($LegacyGuiShortcutNames) -contains [IO.Path]::GetFileName($lnk))) { continue }
+        $target = Get-DgmShortcutTarget $lnk
+        if (-not $target -or -not (Test-Path -LiteralPath $target -PathType Leaf)) { $out += $lnk }
+    }
+    return $out
+}
+
 # What a .lnk opens. '' when there is no such file or Windows cannot read it, which is read as 'not
 # this loader's' by the callers below: a shortcut is only this loader's when it opens this loader's
 # window.
@@ -1940,6 +1960,15 @@ function Install-DgmLoaderGui {
     if (-not (Test-DgmScratchPath $LoaderRoot)) {
         foreach ($lnk in @(Get-DgmStrayShortcutPaths)) {
             $actions += Remove-DgmManagerFile -Path $lnk -Action 'remove-stray-shortcut' -DryRun:$DryRun
+        }
+        # A shortcut this loader recorded under the old name is its own to clear even where that name
+        # is not read by folder - a setup program writes its own group, not this loader's.
+        $registryNow = Get-DgmModRegistry $LoaderRoot
+        $recorded = if ($registryNow -and $registryNow.Contains('guiShortcuts')) {
+            @(foreach ($p in @($registryNow['guiShortcuts'] | Where-Object { $_ })) { $p })
+        } else { @() }
+        foreach ($lnk in @(Get-DgmDeadLegacyShortcutPaths -Records (@(Get-DgmManagerShortcutPaths) + $recorded))) {
+            $actions += Remove-DgmManagerFile -Path $lnk -Action 'remove-old-shortcut' -DryRun:$DryRun
         }
     }
 
