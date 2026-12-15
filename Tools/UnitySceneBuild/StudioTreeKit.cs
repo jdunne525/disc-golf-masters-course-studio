@@ -461,7 +461,7 @@ public static class StudioTreeKit
         "        fixed4 t = tex2D(_BaseMap, i.uv);\n" +
         "        clip(t.a - 0.42);\n" +
         "        float ndl = max(dot(normalize(i.nrm), normalize(_SunDir.xyz)), 0.0);\n" +
-        "        float light = 0.38 + 0.72 * ndl;\n" +
+        "        float light = 0.5 + 0.6 * ndl;\n" +
         "        fixed3 base = t.rgb * i.col.rgb * _Tint.rgb * 0.9;\n" +
         "        fixed3 rgb = base * light + base * 0.06;\n" +
         "        return fixed4(rgb, 1.0);\n" +
@@ -519,6 +519,7 @@ public static class StudioTreeKit
     {
         public Mesh Bark;
         public Mesh Leaves;
+        public Mesh Mass;
         public bool Needles;
         public string Species;
         public string BarkFile;
@@ -528,27 +529,29 @@ public static class StudioTreeKit
     {
         string key = shape + "|" + variant;
         if (Protos.TryGetValue(key, out var proto)) return proto;
-        Buf bark, leaves;
+        Buf bark, leaves, mass;
         bool needles;
         if (shape == "conifer")
         {
             needles = true;
             var pair = Conifer(variant);
-            bark = pair[0]; leaves = pair[1];
+            bark = pair[0]; leaves = pair[1]; mass = pair[2];
         }
         else
         {
             needles = false;
             var pair = Broadleaf(variant, shape == "bush");
-            bark = pair[0]; leaves = pair[1];
+            bark = pair[0]; leaves = pair[1]; mass = pair[2];
         }
         Directory.CreateDirectory("Assets/ThunderHollow/Meshes/protos");
         string barkPath = "Assets/ThunderHollow/Meshes/protos/" + key.Replace("|", "-") + "-bark.mesh";
         string leafPath = "Assets/ThunderHollow/Meshes/protos/" + key.Replace("|", "-") + "-leaves.mesh";
+        string massPath = "Assets/ThunderHollow/Meshes/protos/" + key.Replace("|", "-") + "-mass.mesh";
         proto = new Proto
         {
             Bark = MeshAsset(bark, barkPath),
             Leaves = MeshAsset(leaves, leafPath),
+            Mass = MeshAsset(mass, massPath),
             Needles = needles,
             Species = needles ? "pine" : new[] { "oak", "ash", "aspen" }[variant % 3],
             BarkFile = needles ? "pine_color_1k.jpg" : (variant % 2 == 0 ? "oak_color_1k.jpg" : "birch_color_1k.jpg"),
@@ -564,6 +567,60 @@ public static class StudioTreeKit
         if (existing != null) UnityEngine.Object.DestroyImmediate(existing);
         AssetDatabase.CreateAsset(mesh, path);
         return mesh;
+    }
+
+    // Opaque leaf-textured mass inside the crown volume: the cards alone leave see-through
+    // gaps between clusters at close range, so every proto also carries a solid core that the
+    // leaf material samples, keeping canopies solid from every angle.
+    static void MassEllipsoid(Buf b, Vector3 center, Vector3 radii, Func<float> rnd)
+    {
+        // Per-face vertices so every facet samples its own atlas cell: the core reads as leaf
+        // texture rather than a smooth gradient balloon.
+        const int lat = 10, lon = 14;
+        for (int i = 0; i < lat; i++)
+        {
+            float phi0 = Mathf.PI * i / lat;
+            float phi1 = Mathf.PI * (i + 1) / lat;
+            for (int j = 0; j < lon; j++)
+            {
+                float th0 = 2 * Mathf.PI * j / lon;
+                float th1 = 2 * Mathf.PI * (j + 1) / lon;
+                Vector3 d00 = Dir(phi0, th0), d01 = Dir(phi0, th1);
+                Vector3 d11 = Dir(phi1, th1), d10 = Dir(phi1, th0);
+                AddFace(b, center, radii, d00, d01, d11, rnd);
+                AddFace(b, center, radii, d00, d11, d10, rnd);
+            }
+        }
+    }
+
+    static Vector3 Dir(float phi, float theta)
+    {
+        return new Vector3(Mathf.Sin(phi) * Mathf.Cos(theta), Mathf.Cos(phi), Mathf.Sin(phi) * Mathf.Sin(theta));
+    }
+
+    static void AddFace(Buf b, Vector3 center, Vector3 radii, Vector3 d0, Vector3 d1, Vector3 d2, Func<float> rnd)
+    {
+        int cell = (int)(rnd() * 16);
+        float u0 = (cell % 4) / 4f, v0 = (cell / 4) / 4f;
+        Vector3[] ds = { d0, d1, d2 };
+        // sample around each cell centre: the sprite's leaf mass sits there, so every facet passes
+        // the cutout instead of landing in a clipped gap or transparent margin
+        Vector2[] us =
+        {
+            new Vector2(u0 + 0.1f + 0.06f * rnd(), v0 + 0.1f + 0.06f * rnd()),
+            new Vector2(u0 + 0.1f + 0.06f * rnd(), v0 + 0.1f + 0.06f * rnd()),
+            new Vector2(u0 + 0.1f + 0.06f * rnd(), v0 + 0.1f + 0.06f * rnd()),
+        };
+        for (int k = 0; k < 3; k++)
+        {
+            float wob = 0.72f + 0.4f * rnd();
+            b.Pos.Add(center + new Vector3(ds[k].x * radii.x * wob, ds[k].y * radii.y * wob, ds[k].z * radii.z * wob));
+            b.Nor.Add(ds[k]);
+            b.Uv.Add(us[k]);
+            b.Col.Add(new Color(1f, 1f, 1f, 1f));
+        }
+        int start = b.Pos.Count - 3;
+        b.Idx.Add(start); b.Idx.Add(start + 1); b.Idx.Add(start + 2);
     }
 
     public static Buf[] Broadleaf(int variant, bool bush)
@@ -654,7 +711,7 @@ public static class StudioTreeKit
             Vector3 facing = (outv + new Vector3(rnd() - 0.5f, rnd() - 0.3f, rnd() - 0.5f) * 1.1f).normalized;
             Card(leaves, p, facing, s * (0.75f + rnd() * 0.5f), rnd() * Mathf.PI * 2f, normalAt(p, facing), shadeAt(p), (int)(rnd() * 4));
         };
-        int perTip = near ? 6 : 2;
+        int perTip = near ? 10 : 2;
         foreach (var t in tips)
         {
             for (int k = 0; k < perTip; k++)
@@ -662,7 +719,7 @@ public static class StudioTreeKit
                 place(t + new Vector3(rnd() - 0.5f, rnd() - 0.4f, rnd() - 0.5f) * (rx * 0.4f), size);
             }
         }
-        int shell = near ? 90 : 34;
+        int shell = near ? 160 : 34;
         for (int k = 0; k < shell; k++)
         {
             float u = rnd() * 2f - 1f, th = rnd() * Mathf.PI * 2f, rr = Mathf.Sqrt(1f - u * u);
@@ -673,7 +730,10 @@ public static class StudioTreeKit
                 crownC.z + Mathf.Sin(th) * rr * rx * lobe);
             place(p, size * 1.1f);
         }
-        return new[] { bark, leaves };
+        var mass = new Buf();
+        MassEllipsoid(mass, bush ? new Vector3(0f, 0.3f, 0f) : new Vector3(0f, 0.68f, 0f),
+            bush ? new Vector3(0.27f, 0.2f, 0.27f) : new Vector3(0.36f, 0.3f, 0.36f), rnd);
+        return new[] { bark, leaves, mass };
     }
 
     public static Buf[] Conifer(int variant)
@@ -709,7 +769,7 @@ public static class StudioTreeKit
                     Vector3 outv = new Vector3(p.x, 0f, p.z).normalized;
                     Vector3 facing = (Vector3.up + outv * (0.35f + rnd() * 0.3f) + new Vector3(rnd() - 0.5f, 0f, rnd() - 0.5f) * 0.5f).normalized;
                     float s = near
-                        ? Mathf.Max(0.12f, Mathf.Min(0.3f, L * 0.78f))
+                        ? Mathf.Max(0.18f, Mathf.Min(0.45f, L * 0.78f))
                         : Mathf.Max(0.1f, Mathf.Min(0.3f, L * 1.5f));
                     Vector3 radial = new Vector3(p.x / width, (p.y - 0.5f) * 0.6f, p.z / width);
                     Vector3 normal = radial.sqrMagnitude > 1e-6f
@@ -728,7 +788,9 @@ public static class StudioTreeKit
                 }
             }
         }
-        return new[] { bark, leaves };
+        var mass = new Buf();
+        MassEllipsoid(mass, new Vector3(0f, 0.6f, 0f), new Vector3(0.25f, 0.42f, 0.25f), rnd);
+        return new[] { bark, leaves, mass };
     }
 
     // ---- tint and variant selection (trees.ts / treeKit.ts) ----

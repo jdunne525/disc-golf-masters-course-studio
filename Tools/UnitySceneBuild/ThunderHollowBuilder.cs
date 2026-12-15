@@ -428,7 +428,8 @@ public static class ThunderHollowBuilder
             var lmf = leafGo.AddComponent<MeshFilter>();
             lmf.sharedMesh = proto.Leaves;
             var lmr = leafGo.AddComponent<MeshRenderer>();
-            lmr.sharedMaterial = StudioTreeKit.LeafMaterial(tint, proto.Species, proto.Needles, StudioSunDir());
+            var leafMat = StudioTreeKit.LeafMaterial(tint, proto.Species, proto.Needles, StudioSunDir());
+            lmr.sharedMaterial = leafMat;
             leafGo.transform.localScale = scale;
             index++;
         }
