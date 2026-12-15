@@ -123,6 +123,20 @@ public class AmenityEntry
 }
 
 [Serializable]
+public class HoleEntry
+{
+    public float x;
+    public float z;
+    public float yaw;
+}
+
+[Serializable]
+public class HolesJson
+{
+    public List<HoleEntry> holes = new List<HoleEntry>();
+}
+
+[Serializable]
 public class SceneryJson
 {
     public List<StructureEntry> structures = new List<StructureEntry>();
@@ -145,6 +159,7 @@ public static class ThunderHollowBuilder
             var treesJson = LoadJson<TreesJson>("Assets/Data/trees.json");
             var groundJson = LoadOptionalJson<GroundJson>("Assets/Data/ground.json");
             var sceneryJson = LoadOptionalJson<SceneryJson>("Assets/Data/scenery.json");
+            var holesJson = LoadOptionalJson<HolesJson>("Assets/Data/holes.json");
             Debug.Log($"ThunderHollow: terrain {terrainJson.sizeX}x{terrainJson.sizeZ}, {terrainJson.widthMeters}x{terrainJson.lengthMeters} m, {treesJson.trees.Count} trees, ground areas {(groundJson?.areas?.Count ?? 0)}, scenery {(sceneryJson?.structures?.Count ?? 0)} structures");
 
             EnsureFolders();
@@ -157,6 +172,7 @@ public static class ThunderHollowBuilder
                 BuildStructures(terrainJson, sceneryJson);
                 BuildAmenities(terrainJson, sceneryJson);
             }
+            if (holesJson != null) BuildTeeFurniture(terrainJson, holesJson);
             BuildLighting(terrainJson);
 
             EditorSceneManager.MarkSceneDirty(scene);
@@ -688,7 +704,7 @@ public static class ThunderHollowBuilder
             var wmf = wallGo.AddComponent<MeshFilter>(); wmf.sharedMesh = wallMesh;
             var wmr = wallGo.AddComponent<MeshRenderer>();
             var wallMat = GetFaceMaterial($"Assets/ThunderHollow/Materials/structure_{built}_wall.mat", $"ThunderHollowStructure{built}Wall", s.wallColor);
-            var wallTex = LoadDataTexture("bld-" + new[] { "board", "lap", "brick", "stone" }[built % 4] + ".jpg");
+            var wallTex = LoadDataTexture("bld-lap.jpg");
             if (wallTex != null) wallMat.SetTexture("_BaseMap", wallTex);
             wmr.sharedMaterial = wallMat;
             var roofGo = new GameObject("roof");
@@ -703,6 +719,30 @@ public static class ThunderHollowBuilder
         }
         AssetDatabase.SaveAssets();
         Debug.Log($"ThunderHollow: {built} structures placed (visual only, no colliders)");
+    }
+
+    // Studio's tee furniture: a white tee pad with the hole's blue number panel and a HOLE sign on
+    // a post, at every tee, turned down the fairway. Visual only, like the amenity marks.
+    static void BuildTeeFurniture(TerrainDataJson terrainJson, HolesJson holes)
+    {
+        var root = new GameObject("ThunderHollowTeeFurniture");
+        root.isStatic = true;
+        const float ft = 0.3048f;
+        for (int i = 0; i < holes.holes.Count; i++)
+        {
+            var h = holes.holes[i];
+            float baseY = SampleTerrainMeters(terrainJson, h.x, h.z);
+            var node = new GameObject($"tee_furniture_{i + 1}");
+            node.transform.parent = root.transform;
+            node.transform.position = new Vector3(h.x, baseY, h.z);
+            node.transform.rotation = Quaternion.Euler(0f, h.yaw, 0f);
+            node.isStatic = true;
+            AddProp(node, PrimitiveType.Cube, 2.2f * ft, 0.08f * ft, 3.2f * ft, "#f8fafc", new Vector3(0f, 0.04f * ft, 0f));
+            AddProp(node, PrimitiveType.Cube, 1.1f * ft, 0.09f * ft, 1.6f * ft, "#3b82f6", new Vector3(0f, 0.045f * ft, 0f));
+            AddProp(node, PrimitiveType.Cube, 0.1f * ft, 3f * ft, 0.1f * ft, "#52525b", new Vector3(1.9f * ft, 1.5f * ft, 0f));
+            AddProp(node, PrimitiveType.Cube, 2.2f * ft, 1f * ft, 0.08f * ft, "#ffffff", new Vector3(1.9f * ft, 2.6f * ft, 0f), $"tee-sign-{i + 1}.png");
+        }
+        Debug.Log($"ThunderHollow: {holes.holes.Count} tee pads and signs placed");
     }
 
     // Amenity marks at Studio's own prop sizes (three/courseModels' createAmenity, feet), as simple
@@ -1179,7 +1219,7 @@ public static class ThunderHollowBuilder
                         float lm = (96f * 0.2126f + 109f * 0.7152f + 48f * 0.0722f) / 255f;
                         float k = Mathf.Clamp(Mathf.Pow(lb / lm, 0.5f), 0.7f, 1.3f);
                         c = Color.Lerp(new Color(96f / 255f * k, 109f / 255f * k, 48f / 255f * k), c, 0.45f);
-                        c *= 1f + 0.05f * Mathf.Sin((yf + xf * 0.2f) / 4.5f) - 0.025f;
+                        c *= 1f + 0.09f * Mathf.Sin((yf + xf * 0.2f) / 4.5f) - 0.045f;
                     }
                     px[idx] = c;
                 }

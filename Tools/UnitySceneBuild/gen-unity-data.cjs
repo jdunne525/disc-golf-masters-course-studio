@@ -163,24 +163,13 @@ for (const item of (doc.items || [])) {
     z: Math.round(item.y * FT * 100) / 100,
     height: Math.round((item.height || 30) * FT * 100) / 100,
     radius: Math.round((item.radius || 10) * FT * 100) / 100,
-    color: toHex((() => {
-      // The look renders read as green thickets even where the document names an autumn mix, so
-      // the mix is blended halfway toward the map's own forest green before the tint steps.
-      const mixPick = (type === 'conifer' || type === 'evergreen')
+    color: (() => {
+      // Studio's own autumn mix, as named by the document's look3d treeMix; the tint steps are
+      // Studio's foliageTint and run in the builder, so no extra blend or tint happens here.
+      return (type === 'conifer' || type === 'evergreen')
         ? CONIFER_MIX[Math.floor(rand() * CONIFER_MIX.length)]
         : TREE_MIX[Math.floor(rand() * TREE_MIX.length)];
-      const fg = parseColor('#354a2c');
-      const mc = parseColor(mixPick);
-      const blended = {
-        r: mc.r * 0.35 + fg.r * 0.65, g: mc.g * 0.35 + fg.g * 0.65, b: mc.b * 0.35 + fg.b * 0.65,
-      };
-      const { h, s, l } = rgbToHsl(blended);
-      return hslToRgb({
-        h: h + (rand() - 0.5) * 0.03,
-        s: clamp(s * (0.85 + rand() * 0.3), 0.25, 0.6),
-        l: clamp(l * (0.85 + rand() * 0.25) + 0.02, 0.16, 0.36),
-      });
-    })()),
+    })(),
     type,
     rotY: Math.round((item.rotation || 0) * 10) / 10,
   });
@@ -286,6 +275,22 @@ for (const item of (doc.items || [])) {
 }
 fs.writeFileSync(path.join(OUT, 'scenery.json'), JSON.stringify({ structures, amenities }));
 console.log(`scenery.json: ${structures.length} structures, ${amenities.length} amenities`);
+
+// ---- Tee furniture inputs: Studio draws a tee pad and a HOLE sign at every tee ----
+const teeItems = (doc.items || []).filter(i => i.type === 'tee');
+const basketItems = (doc.items || []).filter(i => i.type === 'basket');
+const teeHoles = [];
+for (let i = 0; i < Math.min(teeItems.length, basketItems.length); i++) {
+  const t = teeItems[i], b = basketItems[i];
+  const dx = (b.x - t.x) * FT, dz = (b.y - t.y) * FT;
+  teeHoles.push({
+    x: Math.round(t.x * FT * 100) / 100,
+    z: Math.round(t.y * FT * 100) / 100,
+    yaw: Math.round(Math.atan2(dx, dz) * 180 / Math.PI * 10) / 10,
+  });
+}
+fs.writeFileSync(path.join(OUT, 'holes.json'), JSON.stringify({ holes: teeHoles }));
+console.log(`holes.json: ${teeHoles.length} tees`);
 
 // sanity: tee/basket heights for the world layout (informational)
 const holes = doc.holes || [];
