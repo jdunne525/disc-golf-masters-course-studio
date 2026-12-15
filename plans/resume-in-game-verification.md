@@ -23,12 +23,34 @@ the person running it says go.
   (`_sandbox/gl-reference.bmp`), launch logs (`player-*.log`), helper scripts
   (`shot2.ps1`, `input2.ps1`, `list-windows.ps1`), and `SESSION-NOTES.md`.
 
+## Attempt log 2026-12-14 ~23:00 (post-incident, before this plan)
+
+- The person's own vanilla launch booted clean and reached gameplay (InGameUI) and back:
+  Unity services are usable again on at least the vanilla path (`Player.log`, 23:00).
+- A modded launch then crashed every time with `ServicesInitializationException` (Cloud Save
+  uninitialized after `Boot step failed: IPlatformService`): with both plugins
+  (`player-resume1/2.log`), with CustomCourseLoader only (`player-resume3.log`), and with
+  doorstop + **zero plugins** (`player-resume4.log`). Vanilla wins the boot race, any BepInEx
+  load loses it while Unity's auth endpoint is still degraded - so the crash is Unity-side
+  timing, not a plugin and not the port work.
+- Consequence: in-game verification stays blocked until a modded launch boots. Do not keep
+  retrying launches while that holds; check once per day at most, and if vanilla boots but
+  modded still crashes, treat it as Unity-side and wait or raise it with them.
+- Side effects cleaned: two stale CourseEditor `server.js` node processes (Dec 10 and Dec 13)
+  were killed to free the plugin folder; the portal's own `core/server/dist/index.js` node
+  process was left alone. Mod install state restored to installed (doorstop pair +
+  TechDiscInput + CustomCourseLoader with Courses/Maps/CourseEditor).
+
 ## Phase 0 - precondition (no game launch yet)
 
-1. Unity status page green, or `services.unity3d.com` reachable from a phone.
+1. Unity status page green, or `services.unity3d.com` reachable from a phone - and note the
+   attempt log: reachability of those hosts is not a reliable signal; the real gate is below.
 2. Confirm no `Disc Golf Masters.exe` process and no `WerFault.exe` running.
 3. Confirm game folder still has no `winhttp.dll` / `doorstop_config.ini` (shipped state) unless
    Phase 2 is wanted.
+4. **Boot-stability gate:** one modded launch must reach the menu. If vanilla boots but the
+   modded launch dies with `ServicesInitializationException`, stop and wait - that combination
+   means Unity's auth endpoint is still degrading the modded boot race (see attempt log).
 
 ## Phase 1 - clean boot check (mods off)
 
