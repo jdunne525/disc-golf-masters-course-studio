@@ -364,7 +364,23 @@ public static class StudioTreeKit
         Directory.CreateDirectory("Assets/ThunderHollow/Textures");
         File.WriteAllBytes(path, tex.EncodeToPNG());
         UnityEngine.Object.DestroyImmediate(tex);
-        AssetDatabase.ImportAsset(path);
+        // The cutout atlases must keep their alpha all the way into the bundle: an importer that
+        // drops the alpha channel turns every leaf card into an opaque quad with a black
+        // background. Uncompressed for the atlases, alpha-aware compression for the rest.
+        var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (ti != null)
+        {
+            ti.alphaSource = TextureImporterAlphaSource.FromInput;
+            ti.alphaIsTransparency = true;
+            ti.textureCompression = path.Contains("atlas")
+                ? TextureImporterCompression.Uncompressed
+                : TextureImporterCompression.Compressed;
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+        }
+        else
+        {
+            AssetDatabase.ImportAsset(path);
+        }
         return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
     }
 

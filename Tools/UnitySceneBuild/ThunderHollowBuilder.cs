@@ -173,6 +173,7 @@ public static class ThunderHollowBuilder
                 BuildAmenities(terrainJson, sceneryJson);
             }
             if (holesJson != null) BuildTeeFurniture(terrainJson, holesJson);
+            if (groundJson != null && holesJson != null) BuildTufts(terrainJson, groundJson, holesJson);
             BuildLighting(terrainJson);
 
             EditorSceneManager.MarkSceneDirty(scene);
@@ -743,6 +744,203 @@ public static class ThunderHollowBuilder
             AddProp(node, PrimitiveType.Cube, 2.2f * ft, 1f * ft, 0.08f * ft, "#ffffff", new Vector3(1.9f * ft, 2.6f * ft, 0f), $"tee-sign-{i + 1}.png");
         }
         Debug.Log($"ThunderHollow: {holes.holes.Count} tee pads and signs placed");
+    }
+
+    // Studio's tufts: grass clumps and wildflowers in the lawn and the rough, none on fairways,
+    // greens, tees or paths. Studio's own ez models are converted to OBJ by Tools/GlbToObj.cjs
+    // (this project has no glTF importer), so the tufts are Studio's grass photo card and flower
+    // meshes scattered by Studio's own rules and merged into a few static meshes.
+    static void BuildTufts(TerrainDataJson t, GroundJson g, HolesJson holes)
+    {
+        var grassMesh = LoadMeshFromModel("Assets/Data/ez-obj/grass.obj");
+        if (grassMesh == null)
+        {
+            Debug.LogWarning("ThunderHollow: grass model missing; tufts skipped");
+            return;
+        }
+        var grassTex = ForceAlphaTexture("Assets/Data/ez-obj/grass-0.png");
+        var rnd = new System.Random(20261215);
+        const float ft = 0.3048f;
+        var grassSpots = new List<(Vector3 pos, float yaw, float scale)>();
+        var flowerSpots = new List<(Vector3 pos, float yaw, float scale)>();
+        int tries = 0;
+        while ((grassSpots.Count < 420 || flowerSpots.Count < 200) && tries < 90000)
+        {
+            tries++;
+            float x = (float)(rnd.NextDouble() * t.widthMeters);
+            float z = (float)(rnd.NextDouble() * t.lengthMeters);
+            float xf = x / ft, zf = z / ft;
+            string kind = AreaKindAt(g, xf, zf);
+            if (kind != "woods" && kind != "rough") continue;
+            if (NearLine(g, xf, zf)) continue;
+            if (NearTee(holes, x, z)) continue;
+            float drift = Noise2(x * 0.035f, z * 0.035f);
+            if (drift < 0.35f) continue;
+            bool rough = kind == "rough";
+            float s = rough ? 1.2f + (float)rnd.NextDouble() * 0.8f : 0.7f + (float)rnd.NextDouble() * 0.5f;
+            float yaw = (float)(rnd.NextDouble() * 6.2832f);
+            var pos = new Vector3(x, SampleTerrainMeters(t, x, z) - 0.05f, z);
+            grassSpots.Add((pos, yaw, s));
+            if (rough && flowerSpots.Count < 200 && rnd.NextDouble() < 0.5)
+            {
+                flowerSpots.Add((new Vector3(x, SampleTerrainMeters(t, x, z), z), yaw, 0.3f + (float)rnd.NextDouble() * 0.2f));
+            }
+        }
+
+        var root = new GameObject("ThunderHollowTufts");
+        root.isStatic = true;
+        AddTuftRenderer(root, "grass", MergeInstances(grassMesh, grassSpots), TuftMaterial(grassTex));
+        foreach (var color in new[] { "blue", "white", "yellow" })
+        {
+            var mesh = LoadMeshFromModel($"Assets/Data/ez-obj/flower_{color}.obj");
+            if (mesh == null) continue;
+            var tex = ForceAlphaTexture($"Assets/Data/ez-obj/flower_{color}-0.png");
+            var mat = GetFaceMaterial($"Assets/ThunderHollow/Materials/flower_{color}.mat", $"ThunderHollowFlower{color}", "#ffffff");
+            if (tex != null) mat.SetTexture("_BaseMap", tex);
+            AddTuftRenderer(root, $"flower_{color}", MergeInstances(mesh, flowerSpots), mat);
+        }
+        AssetDatabase.SaveAssets();
+        Debug.Log($"ThunderHollow: {grassSpots.Count} grass tufts and {flowerSpots.Count} flowers scattered");
+    }
+
+    static void AddTuftRenderer(GameObject root, string name, Mesh mesh, Material mat)
+    {
+        if (mesh == null || mesh.vertexCount == 0) return;
+        AssetDatabase.CreateAsset(mesh, $"Assets/ThunderHollow/Meshes/{name}.mesh");
+        var go = new GameObject(name);
+        go.transform.parent = root.transform;
+        go.isStatic = true;
+        go.AddComponent<MeshFilter>().sharedMesh = mesh;
+        go.AddComponent<MeshRenderer>().sharedMaterial = mat;
+    }
+
+    static Material TuftMaterial(Texture2D tex)
+    {
+        // The grass photo card clips like Studio's leaf cards: the same cutout shader keeps the
+        // transparent background out instead of drawing an opaque quad.
+        var shader = Shader.Find("ThunderHollow/LeafCutout");
+        var mat = new Material(shader);
+        mat.name = "ThunderHollowTuft";
+        if (tex != null) mat.SetTexture("_BaseMap", tex);
+        mat.SetColor("_Tint", new Color(0.85f, 0.95f, 0.8f));
+        mat.SetVector("_SunDir", StudioSunDir());
+        // Runtime materials do not survive the bundle path; the tuft material must be an asset.
+        AssetDatabase.CreateAsset(mat, "Assets/ThunderHollow/Materials/tuft.mat");
+        return mat;
+    }
+
+    static Mesh MergeInstances(Mesh src, List<(Vector3 pos, float yaw, float scale)> spots)
+    {
+        var sv = src.vertices;
+        var st = src.triangles;
+        var uv0 = new List<Vector2>(new Vector2[src.vertexCount]);
+        src.GetUVs(0, uv0);
+        var verts = new List<Vector3>(sv.Length * spots.Count);
+        var outUv = new List<Vector2>(uv0.Count * spots.Count);
+        var tris = new List<int>(st.Length * spots.Count);
+        foreach (var spot in spots)
+        {
+            int baseIdx = verts.Count;
+            var rot = Quaternion.Euler(0f, spot.yaw, 0f);
+            for (int i = 0; i < sv.Length; i++)
+            {
+                verts.Add(spot.pos + rot * (sv[i] * spot.scale));
+                outUv.Add(uv0[i]);
+            }
+            for (int i = 0; i < st.Length; i += 3)
+            {
+                tris.Add(baseIdx + st[i]);
+                tris.Add(baseIdx + st[i + 1]);
+                tris.Add(baseIdx + st[i + 2]);
+            }
+        }
+        var m = new Mesh { name = "tufts" };
+        m.vertices = verts.ToArray();
+        m.triangles = tris.ToArray();
+        m.SetUVs(0, outUv);
+        m.RecalculateBounds();
+        return m;
+    }
+
+    static Texture2D ForceAlphaTexture(string path)
+    {
+        var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (ti != null)
+        {
+            ti.alphaSource = TextureImporterAlphaSource.FromInput;
+            ti.alphaIsTransparency = true;
+            ti.textureCompression = TextureImporterCompression.Uncompressed;
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+        }
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+    }
+
+    static Mesh LoadMeshFromModel(string path)
+    {
+        var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+        if (go == null) return null;
+        foreach (var mf in go.GetComponentsInChildren<MeshFilter>())
+        {
+            if (mf.sharedMesh != null) return mf.sharedMesh;
+        }
+        return null;
+    }
+
+    static string AreaKindAt(GroundJson g, float xf, float zf)
+    {
+        if (g == null || g.areas == null) return null;
+        foreach (var a in g.areas)
+        {
+            if (a.points != null && a.points.Count >= 3 && PointInPoly(a.points, xf, zf)) return (a.kind ?? "").ToLowerInvariant();
+        }
+        return null;
+    }
+
+    static bool NearLine(GroundJson g, float xf, float zf)
+    {
+        if (g == null || g.lines == null) return false;
+        foreach (var l in g.lines)
+        {
+            if (l.points == null || l.points.Count < 2) continue;
+            float half = (l.widthFt > 0 ? l.widthFt : 4f) * 0.5f + 1.5f;
+            for (int i = 0; i + 1 < l.points.Count; i++)
+            {
+                var a = l.points[i];
+                var b = l.points[i + 1];
+                float dx = b.x - a.x, dy = b.y - a.y;
+                float len2 = dx * dx + dy * dy;
+                if (len2 < 0.0001f) continue;
+                float u = Mathf.Clamp01(((xf - a.x) * dx + (zf - a.y) * dy) / len2);
+                float px = a.x + dx * u - xf, py = a.y + dy * u - zf;
+                if (px * px + py * py < half * half) return true;
+            }
+        }
+        return false;
+    }
+
+    static bool NearTee(HolesJson holes, float x, float z)
+    {
+        foreach (var h in holes.holes)
+        {
+            float dx = h.x - x, dz = h.z - z;
+            if (dx * dx + dz * dz < 12.25f) return true;
+        }
+        return false;
+    }
+
+    static bool PointInPoly(List<Point2> pts, float x, float y)
+    {
+        bool inside = false;
+        int n = pts.Count;
+        for (int i = 0, j = n - 1; i < n; j = i++)
+        {
+            if ((pts[i].y > y) != (pts[j].y > y) &&
+                x < (pts[j].x - pts[i].x) * (y - pts[i].y) / (pts[j].y - pts[i].y) + pts[i].x)
+            {
+                inside = !inside;
+            }
+        }
+        return inside;
     }
 
     // Amenity marks at Studio's own prop sizes (three/courseModels' createAmenity, feet), as simple
