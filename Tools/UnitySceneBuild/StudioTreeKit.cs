@@ -384,11 +384,12 @@ public static class StudioTreeKit
         return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
     }
 
-    public static Texture2D LeafAtlasAsset()
+    public static Texture2D LeafAtlasAsset(string species)
     {
-        string path = "Assets/ThunderHollow/Textures/leaf-atlas-studio.png";
-        var existing = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
-        return existing != null ? existing : SaveTextureAsset(LeafAtlas(), path);
+        // ez-tree's own species leaf atlases, as-is, composited onto the card grid so the
+        // existing cell UVs land on real leaf sprites with their alpha intact.
+        var t = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Data/leaf-atlas-" + species + ".png");
+        return t != null ? t : NeedleAtlasAsset();
     }
 
     public static Texture2D NeedleAtlasAsset()
@@ -460,28 +461,29 @@ public static class StudioTreeKit
 
     static readonly Dictionary<string, Material> LeafMats = new Dictionary<string, Material>();
 
-    public static Material LeafMaterial(Color tint, bool needles, Vector3 sunDir)
+    public static Material LeafMaterial(Color tint, string species, bool needles, Vector3 sunDir)
     {
-        string key = tint.r.ToString("F3") + "_" + tint.g.ToString("F3") + "_" + tint.b.ToString("F3") + (needles ? "_n" : "");
+        string key = tint.r.ToString("F3") + "_" + tint.g.ToString("F3") + "_" + tint.b.ToString("F3") + "_" + species + (needles ? "_n" : "");
         if (LeafMats.TryGetValue(key, out var mat)) return mat;
         mat = new Material(LeafShader()) { name = "ThunderHollowLeaf_" + key };
         mat.SetColor("_Tint", tint);
         mat.SetVector("_SunDir", new Vector4(sunDir.x, sunDir.y, sunDir.z, 0f));
-        mat.SetTexture("_BaseMap", needles ? NeedleAtlasAsset() : LeafAtlasAsset());
+        mat.SetTexture("_BaseMap", needles ? NeedleAtlasAsset() : LeafAtlasAsset(species));
         LeafMats[key] = mat;
         return mat;
     }
 
     static readonly Dictionary<string, Material> BarkMats = new Dictionary<string, Material>();
 
-    public static Material BarkMaterial()
+    public static Material BarkMaterial(string barkFile)
     {
-        if (BarkMats.TryGetValue("bark", out var mat)) return mat;
-        mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ThunderHollowBark" };
+        if (BarkMats.TryGetValue(barkFile, out var mat)) return mat;
+        mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ThunderHollowBark_" + barkFile };
         mat.SetColor("_BaseColor", new Color(0.72f, 0.70f, 0.66f));
         mat.SetFloat("_Smoothness", 0.05f);
-        mat.SetTexture("_BaseMap", BarkAsset());
-        BarkMats["bark"] = mat;
+        var tex = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Data/bark-" + barkFile);
+        mat.SetTexture("_BaseMap", tex != null ? tex : BarkAsset());
+        BarkMats[barkFile] = mat;
         return mat;
     }
 
@@ -494,6 +496,8 @@ public static class StudioTreeKit
         public Mesh Bark;
         public Mesh Leaves;
         public bool Needles;
+        public string Species;
+        public string BarkFile;
     }
 
     public static Proto GetProto(string shape, int variant)
@@ -522,6 +526,8 @@ public static class StudioTreeKit
             Bark = MeshAsset(bark, barkPath),
             Leaves = MeshAsset(leaves, leafPath),
             Needles = needles,
+            Species = needles ? "pine" : new[] { "oak", "ash", "aspen" }[variant % 3],
+            BarkFile = needles ? "pine_color_1k.jpg" : (variant % 2 == 0 ? "oak_color_1k.jpg" : "birch_color_1k.jpg"),
         };
         Protos[key] = proto;
         return proto;

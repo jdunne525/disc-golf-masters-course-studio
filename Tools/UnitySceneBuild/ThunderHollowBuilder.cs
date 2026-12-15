@@ -418,7 +418,7 @@ public static class ThunderHollowBuilder
             var bmf = barkGo.AddComponent<MeshFilter>();
             bmf.sharedMesh = proto.Bark;
             var bmr = barkGo.AddComponent<MeshRenderer>();
-            bmr.sharedMaterial = StudioTreeKit.BarkMaterial();
+            bmr.sharedMaterial = StudioTreeKit.BarkMaterial(proto.BarkFile);
             barkGo.transform.localScale = scale;
 
             var leafGo = new GameObject("leaves");
@@ -428,7 +428,7 @@ public static class ThunderHollowBuilder
             var lmf = leafGo.AddComponent<MeshFilter>();
             lmf.sharedMesh = proto.Leaves;
             var lmr = leafGo.AddComponent<MeshRenderer>();
-            lmr.sharedMaterial = StudioTreeKit.LeafMaterial(tint, proto.Needles, StudioSunDir());
+            lmr.sharedMaterial = StudioTreeKit.LeafMaterial(tint, proto.Species, proto.Needles, StudioSunDir());
             leafGo.transform.localScale = scale;
             index++;
         }
