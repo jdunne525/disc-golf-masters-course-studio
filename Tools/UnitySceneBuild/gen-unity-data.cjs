@@ -1,6 +1,13 @@
 // Generates Unity-ready data from the GlideLine "Thunder Hollow" course document:
-//   Assets/Data/terrain.json  - 257x257 heightmap (metres), size, height range
-//   Assets/Data/trees.json    - tree list (metres, colours, type, rotation)
+//   Assets/Data/terrain.json   - 257x257 heightmap (metres), size, height range
+//   Assets/Data/trees.json     - tree list (metres, Studio-tinted colours, type, rotation)
+//   Assets/Data/ground.json    - ground-bake inputs: plan bounds, area polygons with the colours
+//                                Studio fills them with, path/road lines, and the document's
+//                                painted ground squares (one texel per painted square, as Studio)
+//   Assets/Data/scenery.json   - structure footprints (metres, wall/roof colours, heights) and
+//                                amenity marks, for the scenery pass
+//   Assets/Data/background.jpg - the document's embedded site photo, decoded (Studio drapes it on
+//                                the terrain; the Unity bake samples it as the ground albedo)
 // Coordinate mapping: GlideLine x (east, ft) -> Unity x (m); GlideLine y (south, ft) -> Unity z (m).
 const fs = require('fs');
 const path = require('path');
@@ -15,6 +22,7 @@ const grid = doc.gridSize; // 13 ft
 const canvasW = doc.canvas.width;   // 2002 ft
 const canvasH = doc.canvas.height;  // 1794 ft
 const heights = doc.terrainHeights || {};
+const style = doc.style || {};
 
 // Collect grid extents
 let xs = [], ys = [];
@@ -32,7 +40,6 @@ function sampleFt(xf, yf) {
   const gy = Math.min(Math.max((yf - minY) / grid, 0), (maxY - minY) / grid);
   const x0 = minX + Math.floor(gx) * grid;
   const y0 = minY + Math.floor(gy) * grid;
-  const fx = Math.min(1, gx * grid / grid - Math.floor(gx)); // fractional in cells
   const tx = gx - Math.floor(gx);
   const ty = gy - Math.floor(gy);
   const cell = (x, y) => {
@@ -75,33 +82,177 @@ const terrain = {
 };
 fs.mkdirSync(OUT, { recursive: true });
 fs.writeFileSync(path.join(OUT, 'terrain.json'), JSON.stringify(terrain));
-console.log(`terrain.json: ${N}x${N}, ${(terrain.widthMeters)} x ${terrain.lengthMeters} m, heights ${terrain.minHeightMeters}..${terrain.maxHeightMeters} m`);
+console.log(`terrain.json: ${N}x${N}, ${terrain.widthMeters} x ${terrain.lengthMeters} m, heights ${terrain.minHeightMeters}..${terrain.maxHeightMeters} m`);
 
 // ---- Trees ----
+// Studio's leaf tint (three/trees' foliageTint): the map colour lifted to a real crown's lightness,
+// varied a little per tree from a seed over the item id, so the Unity canopy reads like Studio's
+// crowns instead of the raw dark map colour.
 function parseColor(hex) {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
   if (!m) return { r: 0.29, g: 0.48, b: 0.23 };
   const n = parseInt(m[1], 16);
   return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255 };
 }
+const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+function rgbToHsl({ r, g, b }) {
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  let h = 0, s = 0;
+  const l = (max + min) / 2;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h /= 6;
+  }
+  return { h, s, l };
+}
+function hslToRgb({ h, s, l }) {
+  if (s === 0) return { r: l, g: l, b: l };
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const f = (t) => {
+    t = ((t % 1) + 1) % 1;
+    if (t < 1 / 6) return p + (q - p) * 6 * t;
+    if (t < 1 / 2) return q;
+    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+    return p;
+  };
+  return { r: f(h + 1 / 3), g: f(h), b: f(h - 1 / 3) };
+}
+const toHex = ({ r, g, b }) => '#' + [r, g, b].map((v) => Math.round(clamp(v, 0, 1) * 255).toString(16).padStart(2, '0')).join('');
+
+function foliageTint(color, rand) {
+  const { h, s, l } = rgbToHsl(parseColor(color));
+  return hslToRgb({
+    h: h + (rand() - 0.5) * 0.04,
+    s: clamp(s * (0.9 + rand() * 0.25), 0.22, 0.62),
+    l: clamp(l * 1.3 + 0.07 + (rand() - 0.5) * 0.08, 0.2, 0.5),
+  });
+}
+
 const trees = [];
 const typeCounts = {};
 for (const item of (doc.items || [])) {
   if (item.type !== 'tree') continue;
   const type = String(item.treeType || 'deciduous').toLowerCase();
   typeCounts[type] = (typeCounts[type] || 0) + 1;
+  // Studio's per-tree seed over the item id (three/trees' create3dTree)
+  const seed = [...String(item.id || '')].reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) >>> 0, 7);
+  const rand = (i) => {
+    const x = Math.sin(seed * 0.0001 + i * 12.9898) * 43758.5453;
+    return x - Math.floor(x);
+  };
   trees.push({
     x: Math.round(item.x * FT * 100) / 100,
     z: Math.round(item.y * FT * 100) / 100,
     height: Math.round((item.height || 30) * FT * 100) / 100,
     radius: Math.round((item.radius || 10) * FT * 100) / 100,
-    color: item.color || '#4a7a3a',
+    color: toHex(foliageTint(item.color || '#4a7a3a', rand)),
     type,
     rotY: Math.round((item.rotation || 0) * 10) / 10,
   });
 }
 fs.writeFileSync(path.join(OUT, 'trees.json'), JSON.stringify({ trees }));
 console.log(`trees.json: ${trees.length} trees, types ${JSON.stringify(typeCounts)}`);
+
+// ---- Ground bake inputs ----
+// Area colours: Studio's per-kind defaults (constants' AREA_KINDS) with the course style's own
+// colours over the kinds it names. Fill alphas are Studio's own, so the bake reads like the studio.
+const AREA_DEFAULTS = {
+  ob:        { color: '#ef4444', fill: 0.22 },
+  hazard:    { color: '#eab308', fill: 0.2 },
+  casual:    { color: '#3b82f6', fill: 0.2 },
+  water:     { color: '#2b8fd6', fill: 0.55 },
+  fairway:   { color: '#8fd16a', fill: 0.35 },
+  green:     { color: '#b7ec8a', fill: 0.4 },
+  woods:     { color: '#2f5d34', fill: 0.45 },
+  rough:     { color: '#a8a35a', fill: 0.3 },
+  nogo:      { color: '#7c3aed', fill: 0.22 },
+  parking:   { color: '#6b7280', fill: 0.5 },
+  building:  { color: '#a8a29e', fill: 0.7 },
+  field:     { color: '#6aa84f', fill: 0.5 },
+  sand:      { color: '#d9c48f', fill: 0.5 },
+  rock:      { color: '#9a948a', fill: 0.6 },
+};
+const STYLE_AREA = { fairway: style.fairway, rough: style.rough, ob: style.ob, hazard: style.hazard, water: style.water };
+const LINE_DEFAULTS = {
+  path:   { color: style.path || '#c8a06a', width: 5 },
+  road:   { color: '#6b7280', width: 22 },
+  stream: { color: '#2b8fd6', width: 6 },
+  // walk lines have no width in Studio (a dashed map line); the bake skips them
+};
+const pt = (p) => ({ x: p.x, y: p.y });
+const areas = [];
+const lines = [];
+for (const item of (doc.items || [])) {
+  if (item.type === 'area' && Array.isArray(item.points) && item.points.length >= 3) {
+    const def = AREA_DEFAULTS[item.kind] || { color: '#888888', fill: 0.3 };
+    const color = STYLE_AREA[item.kind] || def.color;
+    areas.push({ kind: item.kind, color, alpha: def.fill, points: item.points.map(pt) });
+  } else if (item.type === 'line' && Array.isArray(item.points) && item.points.length >= 2) {
+    const def = LINE_DEFAULTS[item.kind];
+    if (!def) continue;
+    const width = item.width ?? def.width;
+    if (width <= 0) continue;
+    lines.push({ kind: item.kind, color: def.color, widthFt: width, points: item.points.map(pt) });
+  }
+}
+// Painted ground squares: one texel per painted square, as Studio's ground paint. The document's
+// groundPaint is a map of "<grid x>,<grid y>" keys; values may be a colour or { color }.
+const paint = [];
+const gp = doc.groundPaint || {};
+for (const [key, value] of Object.entries(gp)) {
+  const [x, y] = key.split(',').map(Number);
+  const color = typeof value === 'string' ? value : value && value.color;
+  if (Number.isFinite(x) && Number.isFinite(y) && color) paint.push({ x, y, sizeFt: grid, color });
+}
+// ---- Background photo ----
+let hasPhoto = false;
+if (typeof doc.background === 'string' && doc.background.startsWith('data:image/jpeg;base64,')) {
+  fs.writeFileSync(path.join(OUT, 'background.jpg'), Buffer.from(doc.background.slice('data:image/jpeg;base64,'.length), 'base64'));
+  hasPhoto = true;
+  console.log(`background.jpg: ${fs.statSync(path.join(OUT, 'background.jpg')).size} bytes`);
+}
+
+const ground = {
+  minXFt: minX, minYFt: minY, maxXFt: maxX, maxYFt: maxY,
+  canvasWft: canvasW, canvasHft: canvasH,
+  photo: hasPhoto,
+  areas, lines, paint,
+};
+fs.writeFileSync(path.join(OUT, 'ground.json'), JSON.stringify(ground));
+console.log(`ground.json: ${areas.length} areas, ${lines.length} lines, ${paint.length} painted squares`);
+
+// ---- Scenery ----
+// Structures carry their footprint, height and Studio's wall/roof colours; amenities are marks with
+// Studio's own prop sizes (three/courseModels' createAmenity, feet). Visual only: the document
+// implies no colliders for them, and none are built.
+const structures = [];
+const amenities = [];
+for (const item of (doc.items || [])) {
+  if (item.type === 'structure' && Array.isArray(item.points) && item.points.length >= 3) {
+    structures.push({
+      kind: item.kind || 'building',
+      roof: item.roof || 'flat',
+      heightM: Math.round((item.height || 10) * FT * 100) / 100,
+      roofColor: item.roofColor || '#57534e',
+      wallColor: item.wallColor || '#d6d3d1',
+      points: item.points.map((p) => ({ x: Math.round(p.x * FT * 100) / 100, z: Math.round(p.y * FT * 100) / 100 })),
+    });
+  } else if (item.type === 'amenity') {
+    amenities.push({
+      kind: item.kind || 'sign',
+      x: Math.round(item.x * FT * 100) / 100,
+      z: Math.round(item.y * FT * 100) / 100,
+      rotY: Math.round((item.rotation || 0) * 10) / 10,
+    });
+  }
+}
+fs.writeFileSync(path.join(OUT, 'scenery.json'), JSON.stringify({ structures, amenities }));
+console.log(`scenery.json: ${structures.length} structures, ${amenities.length} amenities`);
 
 // sanity: tee/basket heights for the world layout (informational)
 const holes = doc.holes || [];

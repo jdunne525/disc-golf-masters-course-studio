@@ -90,7 +90,19 @@ When the GlideLine ground and its trees should be the played world instead of th
 
 Validate a converted course against its GlideLine document with `Tools/VerifyGlideLineHoles.cjs <courseDocument.json> <installedCourse.json> [trees.json] [--log <bepInExLog>]`: it recomputes every hole's tee, basket, height and length from the document (bilinear over the plan grid the way Studio's terrainGrid does) and compares them against the package and, with `--log`, against the loader's own per-hole placement lines from a game load. `Tools/RenderGlideLineTopDown.cjs <courseDocument.json> <out.bmp>` draws the document top-down - terrain shading, trees, every tee and basket - as the reference picture for checking placement by eye.
 
-The scene builder and the data extractor live in `Tools/UnitySceneBuild/`: `node Tools/UnitySceneBuild/gen-unity-data.cjs <course-document.json> <unity-project>/Assets/Data` writes `terrain.json` and `trees.json` in metres; copy `ThunderHollowBuilder.cs` into the project's `Assets/Editor/` and run `ThunderHollowBuilder.Run` in batch mode with the editor version the player ships.
+The scene builder and the data extractor live in `Tools/UnitySceneBuild/`: `node Tools/UnitySceneBuild/gen-unity-data.cjs <course-document.json> <unity-project>/Assets/Data` writes `terrain.json` and `trees.json` in metres, plus the visual-route inputs below; copy `ThunderHollowBuilder.cs` into the project's `Assets/Editor/` and run `ThunderHollowBuilder.Run` in batch mode with the editor version the player ships.
+
+### The visual route: matching the Studio look
+
+The scene can carry the Studio course's own look instead of procedural stand-ins (`plans/visual-quality-port.md`). `gen-unity-data.cjs` additionally writes `ground.json` (the area polygons with Studio's own colours and fill alphas, path/road ribbons at Studio widths, and the document's painted ground squares), `scenery.json` (structure footprints with wall/roof colours and heights, amenity marks), `background.jpg` (the document's embedded site photo, decoded), and Studio-tinted tree colours: each tree's map colour lifted the way Studio lifts it (`foliageTint`, seeded over the item id), so crowns read like Studio's instead of the raw dark map colour. `ThunderHollowBuilder.cs` then:
+
+- bakes the site photo, area fills, path/road ribbons, painted squares and a computed hillshade into one `TerrainLayer` albedo covering the whole map, on the same grid the heightmap uses, so paint lands on the texels the trees and holes sit on;
+- places the document's structures as skirted wall + roof meshes and the amenity marks as small props at Studio's prop sizes, visual only with no colliders, because the document implies none and scenery must never intersect a verified hole line;
+- wraps the map in a photographed sky dome (Studio's midday puresky picture, extended below its horizon with a haze band) under a strong warm sun, with the procedural skybox kept behind it as a fallback; this removes the pale-void look at the map edges.
+
+Placement, colliders and the ground mesh are untouched by any of it: the visual route changes looks only, and `Tools/VerifyGlideLineHoles.cjs` must keep passing unchanged.
+
+Licence position: GlideLine Studio is AGPL-3.0 and its public-asset notices travel with any copied asset. Assets pulled from the Studio repo (and the course document's own site photo) into a Unity project are derivative work for local play-testing only; the visual port's decision D1 keeps Studio-derived assets out of release archives until the person signs off. The Unity project and its bundle stay under the ignored `_sandbox`, so nothing derived enters the source tree, the converter fixtures or a package.
 
 Procedural foliage from a standalone editor is a placeholder, not the source game's trees; verify trees, ground contact and every hole in game before sharing.
 

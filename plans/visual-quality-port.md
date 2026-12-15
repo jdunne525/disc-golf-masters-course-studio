@@ -98,3 +98,40 @@ edges that made the old tee view read as broken.
 - Memory: the machine has shown native OOM crashes under load (`UnityPlayer.dll`, `strata`); keep
   bundle and scene under the sizes proven this session and avoid holding editor + game + heavy
   processes at once.
+## Status of this implementation (attempt 1)
+
+- **M0 spike and sign-off.** The route-1 headless spike was not run: the Studio repo has no installed
+  dependencies or browser on this machine, and the memory constraint rules out holding the Unity editor
+  plus a browser pipeline at once. The plan's own fallback therefore applies: route 3 for every type
+  (Studio tint and grain over the verified procedural geometry). D1 was decided without a person:
+  Studio-derived assets are not shipped in a release archive (local play-testing only); the position is
+  recorded in `docs/PORTING_GUIDE.md`.
+- **M1 ground.** Implemented, but baked in the Unity builder rather than in Node: plain Node has no JPEG
+  decoder for the document's embedded site photo, so `gen-unity-data.cjs` decodes it to `background.jpg`
+  and passes the area/line/paint inputs, and `ThunderHollowBuilder` bakes photo + area fills + path/road
+  ribbons + painted squares + computed hillshade into one 1024² albedo layer (the plan's 512² was raised
+  to 1024 so the photo stays readable; the bundle stays 3.3 MB). The document's `groundPaint` is empty,
+  so the paint path is implemented but unused here. `Tools/RenderGlideLineTopDown.cjs` now paints the
+  same ground colours as the reference picture; the Unity top-down probe render matches the document's
+  orientation (river west/left, clubhouse east, fields south).
+- **M2 foliage.** Route 3: Studio's `foliageTint` per tree (seeded over the item id), canopy grain noise
+  as a base map, UV-mapped trunk/dome/cone meshes. Colliders unchanged; `VerifyGlideLineHoles` still
+  reports every tree within 0.007 m of the document.
+- **M3 cover.** Bushes keep their verified geometry with the Studio tint; ingesting `public/ez/grass.glb`
+  was deferred (it needs a glTF reader in the builder; the plan allows the route-1/3 underbrush
+  equivalent instead).
+- **M4 scenery.** The document's 4 structures as skirted wall + flat/pyramid roof meshes in the document's
+  wall/roof colours, and its 4 amenity marks as small props at Studio's prop sizes. Visual only, no
+  colliders, nothing intersecting a hole line.
+- **M5 sky/light.** Photographed sky dome (Studio's midday puresky picture, extended below its horizon
+  with a haze band) under a strong warm sun, ambient matched to Studio's sky average; the procedural
+  skybox stays behind it as a fallback. The pale void at the map edges is gone in the probe renders.
+- **M6 verification.** Offline passes only: Unity 6000.3.27f1 batch build (bundle 3337 KB),
+  `ConvertUnitySceneBundle.ps1` + `ConvertCourseLayoutJson.ps1` into a disposable folder,
+  `ValidateCoursePackage.ps1` passed, `VerifyGlideLineHoles.cjs` passed for all 18 holes and 1122 trees,
+  `TestCourseConverters.ps1` passed its 8 scenarios. In-game verification (per-hole side-by-side, throw
+  interception) was not run: the project guide leaves in-game checks to the user's consolidated pass, and
+  the current game root carries no BepInEx install to update.
+- **M7 ship hygiene.** Attribution and licence notes in `docs/PORTING_GUIDE.md`; nothing Studio-derived is
+  committed (the Unity project and its bundle stay under the ignored `_sandbox`); committed with the
+  repo's hook prefix.

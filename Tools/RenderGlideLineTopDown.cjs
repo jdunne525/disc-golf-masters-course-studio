@@ -1,7 +1,9 @@
 // Renders the GlideLine document top-down as a BMP so a human (or a screenshot comparison) can check
-// hole placement against the plan: terrain shaded by height, trees as dots, every hole's tee and
-// basket marked in the active layout's colours. This is the reference picture for validating the
-// ported course hole by hole.
+// hole placement against the plan: terrain shaded by height, the ground's own colours over it (area
+// fills in Studio's colours and alphas, path/road ribbons, painted squares, hillshade), trees as
+// dots, every hole's tee and basket marked in the active layout's colours. This is the reference
+// picture for validating the ported course hole by hole, and for comparing the Unity ground bake
+// (Tools/UnitySceneBuild) against the document before spending a game cycle.
 //
 // Usage: node Tools/RenderGlideLineTopDown.cjs <courseDocument.json> <out.bmp> [scale]
 const fs = require('fs');
@@ -54,6 +56,96 @@ for (let py = 0; py < hPx; py++) {
     px[o] = Math.round(40 + t * 120);          // B
     px[o + 1] = Math.round(70 + t * 110);      // G
     px[o + 2] = Math.round(50 + t * 120);      // R
+  }
+}
+
+// ---- ground colours, the same inputs and colours the Unity bake uses ----
+const AREA_DEFAULTS = {
+  ob: { color: '#ef4444', fill: 0.22 }, hazard: { color: '#eab308', fill: 0.2 },
+  casual: { color: '#3b82f6', fill: 0.2 }, water: { color: '#2b8fd6', fill: 0.55 },
+  fairway: { color: '#8fd16a', fill: 0.35 }, green: { color: '#b7ec8a', fill: 0.4 },
+  woods: { color: '#2f5d34', fill: 0.45 }, rough: { color: '#a8a35a', fill: 0.3 },
+  nogo: { color: '#7c3aed', fill: 0.22 }, parking: { color: '#6b7280', fill: 0.5 },
+  building: { color: '#a8a29e', fill: 0.7 }, field: { color: '#6aa84f', fill: 0.5 },
+  sand: { color: '#d9c48f', fill: 0.5 }, rock: { color: '#9a948a', fill: 0.6 },
+};
+const style = doc.style || {};
+const STYLE_AREA = { fairway: style.fairway, rough: style.rough, ob: style.ob, hazard: style.hazard, water: style.water };
+const LINE_DEFAULTS = { path: { color: style.path || '#c8a06a', width: 5 }, road: { color: '#6b7280', width: 22 }, stream: { color: '#2b8fd6', width: 6 } };
+const areaOrder = (k) => ({ rough: 0, woods: 1, nogo: 2, parking: 3, water: 4, green: 5, fairway: 6, ob: 7, hazard: 8 }[k] ?? 9);
+const parseHex = (hex) => { const n = parseInt(String(hex).replace('#', ''), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+function blend(x, y, rgb, alpha) {
+  if (x < 0 || y < 0 || x >= wPx || y >= hPx) return;
+  const o = (y * wPx + x) * 3;
+  for (let c = 0; c < 3; c++) px[o + c] = Math.round(px[o + c] * (1 - alpha) + rgb[c] * alpha);
+}
+function fillPolygon(points, rgb, alpha) {
+  let rowMin = Infinity, rowMax = -Infinity;
+  for (const [xf, yf] of points) {
+    const [, py] = toPx(xf, yf);
+    rowMin = Math.min(rowMin, py); rowMax = Math.max(rowMax, py);
+  }
+  rowMin = Math.max(0, rowMin); rowMax = Math.min(hPx - 1, rowMax);
+  for (let py = rowMin; py <= rowMax; py++) {
+    const yf = minY + py / ppf;
+    const xs = [];
+    for (let k = 0; k < points.length; k++) {
+      const a = points[k], b = points[(k + 1) % points.length];
+      if ((a[1] <= yf && b[1] > yf) || (b[1] <= yf && a[1] > yf)) xs.push(a[0] + (yf - a[1]) / (b[1] - a[1]) * (b[0] - a[0]));
+    }
+    if (xs.length < 2) continue;
+    xs.sort((p, q) => p - q);
+    for (let s = 0; s + 1 < xs.length; s += 2) {
+      const x0 = Math.max(0, Math.floor(toPx(xs[s], 0)[0]));
+      const x1 = Math.min(wPx - 1, Math.ceil(toPx(xs[s + 1], 0)[0]));
+      for (let x = x0; x <= x1; x++) blend(x, py, rgb, alpha);
+    }
+  }
+}
+function stampSegment(a, b, rgb, rPx) {
+  const [ax, ay] = toPx(a[0], a[1]), [bx, by] = toPx(b[0], b[1]);
+  const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / Math.max(rPx * 0.5, 0.5)));
+  const ri = Math.ceil(rPx);
+  for (let s = 0; s <= steps; s++) {
+    const t = s / steps;
+    const cx = Math.round(ax + (bx - ax) * t), cy = Math.round(ay + (by - ay) * t);
+    for (let dy = -ri; dy <= ri; dy++)
+      for (let dx = -ri; dx <= ri; dx++) {
+        if (dx * dx + dy * dy > rPx * rPx) continue;
+        blend(cx + dx, cy + dy, rgb, 0.85);
+      }
+  }
+}
+{
+  const areas = [];
+  for (const item of doc.items || []) {
+    if (item.type === 'area' && Array.isArray(item.points) && item.points.length >= 3) {
+      const def = AREA_DEFAULTS[item.kind] || { color: '#888888', fill: 0.3 };
+      areas.push({ kind: item.kind, color: STYLE_AREA[item.kind] || def.color, alpha: def.fill, points: item.points.map((p) => [p.x, p.y]) });
+    }
+  }
+  areas.sort((a, b) => areaOrder(a.kind) - areaOrder(b.kind));
+  for (const area of areas) fillPolygon(area.points, parseHex(area.color), area.alpha);
+  for (const item of doc.items || []) {
+    if (item.type !== 'line' || !Array.isArray(item.points)) continue;
+    const def = LINE_DEFAULTS[item.kind];
+    if (!def) continue;
+    const width = item.width ?? def.width;
+    if (width <= 0) continue;
+    const rgb = parseHex(def.color);
+    const rPx = Math.max(width * 0.5 * ppf, 0.5);
+    for (let k = 0; k + 1 < item.points.length; k++) stampSegment([item.points[k].x, item.points[k].y], [item.points[k + 1].x, item.points[k + 1].y], rgb, rPx);
+  }
+  const gp = doc.groundPaint || {};
+  for (const [key, value] of Object.entries(gp)) {
+    const [x, y] = key.split(',').map(Number);
+    const color = typeof value === 'string' ? value : value && value.color;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !color) continue;
+    const rgb = parseHex(color);
+    const [x0, y0] = toPx(x, y);
+    const [x1, y1] = toPx(x + doc.gridSize, y + doc.gridSize);
+    for (let py = Math.min(y0, y1); py <= Math.max(y0, y1); py++)
+      for (let pxx = Math.min(x0, x1); pxx <= Math.max(x0, x1); pxx++) blend(pxx, py, rgb, 1);
   }
 }
 
