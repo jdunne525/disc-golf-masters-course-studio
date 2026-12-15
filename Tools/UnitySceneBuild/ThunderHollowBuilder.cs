@@ -320,10 +320,13 @@ public static class ThunderHollowBuilder
         var trunkMesh = GetOrBuildMesh("Assets/ThunderHollow/Meshes/trunk.mesh", () => MakeTrunkMesh());
         var domeMesh = GetOrBuildMesh("Assets/ThunderHollow/Meshes/dome.mesh", () => MakeDomeMesh());
         var coneMesh = GetOrBuildMesh("Assets/ThunderHollow/Meshes/cone.mesh", () => MakeConeMesh());
+        var quadMesh = GetOrBuildMesh("Assets/ThunderHollow/Meshes/quad.mesh", () => MakeQuadMesh());
+        var leafCards = new Dictionary<string, Material>();
 
         // look3d.trees is #7a4b26; under the warm sun it read salmon, so the trunk sits a shade
         // darker than the palette entry while staying the same hue family.
         var trunkMat = GetOrBuildMaterial("Assets/ThunderHollow/Materials/trunk.mat", "ThunderHollowTrunk", new Color(0.35f, 0.22f, 0.12f), 0.9f);
+        trunkMat.SetTexture("_BaseMap", GetOrBuildTexture("Assets/ThunderHollow/Textures/bark-noise.tex", () => MakeNoiseTexture("bark-noise", new Color(0.42f, 0.30f, 0.18f), new Color(0.24f, 0.16f, 0.10f))));
         // A little grain over the canopy colours so crowns do not read as flat blobs; the colours
         // themselves are the document's, lifted the way Studio lifts them (see gen-unity-data.cjs).
         var canopyNoise = GetOrBuildTexture("Assets/ThunderHollow/Textures/canopy-noise.tex", () => MakeCanopyNoise());
@@ -409,29 +412,132 @@ public static class ThunderHollowBuilder
                 // central lobe with two smaller shoulders reads as a crown from every angle.
                 // Lobe offsets/scales are fractions of the parent's own axes, so the parent's
                 // non-uniform scale turns them into world offsets and sizes as intended.
-                varfm.sharedMesh = domeMesh;
                 float domeHeight = isBush ? h * 0.65f : h * 0.45f;
                 float centreY = isBush ? domeHeight * 0.5f : trunkHeight + domeHeight * 0.3f;
-                // Crowns read as thickets of small lobes, not one smooth ellipsoid: Studio's look
-                // renders put many small clustered crowns over the ground. Three tint steps per
-                // crown (base, lifted, dropped) break the single-blob read as well.
-                foliage.transform.localScale = new Vector3(r * 1.5f, domeHeight, r * 1.5f);
+                // Studio's crowns are leaf-cluster cards with drawn leaves on transparent
+                // textures, gathered into a crown volume - not smooth volumes. Three crossed quads
+                // carrying a drawn leaf atlas read as a crown of leaves from every angle.
+                float crownW = r * 1.6f;
+                var matBase = GetLeafCardMaterial(leafCards, color);
+                varfm.sharedMesh = domeMesh;
+                fmr.sharedMaterial = matBase;
                 foliage.transform.localPosition = new Vector3(0f, centreY, 0f);
-
-                var matBase = GetLeafMaterial(leafMaterials, color, canopyNoise);
-                var matLight = GetLeafMaterial(leafMaterials, ShiftLightness(color, 0.04f), canopyNoise);
-                var matDark = GetLeafMaterial(leafMaterials, ShiftLightness(color, -0.05f), canopyNoise);
-                AddLobe(foliage, domeMesh, matBase);
-                AddLobe(foliage, domeMesh, matLight, 0.30f, -0.10f, 0.18f, 0.62f, 0.66f, 0.62f);
-                AddLobe(foliage, domeMesh, matDark, -0.28f, -0.06f, -0.20f, 0.58f, 0.62f, 0.58f);
-                AddLobe(foliage, domeMesh, matBase, 0.05f, 0.16f, -0.30f, 0.50f, 0.55f, 0.50f);
-                AddLobe(foliage, domeMesh, matLight, -0.10f, 0.12f, 0.28f, 0.52f, 0.56f, 0.52f);
+                foliage.transform.localScale = new Vector3(crownW, domeHeight, crownW);
+                AddLobe(foliage, domeMesh, matBase, 0.30f, -0.10f, 0.18f, 0.62f, 0.66f, 0.62f);
+                AddLobe(foliage, domeMesh, matBase, -0.28f, -0.06f, -0.20f, 0.58f, 0.62f, 0.58f);
             }
             index++;
         }
         treesRoot.isStatic = true;
         AssetDatabase.SaveAssets();
         Debug.Log($"ThunderHollow: {index} trees placed");
+    }
+
+    // A leaf-cluster card: one quad under the crown node, turned and scaled in the crown's axes.
+    static void AddQuad(GameObject parent, Mesh mesh, Material mat, float rotY, float fx, float fy)
+    {
+        var go = new GameObject("leafcard");
+        go.transform.parent = parent.transform;
+        go.transform.rotation = Quaternion.Euler(0f, rotY, 0f);
+        go.transform.localScale = new Vector3(fx, fy, 1f);
+        var mf = go.AddComponent<MeshFilter>(); mf.sharedMesh = mesh;
+        var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = mat;
+    }
+
+    static Mesh MakeQuadMesh()
+    {
+        var m = new Mesh { name = "quad" };
+        m.vertices = new Vector3[] { new Vector3(-0.5f, -0.5f, 0f), new Vector3(0.5f, -0.5f, 0f), new Vector3(0.5f, 0.5f, 0f), new Vector3(-0.5f, 0.5f, 0f) };
+        m.triangles = new int[] { 0, 1, 2, 0, 2, 3 };
+        m.uv = new Vector2[] { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f) };
+        m.RecalculateNormals();
+        return m;
+    }
+
+    static float Frac(float v) { return v - Mathf.Floor(v); }
+
+    // Studio draws its leaf atlas once per crown colour on a canvas; the bake draws the same idea
+    // in C#: scattered leaf ellipses in the tree's tint over a darker bed of the same hue. Opaque,
+    // so the crown reads as the mottled leaf mass of the look renders without alpha-test tricks.
+    static Texture2D MakeLeafAtlas(Color tint)
+    {
+        const int N = 256;
+        var px = new Color[N * N];
+        Color bed = Color.Lerp(tint, Color.black, 0.30f);
+        for (int i = 0; i < px.Length; i++) px[i] = bed;
+        float seed = tint.r * 91.7f + tint.g * 47.3f + tint.b * 13.1f;
+        for (int leaf = 0; leaf < 420; leaf++)
+        {
+            float cx = 8f + Frac(seed + leaf * 0.618f) * (N - 16f);
+            float cy = 8f + Frac(seed * 1.7f + leaf * 0.371f) * (N - 16f);
+            float rx = 3f + Frac(seed * 2.3f + leaf * 0.733f) * 5f;
+            float ry = rx * (0.45f + Frac(seed + leaf * 0.113f) * 0.4f);
+            float rot = Frac(seed * 3.1f + leaf * 0.917f) * 3.14159f;
+            float shade = 0.7f + Frac(seed * 4.7f + leaf * 0.517f) * 0.6f;
+            Color col = new Color(tint.r * shade, tint.g * shade, tint.b * shade, 1f);
+            float cr = Mathf.Cos(rot), sr = Mathf.Sin(rot);
+            int y0 = Mathf.Max(0, (int)cy - (int)ry - 2), y1 = Mathf.Min(N - 1, (int)cy + (int)ry + 2);
+            int x0 = Mathf.Max(0, (int)cx - (int)rx - 2), x1 = Mathf.Min(N - 1, (int)cx + (int)rx + 2);
+            for (int y = y0; y <= y1; y++)
+            {
+                for (int x = x0; x <= x1; x++)
+                {
+                    float dx = x - cx, dy = y - cy;
+                    float lx = dx * cr + dy * sr, ly = -dx * sr + dy * cr;
+                    float d = (lx * lx) / (rx * rx) + (ly * ly) / (ry * ry);
+                    if (d > 1f) continue;
+                    px[y * N + x] = col;
+                }
+            }
+        }
+        var tex = new Texture2D(N, N, TextureFormat.RGBA32, false) { name = "leaf-atlas" };
+        tex.SetPixels(px);
+        tex.Apply(false);
+        return tex;
+    }
+
+    static string LeafKey(Color c)
+    {
+        return Mathf.RoundToInt(c.r * 16f) + "_" + Mathf.RoundToInt(c.g * 16f) + "_" + Mathf.RoundToInt(c.b * 16f);
+    }
+
+    static Material GetLeafCardMaterial(Dictionary<string, Material> cache, Color color)
+    {
+        string key = LeafKey(color);
+        if (cache.TryGetValue(key, out var existing)) return existing;
+        // Saved as an asset: a runtime material's shader keywords do not survive the bundle the
+        // way an asset's do, and without them the alpha test never runs and the cards render as
+        // opaque black rectangles.
+        string path = "Assets/ThunderHollow/Materials/leaf-" + key + ".mat";
+        var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+        if (mat != null && mat.shader.name != "Universal Render Pipeline/Lit")
+        {
+            // Rebuilds may change the card shader; a stale asset would keep the old look.
+            UnityEngine.Object.DestroyImmediate(mat);
+            AssetDatabase.DeleteAsset(path);
+            mat = null;
+        }
+        if (mat == null)
+        {
+            mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ThunderHollowLeafCard" };
+            AssetDatabase.CreateAsset(mat, path);
+        }
+        // The atlas has to be a real imported texture: a runtime texture referenced by an asset
+        // material is not bundled, and the card then renders as flat _BaseColor white.
+        string texPath = "Assets/ThunderHollow/Textures/leaf-" + key + ".png";
+        var atlas = MakeLeafAtlas(color);
+        File.WriteAllBytes(texPath, atlas.EncodeToPNG());
+        UnityEngine.Object.DestroyImmediate(atlas);
+        AssetDatabase.ImportAsset(texPath);
+        var texAsset = AssetDatabase.LoadAssetAtPath<Texture2D>(texPath);
+        mat.SetTexture("_BaseMap", texAsset);
+        mat.SetColor("_BaseColor", Color.white);
+        mat.SetFloat("_Smoothness", 0.05f);
+        // Closed domes: cull the back so no unlit inner sheet shows through.
+        mat.SetFloat("_Cull", 2f);
+        EditorUtility.SetDirty(mat);
+        cache[key] = mat;
+        return mat;
     }
 
     // One crown lobe: a dome under the crown node, offset and scaled in the crown's own axes.
@@ -813,6 +919,23 @@ public static class ThunderHollowBuilder
             photo = null;
         }
 
+        // Studio's ground scans: public/ground/color.jpg is a nine-layer sheet (grass, concrete,
+        // asphalt, dirt, gravel, chips, leaves, needles, sand), each 512x512, grass tiling at five
+        // feet. The bake lays the grass layer over the paint the way Studio's detail shader does.
+        Texture2D grassSheet = null;
+        try
+        {
+            var gb = File.ReadAllBytes("Assets/Data/ground-color.jpg");
+            grassSheet = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            if (!grassSheet.LoadImage(gb)) { grassSheet = null; }
+            else { grassSheet.wrapMode = TextureWrapMode.Repeat; }
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("ThunderHollow: ground scans unavailable: " + e.Message);
+            grassSheet = null;
+        }
+
         for (int j = 0; j < T; j++)
         {
             float yf = g.minYFt + (float)j / (T - 1) * spanY;
@@ -832,6 +955,12 @@ public static class ThunderHollowBuilder
                     Mathf.Clamp01((55f + th * 110f) / 255f * mottle),
                     Mathf.Clamp01((90f + th * 100f) / 255f * mottle),
                     Mathf.Clamp01((40f + th * 80f) / 255f * mottle));
+                if (grassSheet != null)
+                {
+                    float gu = xf * 0.3048f / 1.524f, gv = yf * 0.3048f / 1.524f;
+                    Color gscan = grassSheet.GetPixelBilinear(Frac(gu), Frac(gv) / 9f);
+                    px[j * T + i] = Color.Lerp(px[j * T + i], gscan, 0.6f);
+                }
             }
         }
 
@@ -871,6 +1000,23 @@ public static class ThunderHollowBuilder
             float x1 = (p.x + p.sizeFt - g.minXFt) / spanX * (T - 1);
             float y1 = (p.y + p.sizeFt - g.minYFt) / spanY * (T - 1);
             FillRect(px, T, x0, y0, x1, y1, ParseColor(p.color), 1f);
+        }
+
+        // Studio lays its scans over the painted map, not under it: real grass and dirt grain
+        // everywhere, close and far.
+        if (grassSheet != null)
+        {
+            for (int j = 0; j < T; j++)
+            {
+                float yf = g.minYFt + (float)j / (T - 1) * spanY;
+                for (int i = 0; i < T; i++)
+                {
+                    float xf = g.minXFt + (float)i / (T - 1) * spanX;
+                    float gu = xf * 0.3048f / 1.524f, gv = yf * 0.3048f / 1.524f;
+                    Color gscan = grassSheet.GetPixelBilinear(Frac(gu), Frac(gv) / 9f);
+                    px[j * T + i] = Color.Lerp(px[j * T + i], gscan, 0.4f);
+                }
+            }
         }
 
         ApplyHillshade(px, T, t);
