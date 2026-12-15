@@ -242,7 +242,8 @@ public static class ThunderHollowBuilder
             diffuseTexture = albedo,
             tileSize = new Vector2(data.widthMeters, data.lengthMeters),
             metallic = 0f,
-            smoothness = 0.15f,
+            // The look renders are matte: any sheen on the ground reads as a wet plastic film.
+            smoothness = 0.02f,
         };
         AssetDatabase.CreateAsset(layer, "Assets/ThunderHollow/Materials/terrain-layer.layer");
 
@@ -250,6 +251,8 @@ public static class ThunderHollowBuilder
         if (shader == null) throw new InvalidOperationException("URP Terrain/Lit shader not found");
         var terrainMat = new Material(shader) { name = "ThunderHollowTerrainMaterial" };
         terrainMat.SetTexture("_BaseMap", albedo);
+        terrainMat.SetColor("_SpecularColor", Color.black);
+        terrainMat.SetFloat("_Smoothness", 0f);
         AssetDatabase.CreateAsset(terrainMat, "Assets/ThunderHollow/Materials/terrain.mat");
 
         td.terrainLayers = new[] { layer };
@@ -407,30 +410,47 @@ public static class ThunderHollowBuilder
                 // Lobe offsets/scales are fractions of the parent's own axes, so the parent's
                 // non-uniform scale turns them into world offsets and sizes as intended.
                 varfm.sharedMesh = domeMesh;
-                float domeHeight = isBush ? h * 0.8f : h * 0.55f;
+                float domeHeight = isBush ? h * 0.65f : h * 0.45f;
                 float centreY = isBush ? domeHeight * 0.5f : trunkHeight + domeHeight * 0.3f;
-                foliage.transform.localScale = new Vector3(r * 2f, domeHeight, r * 2f);
+                // Crowns read as thickets of small lobes, not one smooth ellipsoid: Studio's look
+                // renders put many small clustered crowns over the ground. Three tint steps per
+                // crown (base, lifted, dropped) break the single-blob read as well.
+                foliage.transform.localScale = new Vector3(r * 1.5f, domeHeight, r * 1.5f);
                 foliage.transform.localPosition = new Vector3(0f, centreY, 0f);
 
-                var lobeA = new GameObject("lobe_a");
-                lobeA.transform.parent = foliage.transform;
-                var fa = lobeA.AddComponent<MeshFilter>(); fa.sharedMesh = domeMesh;
-                var ra = lobeA.AddComponent<MeshRenderer>(); ra.sharedMaterial = material;
-                lobeA.transform.localPosition = new Vector3(0.28f, -0.12f, 0.12f);
-                lobeA.transform.localScale = new Vector3(0.65f, 0.72f, 0.65f);
-
-                var lobeB = new GameObject("lobe_b");
-                lobeB.transform.parent = foliage.transform;
-                var fb = lobeB.AddComponent<MeshFilter>(); fb.sharedMesh = domeMesh;
-                var rb = lobeB.AddComponent<MeshRenderer>(); rb.sharedMaterial = material;
-                lobeB.transform.localPosition = new Vector3(-0.25f, -0.05f, -0.22f);
-                lobeB.transform.localScale = new Vector3(0.6f, 0.66f, 0.6f);
+                var matBase = GetLeafMaterial(leafMaterials, color, canopyNoise);
+                var matLight = GetLeafMaterial(leafMaterials, ShiftLightness(color, 0.04f), canopyNoise);
+                var matDark = GetLeafMaterial(leafMaterials, ShiftLightness(color, -0.05f), canopyNoise);
+                AddLobe(foliage, domeMesh, matBase);
+                AddLobe(foliage, domeMesh, matLight, 0.30f, -0.10f, 0.18f, 0.62f, 0.66f, 0.62f);
+                AddLobe(foliage, domeMesh, matDark, -0.28f, -0.06f, -0.20f, 0.58f, 0.62f, 0.58f);
+                AddLobe(foliage, domeMesh, matBase, 0.05f, 0.16f, -0.30f, 0.50f, 0.55f, 0.50f);
+                AddLobe(foliage, domeMesh, matLight, -0.10f, 0.12f, 0.28f, 0.52f, 0.56f, 0.52f);
             }
             index++;
         }
         treesRoot.isStatic = true;
         AssetDatabase.SaveAssets();
         Debug.Log($"ThunderHollow: {index} trees placed");
+    }
+
+    // One crown lobe: a dome under the crown node, offset and scaled in the crown's own axes.
+    static void AddLobe(GameObject parent, Mesh mesh, Material mat,
+        float ox = 0f, float oy = 0f, float oz = 0f, float sx = 1f, float sy = 1f, float sz = 1f)
+    {
+        var go = new GameObject("lobe");
+        go.transform.parent = parent.transform;
+        var mf = go.AddComponent<MeshFilter>(); mf.sharedMesh = mesh;
+        var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = mat;
+        go.transform.localPosition = new Vector3(ox, oy, oz);
+        go.transform.localScale = new Vector3(sx, sy, sz);
+    }
+
+    // A crown tint step: lift toward white or drop toward black, keeping the tree's own hue.
+    static Color ShiftLightness(Color c, float d)
+    {
+        return d >= 0f ? Color.Lerp(c, new Color(1f, 1f, 1f), d * 2.2f)
+                       : Color.Lerp(c, new Color(0f, 0f, 0f), -d * 2.2f);
     }
 
     static Material GetLeafMaterial(Dictionary<string, Material> cache, Color color, Texture2D noise)
@@ -804,10 +824,14 @@ public static class ThunderHollowBuilder
                 // olive-to-sage base under the area fills, exactly how gl-reference.bmp reads.
                 float hM = SampleTerrainMeters(t, xf * 0.3048f, yf * 0.3048f);
                 float th = Mathf.Clamp01((hM - t.minHeightMeters) / Math.Max(t.maxHeightMeters - t.minHeightMeters, 1f));
+                // Mottle: a stable per-texel hash so the ground reads textured and matte, the way
+                // the look renders mottle their ground, instead of a flat sheen.
+                float s0 = Mathf.Sin(i * 12.9898f + j * 78.233f) * 43758.5453f;
+                float mottle = 1f + (s0 - Mathf.Floor(s0) - 0.5f) * 0.16f;
                 px[j * T + i] = new Color(
-                    (50f + th * 120f) / 255f,
-                    (70f + th * 110f) / 255f,
-                    (40f + th * 120f) / 255f);
+                    Mathf.Clamp01((55f + th * 110f) / 255f * mottle),
+                    Mathf.Clamp01((90f + th * 100f) / 255f * mottle),
+                    Mathf.Clamp01((40f + th * 80f) / 255f * mottle));
             }
         }
 
@@ -822,7 +846,7 @@ public static class ThunderHollowBuilder
                 pts[k] = new Vector2(
                     (area.points[k].x - g.minXFt) / spanX * (T - 1),
                     (area.points[k].y - g.minYFt) / spanY * (T - 1));
-            FillPolygon(px, T, pts, ParseColor(area.color), area.alpha);
+            FillPolygon(px, T, pts, ParseColor(area.color), Mathf.Min(area.alpha * 1.25f, 0.85f));
         }
 
         // Paths and roads stamped as ribbons of their Studio width

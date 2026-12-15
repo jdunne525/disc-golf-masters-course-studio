@@ -164,12 +164,17 @@ for (const item of (doc.items || [])) {
     height: Math.round((item.height || 30) * FT * 100) / 100,
     radius: Math.round((item.radius || 10) * FT * 100) / 100,
     color: toHex((() => {
-      const mixColor = (type === 'conifer' || type === 'evergreen')
+      // The look renders read as green thickets even where the document names an autumn mix, so
+      // the mix is blended halfway toward the map's own forest green before the tint steps.
+      const mixPick = (type === 'conifer' || type === 'evergreen')
         ? CONIFER_MIX[Math.floor(rand() * CONIFER_MIX.length)]
         : TREE_MIX[Math.floor(rand() * TREE_MIX.length)];
-      // Studio's 3D crowns sit at the mix's own lightness with a little per-tree variation;
-      // lifting them toward a bright crown washed the woods out to yellow blobs.
-      const { h, s, l } = rgbToHsl(parseColor(mixColor));
+      const fg = parseColor('#354a2c');
+      const mc = parseColor(mixPick);
+      const blended = {
+        r: (mc.r + fg.r) / 2, g: (mc.g + fg.g) / 2, b: (mc.b + fg.b) / 2,
+      };
+      const { h, s, l } = rgbToHsl(blended);
       return hslToRgb({
         h: h + (rand() - 0.5) * 0.03,
         s: clamp(s * (0.85 + rand() * 0.3), 0.25, 0.6),
