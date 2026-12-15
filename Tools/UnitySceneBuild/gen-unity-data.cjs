@@ -172,7 +172,7 @@ for (const item of (doc.items || [])) {
       const fg = parseColor('#354a2c');
       const mc = parseColor(mixPick);
       const blended = {
-        r: (mc.r + fg.r) / 2, g: (mc.g + fg.g) / 2, b: (mc.b + fg.b) / 2,
+        r: mc.r * 0.35 + fg.r * 0.65, g: mc.g * 0.35 + fg.g * 0.65, b: mc.b * 0.35 + fg.b * 0.65,
       };
       const { h, s, l } = rgbToHsl(blended);
       return hslToRgb({

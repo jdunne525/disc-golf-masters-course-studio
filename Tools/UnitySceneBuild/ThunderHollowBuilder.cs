@@ -318,10 +318,11 @@ public static class ThunderHollowBuilder
     static void BuildTrees(GameObject terrainGo, TerrainDataJson terrainJson, TreesJson treesJson)
     {
         var trunkMesh = GetOrBuildMesh("Assets/ThunderHollow/Meshes/trunk.mesh", () => MakeTrunkMesh());
-        var domeMesh = GetOrBuildMesh("Assets/ThunderHollow/Meshes/dome.mesh", () => MakeDomeMesh());
+        var domeMesh = GetOrBuildMesh("Assets/ThunderHollow/Meshes/dome4.mesh", () => MakeDomeMesh());
         var coneMesh = GetOrBuildMesh("Assets/ThunderHollow/Meshes/cone.mesh", () => MakeConeMesh());
         var quadMesh = GetOrBuildMesh("Assets/ThunderHollow/Meshes/quad.mesh", () => MakeQuadMesh());
         var leafCards = new Dictionary<string, Material>();
+        System.IO.Directory.CreateDirectory("Assets/ThunderHollow/Meshes/crowns");
 
         // look3d.trees is #7a4b26; under the warm sun it read salmon, so the trunk sits a shade
         // darker than the palette entry while staying the same hue family.
@@ -409,22 +410,32 @@ public static class ThunderHollowBuilder
             {
                 // Dome mesh: unit ellipsoid centred at origin -> scale.y = world height.
                 // Studio's treeLook "natural" crowns are clusters, not one smooth ellipsoid: a
-                // central lobe with two smaller shoulders reads as a crown from every angle.
-                // Lobe offsets/scales are fractions of the parent's own axes, so the parent's
-                // non-uniform scale turns them into world offsets and sizes as intended.
                 float domeHeight = isBush ? h * 0.65f : h * 0.45f;
                 float centreY = isBush ? domeHeight * 0.5f : trunkHeight + domeHeight * 0.3f;
-                // Studio's crowns are leaf-cluster cards with drawn leaves on transparent
-                // textures, gathered into a crown volume - not smooth volumes. Three crossed quads
-                // carrying a drawn leaf atlas read as a crown of leaves from every angle.
+                // Studio gathers leaf clusters at the branch tips; opaque surfaces get the same
+                // read from irregular overlapping clumps carrying a tiled leaf atlas, so the
+                // crown breaks up the way a gathered crown does.
                 float crownW = r * 1.6f;
                 var matBase = GetLeafCardMaterial(leafCards, color);
+                var matLight = GetLeafCardMaterial(leafCards, ShiftLightness(color, 0.06f));
+                var matDark = GetLeafCardMaterial(leafCards, ShiftLightness(color, -0.06f));
                 varfm.sharedMesh = domeMesh;
                 fmr.sharedMaterial = matBase;
                 foliage.transform.localPosition = new Vector3(0f, centreY, 0f);
-                foliage.transform.localScale = new Vector3(crownW, domeHeight, crownW);
-                AddLobe(foliage, domeMesh, matBase, 0.30f, -0.10f, 0.18f, 0.62f, 0.66f, 0.62f);
-                AddLobe(foliage, domeMesh, matBase, -0.28f, -0.06f, -0.20f, 0.58f, 0.62f, 0.58f);
+                foliage.transform.localScale = new Vector3(crownW * 0.8f, domeHeight * 0.8f, crownW * 0.8f);
+                int clumps = isBush ? 7 : 10;
+                float seed = tree.x * 0.37f + tree.z * 0.11f;
+                for (int c = 0; c < clumps; c++)
+                {
+                    float a = Frac(seed * 0.0013f + c * 0.618f) * 6.2831853f;
+                    float b = 0.3f + Frac(seed * 0.0022f + c * 0.371f) * 0.7f;
+                    float hy = (Frac(seed * 0.0031f + c * 0.733f) - 0.5f) * 0.9f;
+                    float cs = 0.3f + Frac(seed * 0.0047f + c * 0.917f) * 0.26f;
+                    var mat = c % 3 == 0 ? matLight : (c % 3 == 1 ? matBase : matDark);
+                    AddLobe(foliage, domeMesh, mat,
+                        Mathf.Cos(a) * b * 0.75f, hy * 0.75f, Mathf.Sin(a) * b * 0.75f,
+                        cs, cs * 0.85f, cs);
+                }
             }
             index++;
         }
@@ -499,6 +510,20 @@ public static class ThunderHollowBuilder
     static string LeafKey(Color c)
     {
         return Mathf.RoundToInt(c.r * 16f) + "_" + Mathf.RoundToInt(c.g * 16f) + "_" + Mathf.RoundToInt(c.b * 16f);
+    }
+
+    // Per-tint foliage material for the leaf-quad crowns: plain opaque Lit, no texture, so the
+    // crown reads as leaves by geometry and light rather than by any shader feature.
+    static Material GetTreeMaterial(Dictionary<string, Material> cache, Color color)
+    {
+        string key = LeafKey(color);
+        if (cache.TryGetValue(key, out var existing)) return existing;
+        var mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ThunderHollowFoliage" };
+        mat.SetColor("_BaseColor", color);
+        mat.SetFloat("_Smoothness", 0.05f);
+        mat.SetFloat("_Cull", 0f);
+        cache[key] = mat;
+        return mat;
     }
 
     static Material GetLeafCardMaterial(Dictionary<string, Material> cache, Color color)
@@ -1281,7 +1306,7 @@ public static class ThunderHollowBuilder
             float a = 2f * Mathf.PI * i / segments;
             verts.Add(new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)));
             uvs.Add(new Vector2((float)i / segments, 0f));
-            verts.Add(new Vector3(Mathf.Cos(a), 1f, Mathf.Sin(a)));
+            verts.Add(new Vector3(0.62f * Mathf.Cos(a), 1f, 0.62f * Mathf.Sin(a)));
             uvs.Add(new Vector2((float)i / segments, 1f));
         }
         verts.Add(new Vector3(0f, 0f, 0f));
@@ -1314,7 +1339,7 @@ public static class ThunderHollowBuilder
         var uvs = new List<Vector2>();
         var tris = new List<int>();
         verts.Add(new Vector3(0f, 0.5f, 0f)); // top
-        uvs.Add(new Vector2(0.5f, 1f));
+        uvs.Add(new Vector2(2f, 4f));
         for (int r = 1; r < rings; r++)
         {
             float phi = Mathf.PI * r / rings;
@@ -1322,11 +1347,11 @@ public static class ThunderHollowBuilder
             {
                 float theta = 2f * Mathf.PI * s / segments;
                 verts.Add(new Vector3(0.5f * Mathf.Sin(phi) * Mathf.Cos(theta), 0.5f * Mathf.Cos(phi), 0.5f * Mathf.Sin(phi) * Mathf.Sin(theta)));
-                uvs.Add(new Vector2((float)s / segments, 1f - (float)r / rings));
+                uvs.Add(new Vector2(4f * s / segments, 4f * (1f - r / rings)));
             }
         }
         verts.Add(new Vector3(0f, -0.5f, 0f)); // bottom
-        uvs.Add(new Vector2(0.5f, 0f));
+        uvs.Add(new Vector2(2f, 0f));
         for (int s = 0; s < segments; s++)
         {
             tris.Add(0); tris.Add(1 + s); tris.Add(1 + (s + 1) % segments);
