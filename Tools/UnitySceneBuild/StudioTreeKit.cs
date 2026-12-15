@@ -608,7 +608,7 @@ public static class StudioTreeKit
             Vector3 facing = (outv + new Vector3(rnd() - 0.5f, rnd() - 0.3f, rnd() - 0.5f) * 1.1f).normalized;
             Card(leaves, p, facing, s * (0.75f + rnd() * 0.5f), rnd() * Mathf.PI * 2f, normalAt(p, facing), shadeAt(p), (int)(rnd() * 4));
         };
-        int perTip = near ? 8 : 2;
+        int perTip = near ? 4 : 2;
         foreach (var t in tips)
         {
             for (int k = 0; k < perTip; k++)
@@ -616,7 +616,7 @@ public static class StudioTreeKit
                 place(t + new Vector3(rnd() - 0.5f, rnd() - 0.4f, rnd() - 0.5f) * (rx * 0.4f), size);
             }
         }
-        int shell = near ? 130 : 34;
+        int shell = near ? 60 : 34;
         for (int k = 0; k < shell; k++)
         {
             float u = rnd() * 2f - 1f, th = rnd() * Mathf.PI * 2f, rr = Mathf.Sqrt(1f - u * u);

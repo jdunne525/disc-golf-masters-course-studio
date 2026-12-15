@@ -1234,9 +1234,9 @@ public static class ThunderHollowBuilder
             Color c = px[i];
             float luma = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
             px[i] = new Color(
-                Mathf.Clamp01((luma + (c.r - luma) * 1.15f) * 0.45f),
-                Mathf.Clamp01((luma + (c.g - luma) * 1.15f) * 0.45f),
-                Mathf.Clamp01((luma + (c.b - luma) * 1.15f) * 0.45f));
+                Mathf.Clamp01((luma + (c.r - luma) * 0.85f) * 0.5f),
+                Mathf.Clamp01((luma + (c.g - luma) * 0.85f) * 0.5f),
+                Mathf.Clamp01((luma + (c.b - luma) * 0.85f) * 0.5f));
         }
 
         // Studio's own renders ground the trees with the document's sun. The game's pipeline casts
