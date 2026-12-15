@@ -243,6 +243,23 @@ public static class ThunderHollowBuilder
             trunkCollider.radius = colliderRadius;
             trunkCollider.isTrigger = false;
 
+            // Canopy collision: the visible mass is what a disc actually hits, so the foliage shape
+            // gets a sphere above the trunk. Without it a thrown disc passes through crowns.
+            var canopyCollider = node.AddComponent<SphereCollider>();
+            canopyCollider.isTrigger = false;
+            if (isConifer)
+            {
+                canopyCollider.center = new Vector3(0f, h * 0.55f, 0f);
+                canopyCollider.radius = Math.Max(r * 0.8f, 0.2f);
+            }
+            else
+            {
+                float canopyHeight = isBush ? h * 0.8f : h * 0.55f;
+                float canopyCenterY = isBush ? canopyHeight * 0.5f : trunkHeight + canopyHeight * 0.3f;
+                canopyCollider.center = new Vector3(0f, canopyCenterY, 0f);
+                canopyCollider.radius = Math.Max(r, canopyHeight * 0.35f);
+            }
+
             // Foliage
             var foliage = new GameObject(isBush ? "bush" : (isConifer ? "conifer" : "canopy"));
             foliage.transform.parent = node.transform;
