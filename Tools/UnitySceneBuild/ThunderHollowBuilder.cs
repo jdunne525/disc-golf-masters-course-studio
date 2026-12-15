@@ -356,15 +356,9 @@ public static class ThunderHollowBuilder
             bool isBush = type == "bush";
             bool isConifer = type == "conifer" || type == "evergreen";
 
-            // Trunk (bushes get a short stub)
+            // Trunk height and radius still drive the collision shapes below.
             float trunkHeight = isBush ? h * 0.35f : h * 0.55f;
             float trunkRadius = Math.Max(r * 0.08f, 0.08f);
-            var trunk = new GameObject("trunk");
-            trunk.transform.parent = node.transform;
-            var tmf = trunk.AddComponent<MeshFilter>(); tmf.sharedMesh = trunkMesh;
-            var tmr = trunk.AddComponent<MeshRenderer>(); tmr.sharedMaterial = trunkMat;
-            trunk.transform.localPosition = Vector3.zero;
-            trunk.transform.localScale = new Vector3(trunkRadius * 2f, trunkHeight, trunkRadius * 2f);
 
             // Trunk collision on the unscaled node: capsules dislike non-uniform scale
             float colliderRadius = Math.Max(trunkRadius * 1.5f, 0.15f);
@@ -392,51 +386,39 @@ public static class ThunderHollowBuilder
                 canopyCollider.radius = Math.Max(r, canopyHeight * 0.35f);
             }
 
-            // Foliage
-            var foliage = new GameObject(isBush ? "bush" : (isConifer ? "conifer" : "canopy"));
-            foliage.transform.parent = node.transform;
-            var varfm = foliage.AddComponent<MeshFilter>();
-            var fmr = foliage.AddComponent<MeshRenderer>();
-            var material = GetLeafMaterial(leafMaterials, color, canopyNoise);
-            fmr.sharedMaterial = material;
-            if (isConifer)
-            {
-                // Cone mesh: base at origin, 1 unit tall, 0.5 radius -> world height 0.9h, base radius r
-                varfm.sharedMesh = coneMesh;
-                foliage.transform.localScale = new Vector3(r * 2f, h * 0.9f, r * 2f);
-                foliage.transform.localPosition = new Vector3(0f, h * 0.1f, 0f);
-            }
-            else
-            {
-                // Dome mesh: unit ellipsoid centred at origin -> scale.y = world height.
-                // Studio's treeLook "natural" crowns are clusters, not one smooth ellipsoid: a
-                float domeHeight = isBush ? h * 0.65f : h * 0.45f;
-                float centreY = isBush ? domeHeight * 0.5f : trunkHeight + domeHeight * 0.3f;
-                // Studio gathers leaf clusters at the branch tips; opaque surfaces get the same
-                // read from irregular overlapping clumps carrying a tiled leaf atlas, so the
-                // crown breaks up the way a gathered crown does.
-                float crownW = r * 1.6f;
-                var matBase = GetLeafCardMaterial(leafCards, color);
-                var matLight = GetLeafCardMaterial(leafCards, ShiftLightness(color, 0.06f));
-                var matDark = GetLeafCardMaterial(leafCards, ShiftLightness(color, -0.06f));
-                varfm.sharedMesh = domeMesh;
-                fmr.sharedMaterial = matBase;
-                foliage.transform.localPosition = new Vector3(0f, centreY, 0f);
-                foliage.transform.localScale = new Vector3(crownW * 0.8f, domeHeight * 0.8f, crownW * 0.8f);
-                int clumps = isBush ? 7 : 10;
-                float seed = tree.x * 0.37f + tree.z * 0.11f;
-                for (int c = 0; c < clumps; c++)
-                {
-                    float a = Frac(seed * 0.0013f + c * 0.618f) * 6.2831853f;
-                    float b = 0.3f + Frac(seed * 0.0022f + c * 0.371f) * 0.7f;
-                    float hy = (Frac(seed * 0.0031f + c * 0.733f) - 0.5f) * 0.9f;
-                    float cs = 0.3f + Frac(seed * 0.0047f + c * 0.917f) * 0.26f;
-                    var mat = c % 3 == 0 ? matLight : (c % 3 == 1 ? matBase : matDark);
-                    AddLobe(foliage, domeMesh, mat,
-                        Mathf.Cos(a) * b * 0.75f, hy * 0.75f, Mathf.Sin(a) * b * 0.75f,
-                        cs, cs * 0.85f, cs);
-                }
-            }
+            // Trunk and crown: Studio's own tree construction - the tapered bark skeleton and the
+            // leaf-cluster cards gathered at the branch tips and over the crown's shell, grown once
+            // per shape and variant and scaled to the tree's height and crown width, tinted per
+            // tree the way Studio tints it. The colliders above are untouched, so hole and tree
+            // placement stay exactly as verified against the document.
+            string shape = isConifer ? "conifer" : (isBush ? "bush" : "broadleaf");
+            int variant = StudioTreeKit.ClassicVariant(StudioTreeKit.VariantOf(index.ToString(), shape), shape);
+            var proto = StudioTreeKit.GetProto(shape, variant);
+            float natural = shape == "conifer" ? 0.62f : shape == "bush" ? 1.3f : 0.75f;
+            float spread = Mathf.Clamp(r * 2f / h / natural, 0.02f, 50f);
+            var tintRnd = StudioTreeKit.Seeded(index * 7919 + 13);
+            Color tint = StudioTreeKit.FoliageTint(color, tintRnd);
+            Vector3 scale = new Vector3(h * spread, h, h * spread);
+
+            var barkGo = new GameObject("bark");
+            barkGo.transform.parent = node.transform;
+            barkGo.transform.localPosition = Vector3.zero;
+            barkGo.transform.localRotation = Quaternion.identity;
+            var bmf = barkGo.AddComponent<MeshFilter>();
+            bmf.sharedMesh = proto.Bark;
+            var bmr = barkGo.AddComponent<MeshRenderer>();
+            bmr.sharedMaterial = StudioTreeKit.BarkMaterial();
+            barkGo.transform.localScale = scale;
+
+            var leafGo = new GameObject("leaves");
+            leafGo.transform.parent = node.transform;
+            leafGo.transform.localPosition = Vector3.zero;
+            leafGo.transform.localRotation = Quaternion.identity;
+            var lmf = leafGo.AddComponent<MeshFilter>();
+            lmf.sharedMesh = proto.Leaves;
+            var lmr = leafGo.AddComponent<MeshRenderer>();
+            lmr.sharedMaterial = StudioTreeKit.LeafMaterial(tint, proto.Needles, StudioSunDir());
+            leafGo.transform.localScale = scale;
             index++;
         }
         treesRoot.isStatic = true;
@@ -899,6 +881,15 @@ public static class ThunderHollowBuilder
             scenes.Add(new EditorBuildSettingsScene(ScenePath, true));
             EditorBuildSettings.scenes = scenes.ToArray();
         }
+    }
+
+    // The document's sun (style.sunAngle 250, style.sunHeight 80) as the direction the leaf shader
+    // lights crowns from - Studio lights each card from where it sits on the crown.
+    static Vector3 StudioSunDir()
+    {
+        float az = 250f * Mathf.Deg2Rad;
+        float el = 80f * Mathf.Deg2Rad;
+        return new Vector3(Mathf.Cos(el) * Mathf.Sin(az), Mathf.Sin(el), Mathf.Cos(el) * Mathf.Cos(az));
     }
 
     static void BuildBundle()
