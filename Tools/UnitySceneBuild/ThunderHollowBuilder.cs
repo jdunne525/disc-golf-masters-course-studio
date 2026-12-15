@@ -233,17 +233,26 @@ public static class ThunderHollowBuilder
         // squares and computed hillshade, baked the way Studio's own ground reads (photo under the
         // painted map under the close-up detail). One TerrainLayer covers the whole map, so the paint
         // lands on the same texels the heightmap, trees and holes use.
-        Texture2D albedo = ground != null
-            ? BakeGroundAlbedo(ground, data)
-            : MakeNoiseTexture("terrain-layer", new Color(0.30f, 0.45f, 0.22f), new Color(0.24f, 0.38f, 0.17f));
+        Texture2D albedo, groundNormal;
+        if (ground != null)
+        {
+            albedo = BakeGroundAlbedo(ground, data, out groundNormal);
+        }
+        else
+        {
+            albedo = MakeNoiseTexture("terrain-layer", new Color(0.30f, 0.45f, 0.22f), new Color(0.24f, 0.38f, 0.17f));
+            groundNormal = null;
+        }
         AssetDatabase.CreateAsset(albedo, "Assets/ThunderHollow/Textures/ground-albedo.tex");
         var layer = new TerrainLayer
         {
             diffuseTexture = albedo,
             tileSize = new Vector2(data.widthMeters, data.lengthMeters),
             metallic = 0f,
-            // The look renders are matte: any sheen on the ground reads as a wet plastic film.
-            smoothness = 0.02f,
+            // The look renders are matte: any sheen on the ground reads as a wet plastic film, and
+            // Studio's own scans carry the bumps that make ground read matte up close.
+            smoothness = 0f,
+            normalMapTexture = groundNormal,
         };
         AssetDatabase.CreateAsset(layer, "Assets/ThunderHollow/Materials/terrain-layer.layer");
 
@@ -449,6 +458,29 @@ public static class ThunderHollowBuilder
 
     static float Frac(float v) { return v - Mathf.Floor(v); }
 
+    // Studio's value noise (dgNoise/dgHash): the patches and dry/lush sweeps its ground shows.
+    static float Hash2(float x, float y)
+    {
+        float s = Mathf.Sin(x * 127.1f + y * 311.7f) * 43758.5453f;
+        return s - Mathf.Floor(s);
+    }
+
+    static float Noise2(float x, float y)
+    {
+        int ix = Mathf.FloorToInt(x), iy = Mathf.FloorToInt(y);
+        float fx = x - ix, fy = y - iy;
+        fx = fx * fx * (3f - 2f * fx);
+        fy = fy * fy * (3f - 2f * fy);
+        return Mathf.Lerp(Mathf.Lerp(Hash2(ix, iy), Hash2(ix + 1, iy), fx),
+                          Mathf.Lerp(Hash2(ix, iy + 1), Hash2(ix + 1, iy + 1), fx), fy);
+    }
+
+    static float Smoothstep(float a, float b, float x)
+    {
+        float t = Mathf.Clamp01((x - a) / (b - a));
+        return t * t * (3f - 2f * t);
+    }
+
     // Studio draws its leaf atlas once per crown colour on a canvas; the bake draws the same idea
     // in C#: scattered leaf ellipses in the tree's tint over a darker bed of the same hue. Opaque,
     // so the crown reads as the mottled leaf mass of the look renders without alpha-test tricks.
@@ -611,6 +643,9 @@ public static class ThunderHollowBuilder
             // line, so a building on sloped ground keeps its skirt instead of floating or sinking.
             var wallVerts = new List<Vector3>();
             var wallTris = new List<int>();
+            var wallUvs = new List<Vector2>();
+            float cum = 0f;
+            float vH = heightM / 3f;
             for (int k = 0; k < count; k++)
             {
                 var a = s.points[k];
@@ -620,10 +655,17 @@ public static class ThunderHollowBuilder
                 wallVerts.Add(new Vector3(b.x, baseY[(k + 1) % count], b.z));
                 wallVerts.Add(new Vector3(b.x, roofY, b.z));
                 wallVerts.Add(new Vector3(a.x, roofY, a.z));
+                float len = Vector2.Distance(new Vector2(a.x, a.z), new Vector2(b.x, b.z));
+                float u0 = cum / 3f, u1 = (cum + len) / 3f;
+                cum += len;
+                wallUvs.Add(new Vector2(u0, 0f));
+                wallUvs.Add(new Vector2(u1, 0f));
+                wallUvs.Add(new Vector2(u1, vH));
+                wallUvs.Add(new Vector2(u0, vH));
                 wallTris.Add(v0); wallTris.Add(v0 + 2); wallTris.Add(v0 + 1);
                 wallTris.Add(v0); wallTris.Add(v0 + 3); wallTris.Add(v0 + 2);
             }
-            var wallMesh = MakeMesh($"th-structure-{built}-walls", wallVerts, wallTris);
+            var wallMesh = MakeMeshUV($"th-structure-{built}-walls", wallVerts, wallTris, wallUvs);
             AssetDatabase.CreateAsset(wallMesh, $"Assets/ThunderHollow/Meshes/structure_{built}_walls.mesh");
 
             // Roof: a flat cap, or a low pyramid/hip apex over the centroid
@@ -649,7 +691,8 @@ public static class ThunderHollowBuilder
                     roofTris.Add(apexIdx); roofTris.Add(k); roofTris.Add((k + 1) % count);
                 }
             }
-            var roofMesh = MakeMesh($"th-structure-{built}-roof", roofVerts, roofTris);
+            var roofMesh = MakeMeshUV($"th-structure-{built}-roof", roofVerts, roofTris,
+                roofVerts.ConvertAll(p => new Vector2(p.x / 4f, p.z / 4f)));
             AssetDatabase.CreateAsset(roofMesh, $"Assets/ThunderHollow/Meshes/structure_{built}_roof.mesh");
 
             var node = new GameObject($"structure_{s.kind}_{built}");
@@ -659,12 +702,18 @@ public static class ThunderHollowBuilder
             wallGo.transform.parent = node.transform;
             var wmf = wallGo.AddComponent<MeshFilter>(); wmf.sharedMesh = wallMesh;
             var wmr = wallGo.AddComponent<MeshRenderer>();
-            wmr.sharedMaterial = GetFaceMaterial($"Assets/ThunderHollow/Materials/structure_{built}_wall.mat", $"ThunderHollowStructure{built}Wall", s.wallColor);
+            var wallMat = GetFaceMaterial($"Assets/ThunderHollow/Materials/structure_{built}_wall.mat", $"ThunderHollowStructure{built}Wall", s.wallColor);
+            var wallTex = LoadDataTexture("bld-" + new[] { "board", "lap", "brick", "stone" }[built % 4] + ".jpg");
+            if (wallTex != null) wallMat.SetTexture("_BaseMap", wallTex);
+            wmr.sharedMaterial = wallMat;
             var roofGo = new GameObject("roof");
             roofGo.transform.parent = node.transform;
             var rmf = roofGo.AddComponent<MeshFilter>(); rmf.sharedMesh = roofMesh;
             var rmr = roofGo.AddComponent<MeshRenderer>();
-            rmr.sharedMaterial = GetFaceMaterial($"Assets/ThunderHollow/Materials/structure_{built}_roof.mat", $"ThunderHollowStructure{built}Roof", s.roofColor);
+            var roofMat = GetFaceMaterial($"Assets/ThunderHollow/Materials/structure_{built}_roof.mat", $"ThunderHollowStructure{built}Roof", s.roofColor);
+            var roofTex = LoadDataTexture(roof == "pyramid" ? "bld-roofmetal.jpg" : roof == "hip" ? "bld-shakes.jpg" : "bld-slate.jpg");
+            if (roofTex != null) roofMat.SetTexture("_BaseMap", roofTex);
+            rmr.sharedMaterial = roofMat;
             built++;
         }
         AssetDatabase.SaveAssets();
@@ -697,7 +746,7 @@ public static class ThunderHollowBuilder
                 case "sign":
                     AddProp(node, PrimitiveType.Cube, 0.1f * ft, 2.1f * ft, 0.1f * ft, "#8b6a4a", new Vector3(-0.9f * ft, 1.05f * ft, 0f));
                     AddProp(node, PrimitiveType.Cube, 0.1f * ft, 2.1f * ft, 0.1f * ft, "#8b6a4a", new Vector3(0.9f * ft, 1.05f * ft, 0f));
-                    AddProp(node, PrimitiveType.Cube, 1.85f * ft, 1.1f * ft, 0.06f * ft, "#0e7490", new Vector3(0f, 1.4f * ft, 0f));
+                    AddProp(node, PrimitiveType.Cube, 1.85f * ft, 1.1f * ft, 0.06f * ft, "#0e7490", new Vector3(0f, 1.4f * ft, 0f), "sign-classic.jpg");
                     AddProp(node, PrimitiveType.Cube, 2.3f * ft, 0.07f * ft, 0.6f * ft, "#7c2d12", new Vector3(0f, 2.15f * ft, 0f));
                     break;
                 case "parking":
@@ -718,7 +767,7 @@ public static class ThunderHollowBuilder
     }
 
     // A unit primitive scaled to size (metres), its collider removed, at a local offset.
-    static void AddProp(GameObject parent, PrimitiveType type, float sx, float sy, float sz, string colorHex, Vector3 localPos)
+    static void AddProp(GameObject parent, PrimitiveType type, float sx, float sy, float sz, string colorHex, Vector3 localPos, string texFile = null)
     {
         var go = GameObject.CreatePrimitive(type);
         go.name = "prop";
@@ -733,6 +782,69 @@ public static class ThunderHollowBuilder
         go.isStatic = true;
         var mr = go.GetComponent<MeshRenderer>();
         mr.sharedMaterial = GetOrBuildMaterial($"Assets/ThunderHollow/Materials/prop_{colorHex.Trim('#')}.mat", "ThunderHollowProp_" + colorHex, ParseColor(colorHex), 0.4f);
+        if (texFile != null)
+        {
+            var tex = LoadDataTexture(texFile);
+            if (tex != null) mr.sharedMaterial.SetTexture("_BaseMap", tex);
+        }
+    }
+
+    // The terrain's own matte shader: Studio's ground has no sheen at any angle, so the terrain
+    // carries no specular term at all - albedo lit by the sun plus Studio's scan normals bent into
+    // the shading, which is what makes turf read matte and grainy up close.
+    const string TerrainShaderSource =
+        "Shader \"ThunderHollow/TerrainMatte\"\n" +
+        "{\n" +
+        "  Properties { _BaseMap(\"Albedo\", 2D) = \"white\" {} _NormalMap(\"Normals\", 2D) = \"bump\" {} _SunDir(\"SunDir\", Vector) = (0,1,0,0) }\n" +
+        "  SubShader\n" +
+        "  {\n" +
+        "    Tags { \"RenderType\"=\"Opaque\" \"Queue\"=\"Geometry\" }\n" +
+        "    Pass\n" +
+        "    {\n" +
+        "      HLSLPROGRAM\n" +
+        "      #pragma vertex vert\n" +
+        "      #pragma fragment frag\n" +
+        "      #include \"UnityCG.cginc\"\n" +
+        "      struct appdata { float4 vertex : POSITION; float3 normal : NORMAL; float4 tc : TEXCOORD0; };\n" +
+        "      struct v2f { float4 pos : SV_POSITION; float3 wnrm : TEXCOORD0; float2 uv : TEXCOORD1; };\n" +
+        "      sampler2D _BaseMap; float4 _BaseMap_ST;\n" +
+        "      sampler2D _NormalMap;\n" +
+        "      float4 _SunDir;\n" +
+        "      v2f vert(appdata v)\n" +
+        "      {\n" +
+        "        v2f o;\n" +
+        "        o.pos = UnityObjectToClipPos(v.vertex);\n" +
+        "        o.wnrm = UnityObjectToWorldNormal(v.normal);\n" +
+        "        o.uv = TRANSFORM_TEX(v.tc.xy, _BaseMap);\n" +
+        "        return o;\n" +
+        "      }\n" +
+        "      fixed4 frag(v2f i) : SV_Target\n" +
+        "      {\n" +
+        "        fixed3 alb = tex2D(_BaseMap, i.uv).rgb;\n" +
+        "        float3 n = normalize(i.wnrm);\n" +
+        "        fixed3 nm = tex2D(_NormalMap, i.uv).rgb * 2.0 - 1.0;\n" +
+        "        n = normalize(n + nm * 0.6);\n" +
+        "        float ndl = max(dot(n, normalize(_SunDir.xyz)), 0.0);\n" +
+        "        float light = 0.55 + 0.65 * ndl;\n" +
+        "        return fixed4(alb * light, 1.0);\n" +
+        "      }\n" +
+        "      ENDHLSL\n" +
+        "    }\n" +
+        "  }\n" +
+        "}\n";
+
+    static Shader TerrainMatteShader()
+    {
+        Directory.CreateDirectory("Assets/ThunderHollow/Shaders");
+        string path = "Assets/ThunderHollow/Shaders/TerrainMatte.shader";
+        if (!File.Exists(path))
+        {
+            File.WriteAllText(path, TerrainShaderSource);
+            AssetDatabase.ImportAsset(path);
+        }
+        var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
+        if (shader == null) throw new InvalidOperationException("terrain matte shader failed to import");
+        return shader;
     }
 
     static void BuildLighting(TerrainDataJson terrainJson)
@@ -915,7 +1027,7 @@ public static class ThunderHollowBuilder
     // Studio's own colours and alphas, path/road ribbons, painted squares) under computed hillshade.
     // The bake reads the same grid the heightmap uses, so paint lands on the texels the trees and
     // holes already sit on.
-    static Texture2D BakeGroundAlbedo(GroundJson g, TerrainDataJson t)
+    static Texture2D BakeGroundAlbedo(GroundJson g, TerrainDataJson t, out Texture2D normalTex)
     {
         const int T = BakeRes;
         var px = new Color[T * T];
@@ -952,6 +1064,22 @@ public static class ThunderHollowBuilder
             grassSheet = null;
         }
 
+        // The scans' bumps (public/ground/normal.jpg), the same sheet: the terrain layer takes it as
+        // its normal map so ground reads matte and grainy the way Studio's ground does.
+        Texture2D normalSheet = null;
+        try
+        {
+            var nb = File.ReadAllBytes("Assets/Data/ground-normal.jpg");
+            normalSheet = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            if (!normalSheet.LoadImage(nb)) { normalSheet = null; }
+            else { normalSheet.wrapMode = TextureWrapMode.Repeat; }
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("ThunderHollow: ground normals unavailable: " + e.Message);
+            normalSheet = null;
+        }
+
         for (int j = 0; j < T; j++)
         {
             float yf = g.minYFt + (float)j / (T - 1) * spanY;
@@ -973,14 +1101,35 @@ public static class ThunderHollowBuilder
                     Mathf.Clamp01((40f + th * 80f) / 255f * mottle));
                 if (grassSheet != null)
                 {
-                    float gu = xf * 0.3048f / 1.524f, gv = yf * 0.3048f / 1.524f;
-                    Color gscan = grassSheet.GetPixelBilinear(Frac(gu), Frac(gv) / 9f);
-                    px[j * T + i] = Color.Lerp(px[j * T + i], gscan, 0.6f);
+                    // Studio lays the grass scan over the ground as grain, not as a wash: its colour
+                    // variation multiplies the ground's own at a grain strength of 1.6 over five feet.
+                    Color gscan = grassSheet.GetPixelBilinear(Frac(xf / 5f), Frac(yf / 5f) / 9f);
+                    Color grain = new Color(
+                        Mathf.Max(0.15f, 1f + (gscan.r * 2f - 1f) * 1.6f),
+                        Mathf.Max(0.15f, 1f + (gscan.g * 2f - 1f) * 1.6f),
+                        Mathf.Max(0.15f, 1f + (gscan.b * 2f - 1f) * 1.6f), 1f);
+                    px[j * T + i] *= grain;
+                }
+                // Studio's patches: light and dark sweeps down to a few feet, grass drier in places
+                // and lusher in others, seen from any way off.
+                {
+                    float n = Noise2(xf / 120f, yf / 120f) * 0.5f + Noise2(xf / 37f + 17f, yf / 37f + 17f) * 0.3f + Noise2(xf / 11f + 5f, yf / 11f + 5f) * 0.2f;
+                    float fine = Noise2(xf / 3.1f + 9f, yf / 3.1f + 9f) * 0.6f + Noise2(xf / 1.3f + 3f, yf / 1.3f + 3f) * 0.4f;
+                    float m = 1f + (n - 0.5f) * 0.28f + (fine - 0.5f) * 0.2f;
+                    float dry = Smoothstep(0.42f, 0.78f, Noise2(xf / 190f + 41f, yf / 190f + 41f) * 0.7f + Noise2(xf / 23f + 7f, yf / 23f + 7f) * 0.3f);
+                    float lush = Smoothstep(0.5f, 0.85f, Noise2(xf / 140f + 77f, yf / 140f + 77f) * 0.75f + Noise2(xf / 17f + 3f, yf / 17f + 3f) * 0.25f);
+                    Color c = px[j * T + i];
+                    px[j * T + i] = new Color(
+                        Mathf.Clamp01(c.r * m * Mathf.Lerp(1f, 1.15f, dry * 0.4f) * Mathf.Lerp(1f, 0.8f, lush * 0.4f)),
+                        Mathf.Clamp01(c.g * m * Mathf.Lerp(1f, 1.04f, dry * 0.4f) * Mathf.Lerp(1f, 0.96f, lush * 0.4f)),
+                        Mathf.Clamp01(c.b * m * Mathf.Lerp(1f, 0.74f, dry * 0.4f) * Mathf.Lerp(1f, 0.82f, lush * 0.4f)));
                 }
             }
         }
 
         // Areas in Studio's stacking order: rough and woods first, fairway and rule areas on top
+        var fairMask = new bool[T * T];
+        var pathMask = new bool[T * T];
         var ordered = new List<AreaEntry>(g.areas);
         ordered.Sort((a, b) => AreaOrder(a.kind).CompareTo(AreaOrder(b.kind)));
         foreach (var area in ordered)
@@ -991,7 +1140,8 @@ public static class ThunderHollowBuilder
                 pts[k] = new Vector2(
                     (area.points[k].x - g.minXFt) / spanX * (T - 1),
                     (area.points[k].y - g.minYFt) / spanY * (T - 1));
-            FillPolygon(px, T, pts, ParseColor(area.color), Mathf.Min(area.alpha * 1.25f, 0.85f));
+            FillPolygon(px, T, pts, ParseColor(area.color), Mathf.Min(area.alpha * 1.25f, 0.85f),
+                (area.kind ?? "").ToLowerInvariant() == "fairway" ? fairMask : null);
         }
 
         // Paths and roads stamped as ribbons of their Studio width
@@ -1004,7 +1154,7 @@ public static class ThunderHollowBuilder
             {
                 var a = new Vector2((line.points[k].x - g.minXFt) / spanX * (T - 1), (line.points[k].y - g.minYFt) / spanY * (T - 1));
                 var b = new Vector2((line.points[k + 1].x - g.minXFt) / spanX * (T - 1), (line.points[k + 1].y - g.minYFt) / spanY * (T - 1));
-                StampSegment(px, T, a, b, col, rTex);
+                StampSegment(px, T, a, b, col, rTex, pathMask);
             }
         }
 
@@ -1018,8 +1168,8 @@ public static class ThunderHollowBuilder
             FillRect(px, T, x0, y0, x1, y1, ParseColor(p.color), 1f);
         }
 
-        // Studio lays its scans over the painted map, not under it: real grass and dirt grain
-        // everywhere, close and far.
+        // Studio's surface detail, baked: a path carries the dirt scan's grain over its own colour,
+        // and a mown fairway keeps more of its green with the mower's bands across it.
         if (grassSheet != null)
         {
             for (int j = 0; j < T; j++)
@@ -1027,12 +1177,41 @@ public static class ThunderHollowBuilder
                 float yf = g.minYFt + (float)j / (T - 1) * spanY;
                 for (int i = 0; i < T; i++)
                 {
+                    int idx = j * T + i;
                     float xf = g.minXFt + (float)i / (T - 1) * spanX;
-                    float gu = xf * 0.3048f / 1.524f, gv = yf * 0.3048f / 1.524f;
-                    Color gscan = grassSheet.GetPixelBilinear(Frac(gu), Frac(gv) / 9f);
-                    px[j * T + i] = Color.Lerp(px[j * T + i], gscan, 0.4f);
+                    Color c = px[idx];
+                    if (pathMask[idx])
+                    {
+                        Color ds = grassSheet.GetPixelBilinear(Frac(xf / 7f), (3f + Frac(yf / 7f)) / 9f);
+                        c = new Color(
+                            Mathf.Max(0.15f, c.r * Mathf.Max(0.15f, 1f + (ds.r * 2f - 1f) * 1.4f)),
+                            Mathf.Max(0.15f, c.g * Mathf.Max(0.15f, 1f + (ds.g * 2f - 1f) * 1.4f)),
+                            Mathf.Max(0.15f, c.b * Mathf.Max(0.15f, 1f + (ds.b * 2f - 1f) * 1.4f)));
+                    }
+                    if (fairMask[idx])
+                    {
+                        float lb = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+                        float lm = (96f * 0.2126f + 109f * 0.7152f + 48f * 0.0722f) / 255f;
+                        float k = Mathf.Clamp(Mathf.Pow(lb / lm, 0.5f), 0.7f, 1.3f);
+                        c = Color.Lerp(new Color(96f / 255f * k, 109f / 255f * k, 48f / 255f * k), c, 0.45f);
+                        c *= 1f + 0.05f * Mathf.Sin((yf + xf * 0.2f) / 4.5f) - 0.025f;
+                    }
+                    px[idx] = c;
                 }
             }
+        }
+
+        // Studio carries the painted map's own saturation into 3D (its colorStrength) and keeps the
+        // turf a little deeper than paper: without this the bright fairway paints wash sun-bleached
+        // and read as a glossy sheet instead of matte turf.
+        for (int i = 0; i < px.Length; i++)
+        {
+            Color c = px[i];
+            float luma = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+            px[i] = new Color(
+                Mathf.Clamp01((luma + (c.r - luma) * 1.3f) * 0.82f),
+                Mathf.Clamp01((luma + (c.g - luma) * 1.3f) * 0.82f),
+                Mathf.Clamp01((luma + (c.b - luma) * 1.3f) * 0.82f));
         }
 
         ApplyHillshade(px, T, t);
@@ -1040,7 +1219,34 @@ public static class ThunderHollowBuilder
         var tex = new Texture2D(T, T, TextureFormat.RGBA32, false) { name = "th-ground-albedo" };
         tex.SetPixels(px);
         tex.Apply(false);
-        Debug.Log($"ThunderHollow: ground albedo baked at {T}x{T}, photo {(photo != null ? "yes" : "no")}");
+
+        // The bumps: Studio's normal sheet laid at each surface's own tile - dirt on the paths,
+        // grass everywhere else - encoded the way a normal map wants it.
+        var npx = new Color[T * T];
+        for (int j = 0; j < T; j++)
+        {
+            float yf = g.minYFt + (float)j / (T - 1) * spanY;
+            for (int i = 0; i < T; i++)
+            {
+                float xf = g.minXFt + (float)i / (T - 1) * spanX;
+                if (normalSheet != null && (pathMask[j * T + i] ? xf / 7f : xf / 5f) >= 0f)
+                {
+                    Color n = normalSheet.GetPixelBilinear(
+                        Frac(pathMask[j * T + i] ? xf / 7f : xf / 5f),
+                        Frac(pathMask[j * T + i] ? yf / 7f : yf / 5f) / 9f);
+                    npx[j * T + i] = new Color(n.r * 2f - 1f, n.g * 2f - 1f, n.b * 2f - 1f, 1f) * 0.5f + new Color(0.5f, 0.5f, 0.5f, 0f);
+                }
+                else
+                {
+                    npx[j * T + i] = new Color(0.5f, 0.5f, 1f, 1f);
+                }
+            }
+        }
+        normalTex = new Texture2D(T, T, TextureFormat.RGBA32, false) { name = "th-ground-normal" };
+        normalTex.SetPixels(npx);
+        normalTex.Apply(false);
+
+        Debug.Log($"ThunderHollow: ground albedo baked at {T}x{T}, photo {(photo != null ? "yes" : "no")}, normals {(normalSheet != null ? "yes" : "no")}");
         return tex;
     }
 
@@ -1075,7 +1281,7 @@ public static class ThunderHollowBuilder
     }
 
     // Scanline polygon fill, blended over what is already there
-    static void FillPolygon(Color[] px, int T, Vector2[] pts, Color col, float alpha)
+    static void FillPolygon(Color[] px, int T, Vector2[] pts, Color col, float alpha, bool[] mask = null)
     {
         if (alpha <= 0f) return;
         int rowMin = T, rowMax = 0;
@@ -1101,11 +1307,11 @@ public static class ThunderHollowBuilder
             if (xs.Count < 2) continue;
             xs.Sort();
             for (int s = 0; s + 1 < xs.Count; s += 2)
-                FillRect(px, T, xs[s], j, xs[s + 1] + 1f, j + 1f, col, alpha);
+                FillRect(px, T, xs[s], j, xs[s + 1] + 1f, j + 1f, col, alpha, mask);
         }
     }
 
-    static void FillRect(Color[] px, int T, float x0, float y0, float x1, float y1, Color col, float alpha)
+    static void FillRect(Color[] px, int T, float x0, float y0, float x1, float y1, Color col, float alpha, bool[] mask = null)
     {
         int ix0 = Mathf.Max(0, Mathf.FloorToInt(x0));
         int ix1 = Mathf.Min(T - 1, Mathf.CeilToInt(x1));
@@ -1113,11 +1319,14 @@ public static class ThunderHollowBuilder
         int iy1 = Mathf.Min(T - 1, Mathf.CeilToInt(y1));
         for (int j = iy0; j <= iy1; j++)
             for (int i = ix0; i <= ix1; i++)
+            {
                 px[j * T + i] = Color.Lerp(px[j * T + i], col, alpha);
+                if (mask != null) mask[j * T + i] = true;
+            }
     }
 
     // A ribbon of half-width rTex stamped along a segment
-    static void StampSegment(Color[] px, int T, Vector2 a, Vector2 b, Color col, float rTex)
+    static void StampSegment(Color[] px, int T, Vector2 a, Vector2 b, Color col, float rTex, bool[] mask = null)
     {
         float len = Vector2.Distance(a, b);
         int steps = Mathf.Max(1, Mathf.CeilToInt(len / Math.Max(rTex * 0.5f, 0.5f)));
@@ -1134,6 +1343,7 @@ public static class ThunderHollowBuilder
                     int x = cx + dx, y = cy + dy;
                     if (x < 0 || y < 0 || x >= T || y >= T) continue;
                     px[y * T + x] = Color.Lerp(px[y * T + x], col, 0.85f);
+                    if (mask != null) mask[y * T + x] = true;
                 }
         }
     }
@@ -1234,6 +1444,21 @@ public static class ThunderHollowBuilder
         var material = GetOrBuildMaterial(path, name, ParseColor(colorHex), 0.3f);
         material.SetFloat("_Cull", 0f);
         return material;
+    }
+
+    static Texture2D LoadDataTexture(string file)
+    {
+        return AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Data/" + file);
+    }
+
+    static Mesh MakeMeshUV(string name, List<Vector3> verts, List<int> tris, List<Vector2> uvs)
+    {
+        var mesh = new Mesh { name = name };
+        mesh.vertices = verts.ToArray();
+        mesh.triangles = tris.ToArray();
+        mesh.uv = uvs.ToArray();
+        mesh.RecalculateNormals();
+        return mesh;
     }
 
     static Mesh MakeMesh(string name, List<Vector3> verts, List<int> tris)
