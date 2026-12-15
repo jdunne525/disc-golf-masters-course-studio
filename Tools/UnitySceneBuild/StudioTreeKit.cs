@@ -433,7 +433,7 @@ public static class StudioTreeKit
     const string ShaderSource =
         "Shader \"ThunderHollow/LeafCutout\"\n" +
         "{\n" +
-        "  Properties { _BaseMap(\"Atlas\", 2D) = \"white\" {} _Tint(\"Tint\", Color) = (1,1,1,1) _SunDir(\"SunDir\", Vector) = (0,1,0,0) }\n" +
+        "  Properties { _BaseMap(\"Atlas\", 2D) = \"white\" {} _Tint(\"Tint\", Color) = (1,1,1,1) _SunDir(\"SunDir\", Vector) = (0,1,0,0) _ClipOn(\"ClipOn\", Float) = 1 }\n" +
         "  SubShader\n" +
         "  {\n" +
         "    Tags { \"Queue\"=\"AlphaTest\" \"RenderType\"=\"TransparentCutout\" \"IgnoreProjection\"=\"True\" }\n" +
@@ -446,7 +446,7 @@ public static class StudioTreeKit
         "      #include \"UnityCG.cginc\"\n" +
         "      struct appdata { float4 vertex : POSITION; float3 normal : NORMAL; float4 color : COLOR; float2 uv : TEXCOORD0; };\n" +
         "      struct v2f { float4 pos : SV_POSITION; float3 nrm : TEXCOORD0; float4 col : TEXCOORD1; float2 uv : TEXCOORD2; };\n" +
-        "      sampler2D _BaseMap; float4 _BaseMap_ST; float4 _Tint; float4 _SunDir;\n" +
+        "      sampler2D _BaseMap; float4 _BaseMap_ST; float4 _Tint; float4 _SunDir; float _ClipOn;\n" +
         "      v2f vert(appdata v)\n" +
         "      {\n" +
         "        v2f o;\n" +
@@ -459,7 +459,7 @@ public static class StudioTreeKit
         "      fixed4 frag(v2f i) : SV_Target\n" +
         "      {\n" +
         "        fixed4 t = tex2D(_BaseMap, i.uv);\n" +
-        "        clip(t.a - 0.42);\n" +
+        "        clip(mix(1.0, t.a - 0.42, _ClipOn));\n" +
         "        float ndl = max(dot(normalize(i.nrm), normalize(_SunDir.xyz)), 0.0);\n" +
         "        float light = 0.5 + 0.6 * ndl;\n" +
         "        fixed3 base = t.rgb * i.col.rgb * _Tint.rgb * 0.9;\n" +
@@ -492,6 +492,21 @@ public static class StudioTreeKit
         mat = new Material(LeafShader()) { name = "ThunderHollowLeaf_" + key };
         mat.SetColor("_Tint", tint);
         mat.SetVector("_SunDir", new Vector4(sunDir.x, sunDir.y, sunDir.z, 0f));
+        mat.SetTexture("_BaseMap", needles ? NeedleAtlasAsset() : LeafAtlasAsset(species));
+        LeafMats[key] = mat;
+        return mat;
+    }
+
+    public static Material LeafSolidMaterial(Color tint, string species, bool needles, Vector3 sunDir)
+    {
+        // Opaque crown core: same shader with clipping off, so the mass behind the cards shows
+        // leaf texture instead of the branches and sky through every gap between cards.
+        string key = "solid_" + tint.r.ToString("F3") + "_" + tint.g.ToString("F3") + "_" + tint.b.ToString("F3") + "_" + species + (needles ? "_n" : "");
+        if (LeafMats.TryGetValue(key, out var mat)) return mat;
+        mat = new Material(LeafShader()) { name = "ThunderHollowLeafSolid_" + key };
+        mat.SetColor("_Tint", tint);
+        mat.SetVector("_SunDir", new Vector4(sunDir.x, sunDir.y, sunDir.z, 0f));
+        mat.SetFloat("_ClipOn", 0f);
         mat.SetTexture("_BaseMap", needles ? NeedleAtlasAsset() : LeafAtlasAsset(species));
         LeafMats[key] = mat;
         return mat;

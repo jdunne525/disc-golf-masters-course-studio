@@ -431,6 +431,14 @@ public static class ThunderHollowBuilder
             var leafMat = StudioTreeKit.LeafMaterial(tint, proto.Species, proto.Needles, StudioSunDir());
             lmr.sharedMaterial = leafMat;
             leafGo.transform.localScale = scale;
+            var massGo = new GameObject("mass");
+            massGo.transform.parent = leafGo.transform.parent;
+            massGo.transform.localPosition = Vector3.zero;
+            massGo.transform.localRotation = Quaternion.identity;
+            massGo.transform.localScale = scale;
+            massGo.AddComponent<MeshFilter>().sharedMesh = proto.Mass;
+            massGo.AddComponent<MeshRenderer>().sharedMaterial =
+                StudioTreeKit.LeafSolidMaterial(tint, proto.Species, proto.Needles, StudioSunDir());
             index++;
         }
         treesRoot.isStatic = true;
