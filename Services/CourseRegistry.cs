@@ -120,6 +120,10 @@ internal sealed partial class CourseRegistry
                     record.Layout.layoutPreviewImageTexture = card;
                     record.CourseCardTexture = card;
                     record.CourseCardSprite = Sprite.Create(card, new Rect(0, 0, card.width, card.height), new Vector2(0.5f, 0.5f));
+                    // The card's name is how a run inside the game recognises this card: the course
+                    // list's own labels carry no readable text in this build, so the preview sprite
+                    // carries the course id and the auto-run matches the needle against it.
+                    record.CourseCardSprite.name = record.Definition.Id;
                 }
                 _log.LogInfo($"Registered custom course '{record.Definition.Name}' on scene '{record.Layout.sceneName}'.");
             }
