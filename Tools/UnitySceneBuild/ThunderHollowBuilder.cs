@@ -135,7 +135,7 @@ public static class ThunderHollowBuilder
     const string BuildDir = "build";
     // Ground albedo bake resolution. The plan asked for 512x512; 1024 keeps the site photo readable
     // from the tee while staying far inside the bundle sizes proven playable this session.
-    const int BakeRes = 1024;
+    const int BakeRes = 2048;
 
     public static void Run()
     {
@@ -213,21 +213,11 @@ public static class ThunderHollowBuilder
         // the surface spans x 0..width, z 0..length, matching the document coordinates the trees,
         // holes and the ground mesh collider use.
         go.transform.position = Vector3.zero;
-        var terrain = go.AddComponent<Terrain>();
         // The disc's own collision matrix ignores the game's Terrain layer, so ground starts on the
         // Default layer: the disc collides with it, the loader's first-contact remap moves it onto the
         // Terrain layer, and the game grounds from that event exactly as it does on other imported maps.
         go.layer = 0;
-        var td = new TerrainData();
-        td.heightmapResolution = data.sizeX;
         float heightRange = Math.Max(data.maxHeightMeters - data.minHeightMeters, 1f);
-        td.size = new Vector3(data.widthMeters, heightRange, data.lengthMeters);
-
-        var hm = new float[data.sizeZ, data.sizeX];
-        for (int j = 0; j < data.sizeZ; j++)
-            for (int i = 0; i < data.sizeX; i++)
-                hm[j, i] = data.heights[j * data.sizeX + i];
-        td.SetHeights(0, 0, hm);
 
         // Ground albedo: the document's site photo, Studio's area fills, path/road lines, painted
         // squares and computed hillshade, baked the way Studio's own ground reads (photo under the
@@ -244,49 +234,35 @@ public static class ThunderHollowBuilder
             groundNormal = null;
         }
         AssetDatabase.CreateAsset(albedo, "Assets/ThunderHollow/Textures/ground-albedo.tex");
-        var layer = new TerrainLayer
-        {
-            diffuseTexture = albedo,
-            tileSize = new Vector2(data.widthMeters, data.lengthMeters),
-            metallic = 0f,
-            // The look renders are matte: any sheen on the ground reads as a wet plastic film, and
-            // Studio's own scans carry the bumps that make ground read matte up close.
-            smoothness = 0f,
-            normalMapTexture = groundNormal,
-        };
-        AssetDatabase.CreateAsset(layer, "Assets/ThunderHollow/Materials/terrain-layer.layer");
 
-        var shader = Shader.Find("Universal Render Pipeline/Terrain/Lit");
-        if (shader == null) throw new InvalidOperationException("URP Terrain/Lit shader not found");
-        var terrainMat = new Material(shader) { name = "ThunderHollowTerrainMaterial" };
-        terrainMat.SetTexture("_BaseMap", albedo);
-        terrainMat.SetColor("_SpecularColor", Color.black);
-        terrainMat.SetFloat("_Smoothness", 0f);
-        AssetDatabase.CreateAsset(terrainMat, "Assets/ThunderHollow/Materials/terrain.mat");
-
-        td.terrainLayers = new[] { layer };
-        terrain.terrainData = td;
-        terrain.materialTemplate = terrainMat;
-        AssetDatabase.SaveAssets();
-        Debug.Log("ThunderHollow: terrain built with baked ground albedo");
-
-        // Unity 6.3 refuses to build a TerrainCollider from a bundle-loaded scene
-        // ("TerrainCollider: MeshCollider is not supported on terrain at the moment"), which leaves
-        // the ground without physics and the disc falling through. Carry the same surface as an
-        // explicit decimated MeshCollider instead.
+        // The visible surface: the same grid as the collider at full resolution, carrying Studio's
+        // baked albedo and normals under the matte shader. The Terrain component is gone: its
+        // material path did not survive the bundle reliably and its shader is the only one on the
+        // ground with a specular term; a mesh renderer with a runtime material is the path the leaf,
+        // bark and structure materials proved carries textures and custom shaders through the
+        // bundle, and the matte shader has no specular term at all, so no sheen at any angle.
         var groundGo = new GameObject("ThunderHollowGround");
         // The ground mesh vertices are authored centred on their own local origin, so the ground
-        // object carries the half-size offset itself; it must not inherit the terrain's transform,
-        // which now sits at the origin because Unity grows the terrain surface from there.
+        // object carries the half-size offset itself.
         groundGo.transform.position = new Vector3(data.widthMeters * 0.5f, 0f, data.lengthMeters * 0.5f);
         groundGo.layer = 0;
         groundGo.isStatic = true;
+        var groundMesh = BuildGroundMesh(data, heightRange, data.sizeX);
+        AssetDatabase.CreateAsset(groundMesh, "Assets/ThunderHollow/Meshes/ground.mesh");
         var mf = groundGo.AddComponent<MeshFilter>();
-        mf.sharedMesh = BuildGroundMesh(data, heightRange, 129);
+        mf.sharedMesh = groundMesh;
+        var mr = groundGo.AddComponent<MeshRenderer>();
+        var groundMat = new Material(TerrainMatteShader()) { name = "ThunderHollowGroundMaterial" };
+        groundMat.SetTexture("_BaseMap", albedo);
+        if (groundNormal != null) groundMat.SetTexture("_NormalMap", groundNormal);
+        groundMat.SetVector("_SunDir", new Vector4(StudioSunDir().x, StudioSunDir().y, StudioSunDir().z, 0f));
+        mr.sharedMaterial = groundMat;
         var mc = groundGo.AddComponent<MeshCollider>();
-        mc.sharedMesh = mf.sharedMesh;
+        mc.sharedMesh = groundMesh;
         mc.convex = false;
-        Debug.Log("ThunderHollow: ground MeshCollider built");
+        AssetDatabase.SaveAssets();
+        Debug.Log("ThunderHollow: ground mesh built with baked albedo and matte shader");
+
         return go;
     }
 
@@ -317,9 +293,14 @@ public static class ThunderHollowBuilder
                 tris.Add(a); tris.Add(c); tris.Add(b);
                 tris.Add(b); tris.Add(c); tris.Add(d);
             }
+        var uvs = new List<Vector2>(verts.Count);
+        for (int j = 0; j < samples; j++)
+            for (int i = 0; i < samples; i++)
+                uvs.Add(new Vector2((float)i / (samples - 1), (float)j / (samples - 1)));
         var mesh = new Mesh { name = "th-ground" };
         mesh.vertices = verts.ToArray();
         mesh.triangles = tris.ToArray();
+        mesh.uv = uvs.ToArray();
         mesh.RecalculateNormals();
         return mesh;
 
@@ -825,7 +806,7 @@ public static class ThunderHollowBuilder
         "        fixed3 nm = tex2D(_NormalMap, i.uv).rgb * 2.0 - 1.0;\n" +
         "        n = normalize(n + nm * 0.6);\n" +
         "        float ndl = max(dot(n, normalize(_SunDir.xyz)), 0.0);\n" +
-        "        float light = 0.55 + 0.65 * ndl;\n" +
+        "        float light = 0.42 + 0.58 * ndl;\n" +
         "        return fixed4(alb * light, 1.0);\n" +
         "      }\n" +
         "      ENDHLSL\n" +
@@ -837,7 +818,7 @@ public static class ThunderHollowBuilder
     {
         Directory.CreateDirectory("Assets/ThunderHollow/Shaders");
         string path = "Assets/ThunderHollow/Shaders/TerrainMatte.shader";
-        if (!File.Exists(path))
+        if (!File.Exists(path) || File.ReadAllText(path) != TerrainShaderSource)
         {
             File.WriteAllText(path, TerrainShaderSource);
             AssetDatabase.ImportAsset(path);
