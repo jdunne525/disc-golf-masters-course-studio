@@ -262,11 +262,11 @@ public static class StudioTreeKit
                 float len = 30f * l[3], w = 12f * l[3];
                 float inner = Mathf.Min(1f, Mathf.Sqrt(
                     (l[0] - cx) * (l[0] - cx) + (l[1] - (oy + S * 0.55f)) * (l[1] - (oy + S * 0.55f))) / (S * 0.45f));
-                float lum = (0.62f + rnd() * 0.34f) * (0.8f + 0.2f * inner) + (rnd() < 0.12f ? 0.14f : 0f);
+                float lum = (0.62f + rnd() * 0.34f) * (0.8f + 0.2f * inner) + (rnd() < 0.12f ? 0.08f : 0f);
                 float warm = (rnd() - 0.5f) * 0.16f;
-                float r = Mathf.Min(255f, 186f * lum * (1f + warm));
-                float g = Mathf.Min(255f, 220f * lum);
-                float b = Mathf.Min(255f, 160f * lum * (1f - warm));
+                float r = Mathf.Min(255f, 132f * lum * (1f + warm));
+                float g = Mathf.Min(255f, 168f * lum);
+                float b = Mathf.Min(255f, 104f * lum * (1f - warm));
                 Color c1 = new Color(r / 255f, g / 255f, b / 255f, 1f);
                 Color c0 = new Color(c1.r * 0.74f, c1.g * 0.74f, c1.b * 0.74f, 1f);
                 Color c2 = new Color(c1.r * 0.88f, c1.g * 0.88f, c1.b * 0.88f, 1f);
@@ -420,8 +420,9 @@ public static class StudioTreeKit
         "        fixed4 t = tex2D(_BaseMap, i.uv);\n" +
         "        clip(t.a - 0.42);\n" +
         "        float ndl = max(dot(normalize(i.nrm), normalize(_SunDir.xyz)), 0.0);\n" +
-        "        float light = 0.45 + 0.75 * ndl;\n" +
-        "        fixed3 rgb = t.rgb * i.col.rgb * _Tint.rgb * light + t.rgb * i.col.rgb * _Tint.rgb * 0.06;\n" +
+        "        float light = 0.38 + 0.72 * ndl;\n" +
+        "        fixed3 base = t.rgb * i.col.rgb * _Tint.rgb * 0.9;\n" +
+        "        fixed3 rgb = base * light + base * 0.06;\n" +
         "        return fixed4(rgb, 1.0);\n" +
         "      }\n" +
         "      ENDHLSL\n" +
@@ -433,7 +434,7 @@ public static class StudioTreeKit
     {
         Directory.CreateDirectory("Assets/ThunderHollow/Shaders");
         string path = "Assets/ThunderHollow/Shaders/LeafCutout.shader";
-        if (!File.Exists(path))
+        if (!File.Exists(path) || File.ReadAllText(path) != ShaderSource)
         {
             File.WriteAllText(path, ShaderSource);
             AssetDatabase.ImportAsset(path);

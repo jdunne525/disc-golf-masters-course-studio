@@ -325,7 +325,20 @@ internal static partial class CourseScenePatcher
             var variant = CourseRegistry.ParseVariant(custom.Definition.Holes[index].TeeVariant);
             var tee = currentHole.GetTeepad(variant) ?? currentHole.ActiveTeepad;
             if (tee != null)
-                player.transform.SetPositionAndRotation(tee.GetPositionFromTeepad(), tee.GetRotationFromTeepad());
+            {
+                var spawnPosition = tee.GetPositionFromTeepad();
+                var spawnRotation = tee.GetRotationFromTeepad();
+                // On an imported map the tee pad's own rotation is the base course's, so the player
+                // can spawn facing away from the basket; face the basket itself instead.
+                var basketT = currentHole.ActiveBasket != null ? currentHole.ActiveBasket.transform : null;
+                if (basketT != null)
+                {
+                    var dir = basketT.position - spawnPosition;
+                    dir.y = 0f;
+                    if (dir.sqrMagnitude > 0.01f) spawnRotation = Quaternion.LookRotation(dir.normalized, Vector3.up);
+                }
+                player.transform.SetPositionAndRotation(spawnPosition, spawnRotation);
+            }
         }
 
         CourseSceneCardCapture.Schedule(custom, currentHole);
@@ -703,10 +716,10 @@ internal static partial class CourseScenePatcher
                 ? Quaternion.LookRotation(direction.normalized, Vector3.up)
                 : tee.transform.rotation;
             aimRotation = Quaternion.AngleAxis(holeDefinition.TeeYawDegrees, Vector3.up) * aimRotation;
-            // The game uses the tee's child aim transform, which may have its
-            // own rotation relative to the visible teepad.
-            var localAimRotation = tee.aim == null ? Quaternion.identity : Quaternion.Inverse(tee.transform.rotation) * tee.aim.rotation;
-            var teeRotation = aimRotation * Quaternion.Inverse(localAimRotation);
+            // The tee pad's own rotation is what the game reads when it grounds the player at the
+            // tee, so it must face the basket itself; compensating for the aim child's local rotation
+            // here left the player spawning a quarter-turn off on imported maps.
+            var teeRotation = aimRotation;
             var basketRotation = Quaternion.Euler(0f, holeDefinition.BasketYawDegrees, 0f);
 
             tee.transform.SetPositionAndRotation(teePosition, teeRotation);
@@ -766,7 +779,19 @@ internal static partial class CourseScenePatcher
             var variant = CourseRegistry.ParseVariant(custom.Definition.Holes[index].TeeVariant);
             var tee = currentHole.GetTeepad(variant) ?? currentHole.ActiveTeepad;
             if (tee != null)
-                player.transform.SetPositionAndRotation(tee.GetPositionFromTeepad(), tee.GetRotationFromTeepad());
+            {
+                var spawnPosition = tee.GetPositionFromTeepad();
+                var spawnRotation = tee.GetRotationFromTeepad();
+                // Same facing rule as at apply: the player starts every hole turned towards its basket.
+                var basketT = currentHole.ActiveBasket != null ? currentHole.ActiveBasket.transform : null;
+                if (basketT != null)
+                {
+                    var dir = basketT.position - spawnPosition;
+                    dir.y = 0f;
+                    if (dir.sqrMagnitude > 0.01f) spawnRotation = Quaternion.LookRotation(dir.normalized, Vector3.up);
+                }
+                player.transform.SetPositionAndRotation(spawnPosition, spawnRotation);
+            }
         }
 
         if (currentHole != null)

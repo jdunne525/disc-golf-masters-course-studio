@@ -150,7 +150,7 @@ public static class ThunderHollowBuilder
             EnsureFolders();
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            var terrainGo = BuildTerrain(terrainJson, groundJson);
+            var terrainGo = BuildTerrain(terrainJson, groundJson, treesJson);
             BuildTrees(terrainGo, terrainJson, treesJson);
             if (sceneryJson != null)
             {
@@ -204,7 +204,7 @@ public static class ThunderHollowBuilder
         }
     }
 
-    static GameObject BuildTerrain(TerrainDataJson data, GroundJson ground)
+    static GameObject BuildTerrain(TerrainDataJson data, GroundJson ground, TreesJson trees)
     {
         var go = new GameObject("ThunderHollowTerrain");
         // Unity's terrain surface grows from the transform's position in +X/+Z (local 0..size), it is
@@ -226,7 +226,7 @@ public static class ThunderHollowBuilder
         Texture2D albedo, groundNormal;
         if (ground != null)
         {
-            albedo = BakeGroundAlbedo(ground, data, out groundNormal);
+            albedo = BakeGroundAlbedo(ground, data, out groundNormal, trees);
         }
         else
         {
@@ -252,10 +252,14 @@ public static class ThunderHollowBuilder
         var mf = groundGo.AddComponent<MeshFilter>();
         mf.sharedMesh = groundMesh;
         var mr = groundGo.AddComponent<MeshRenderer>();
-        var groundMat = new Material(TerrainMatteShader()) { name = "ThunderHollowGroundMaterial" };
+        // URP Lit so the ground takes the scene's sun and its shadow map: tree shadows land on it
+        // and the light reads as light. Matte by property: smoothness 0 and a black specular, the
+        // values that kept the sheen out of the terrain path.
+        var groundMat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ThunderHollowGroundMaterial" };
         groundMat.SetTexture("_BaseMap", albedo);
-        if (groundNormal != null) groundMat.SetTexture("_NormalMap", groundNormal);
-        groundMat.SetVector("_SunDir", new Vector4(StudioSunDir().x, StudioSunDir().y, StudioSunDir().z, 0f));
+        groundMat.SetColor("_BaseColor", Color.white);
+        groundMat.SetColor("_SpecularColor", Color.black);
+        groundMat.SetFloat("_Smoothness", 0f);
         mr.sharedMaterial = groundMat;
         var mc = groundGo.AddComponent<MeshCollider>();
         mc.sharedMesh = groundMesh;
@@ -834,16 +838,16 @@ public static class ThunderHollowBuilder
         var light = lightGo.AddComponent<Light>();
         light.type = LightType.Directional;
         // Studio's demo light: a strong sun (CourseView's "strong sun, soft even sky"), warm white
-        light.intensity = 1.1f;
+        light.intensity = 1.35f;
         light.color = new Color(1f, 0.965f, 0.898f); // Studio's 0xfff6e5
         lightGo.transform.rotation = Quaternion.Euler(45f, -30f, 0f);
         light.shadows = LightShadows.Soft;
 
         // Ambient matched to Studio's midday sky picture and its average colour (#9097a3)
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-        RenderSettings.ambientSkyColor = new Color(0.28f, 0.31f, 0.36f);
-        RenderSettings.ambientEquatorColor = new Color(0.22f, 0.24f, 0.21f);
-        RenderSettings.ambientGroundColor = new Color(0.10f, 0.11f, 0.09f);
+        RenderSettings.ambientSkyColor = new Color(0.20f, 0.23f, 0.28f);
+        RenderSettings.ambientEquatorColor = new Color(0.16f, 0.18f, 0.16f);
+        RenderSettings.ambientGroundColor = new Color(0.07f, 0.08f, 0.06f);
 
         var skyShader = Shader.Find("Skybox/Procedural");
         if (skyShader != null)
@@ -1008,7 +1012,7 @@ public static class ThunderHollowBuilder
     // Studio's own colours and alphas, path/road ribbons, painted squares) under computed hillshade.
     // The bake reads the same grid the heightmap uses, so paint lands on the texels the trees and
     // holes already sit on.
-    static Texture2D BakeGroundAlbedo(GroundJson g, TerrainDataJson t, out Texture2D normalTex)
+    static Texture2D BakeGroundAlbedo(GroundJson g, TerrainDataJson t, out Texture2D normalTex, TreesJson trees)
     {
         const int T = BakeRes;
         var px = new Color[T * T];
@@ -1190,9 +1194,46 @@ public static class ThunderHollowBuilder
             Color c = px[i];
             float luma = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
             px[i] = new Color(
-                Mathf.Clamp01((luma + (c.r - luma) * 1.3f) * 0.82f),
-                Mathf.Clamp01((luma + (c.g - luma) * 1.3f) * 0.82f),
-                Mathf.Clamp01((luma + (c.b - luma) * 1.3f) * 0.82f));
+                Mathf.Clamp01((luma + (c.r - luma) * 1.15f) * 0.45f),
+                Mathf.Clamp01((luma + (c.g - luma) * 1.15f) * 0.45f),
+                Mathf.Clamp01((luma + (c.b - luma) * 1.15f) * 0.45f));
+        }
+
+        // Studio's own renders ground the trees with the document's sun. The game's pipeline casts
+        // no shadow map onto an imported map, so the same short midday shadows are baked into the
+        // albedo instead: one soft pool per tree, offset away from the sun by a third of its height.
+        if (trees != null && trees.trees.Count > 0)
+        {
+            var sun = StudioSunDir();
+            float hlen = Mathf.Sqrt(sun.x * sun.x + sun.z * sun.z);
+            if (hlen > 0.001f)
+            {
+                float hx = sun.x / hlen;
+                float hz = sun.z / hlen;
+                float tpm = T / (spanX * 0.3048f);
+                for (int n = 0; n < trees.trees.Count; n++)
+                {
+                    var tr = trees.trees[n];
+                    float cx = (tr.x / 0.3048f - g.minXFt) / spanX * (T - 1) - hx * tr.height * 0.35f * tpm;
+                    float cy = (tr.z / 0.3048f - g.minYFt) / spanY * (T - 1) - hz * tr.height * 0.35f * tpm;
+                    float r0 = tr.radius * 1.15f * tpm;
+                    int x0 = Mathf.Max(0, (int)(cx - r0)), x1 = Mathf.Min(T - 1, (int)(cx + r0));
+                    int y0 = Mathf.Max(0, (int)(cy - r0)), y1 = Mathf.Min(T - 1, (int)(cy + r0));
+                    for (int j = y0; j <= y1; j++)
+                        for (int i = x0; i <= x1; i++)
+                        {
+                            float dx = (i - cx) / r0, dy = (j - cy) / r0;
+                            float d2 = dx * dx + dy * dy;
+                            if (d2 >= 1f) continue;
+                            float fall = 1f - d2;
+                            fall *= fall;
+                            float k = Mathf.Lerp(1f, 0.55f, fall);
+                            int idx = j * T + i;
+                            var c = px[idx];
+                            px[idx] = new Color(c.r * k, c.g * k, c.b * k, c.a);
+                        }
+                }
+            }
         }
 
         ApplyHillshade(px, T, t);
