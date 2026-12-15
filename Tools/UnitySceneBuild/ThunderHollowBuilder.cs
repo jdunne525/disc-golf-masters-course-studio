@@ -797,7 +797,11 @@ public static class ThunderHollowBuilder
             var tex = ForceAlphaTexture($"Assets/Data/ez-obj/flower_{color}-0.png");
             var mat = GetFaceMaterial($"Assets/ThunderHollow/Materials/flower_{color}.mat", $"ThunderHollowFlower{color}", "#ffffff");
             if (tex != null) mat.SetTexture("_BaseMap", tex);
-            AddTuftRenderer(root, $"flower_{color}", MergeInstances(mesh, flowerSpots), mat);
+            var ci = color == "blue" ? 0 : color == "white" ? 1 : 2;
+            var subset = new List<(Vector3 pos, float yaw, float scale)>();
+            for (int i = 0; i < flowerSpots.Count; i++)
+                if (i % 3 == ci) subset.Add(flowerSpots[i]);
+            AddTuftRenderer(root, $"flower_{color}", MergeInstances(mesh, subset), mat);
         }
         AssetDatabase.SaveAssets();
         Debug.Log($"ThunderHollow: {grassSpots.Count} grass tufts and {flowerSpots.Count} flowers scattered");
@@ -822,7 +826,7 @@ public static class ThunderHollowBuilder
         var mat = new Material(shader);
         mat.name = "ThunderHollowTuft";
         if (tex != null) mat.SetTexture("_BaseMap", tex);
-        mat.SetColor("_Tint", new Color(0.85f, 0.95f, 0.8f));
+        mat.SetColor("_Tint", new Color(0.42f, 0.6f, 0.32f));
         mat.SetVector("_SunDir", StudioSunDir());
         // Runtime materials do not survive the bundle path; the tuft material must be an asset.
         AssetDatabase.CreateAsset(mat, "Assets/ThunderHollow/Materials/tuft.mat");
@@ -869,6 +873,7 @@ public static class ThunderHollowBuilder
         {
             ti.alphaSource = TextureImporterAlphaSource.FromInput;
             ti.alphaIsTransparency = true;
+            ti.mipmapEnabled = false;
             ti.textureCompression = TextureImporterCompression.Uncompressed;
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
         }

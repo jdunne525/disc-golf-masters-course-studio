@@ -389,14 +389,38 @@ public static class StudioTreeKit
         // ez-tree's own species leaf atlases, as-is, composited onto the card grid so the
         // existing cell UVs land on real leaf sprites with their alpha intact.
         var t = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Data/leaf-atlas-" + species + ".png");
-        return t != null ? t : NeedleAtlasAsset();
+        if (t == null) return NeedleAtlasAsset();
+        ForceCutoutImport("Assets/Data/leaf-atlas-" + species + ".png");
+        return t;
+    }
+
+    // Mipmaps average a cutout atlas's leaf alpha with the transparent gaps between leaves, so at
+    // distance whole leaves fall under the clip threshold and holes open in them. Cutout textures
+    // never mip; alpha stays binary at every level the shader samples.
+    public static void ForceCutoutImport(string path)
+    {
+        var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (ti == null) return;
+        if (ti.mipmapEnabled || ti.alphaSource != TextureImporterAlphaSource.FromInput ||
+            ti.alphaIsTransparency != true)
+        {
+            ti.mipmapEnabled = false;
+            ti.alphaSource = TextureImporterAlphaSource.FromInput;
+            ti.alphaIsTransparency = true;
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+        }
     }
 
     public static Texture2D NeedleAtlasAsset()
     {
         string path = "Assets/ThunderHollow/Textures/needle-atlas-studio.png";
         var existing = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
-        return existing != null ? existing : SaveTextureAsset(NeedleAtlas(), path);
+        if (existing != null)
+        {
+            ForceCutoutImport(path);
+            return existing;
+        }
+        return SaveTextureAsset(NeedleAtlas(), path);
     }
 
     public static Texture2D BarkAsset()
@@ -685,7 +709,7 @@ public static class StudioTreeKit
                     Vector3 outv = new Vector3(p.x, 0f, p.z).normalized;
                     Vector3 facing = (Vector3.up + outv * (0.35f + rnd() * 0.3f) + new Vector3(rnd() - 0.5f, 0f, rnd() - 0.5f) * 0.5f).normalized;
                     float s = near
-                        ? Mathf.Max(0.065f, Mathf.Min(0.17f, L * 0.78f))
+                        ? Mathf.Max(0.12f, Mathf.Min(0.3f, L * 0.78f))
                         : Mathf.Max(0.1f, Mathf.Min(0.3f, L * 1.5f));
                     Vector3 radial = new Vector3(p.x / width, (p.y - 0.5f) * 0.6f, p.z / width);
                     Vector3 normal = radial.sqrMagnitude > 1e-6f
