@@ -737,6 +737,10 @@ internal static partial class CourseScenePatcher
             SetTeeSignVisible(tee, false);
             SetVisible(basket.gameObject, holeDefinition.BasketEnabled);
             holeSettings.activePinVariant = pinVariant;
+            // The ground truth for hole placement in game: the transforms the game's own tee pad
+            // and basket objects ended at. Tools/VerifyGlideLineHoles.cjs reads these lines back
+            // and compares them against the GlideLine document hole by hole.
+            Plugin.LogSource.LogInfo($"Placed hole {i + 1} of '{custom.Definition.Name}': tee=({teePosition.x:F2}, {teePosition.y:F2}, {teePosition.z:F2}) basket=({basketPosition.x:F2}, {basketPosition.y:F2}, {basketPosition.z:F2}) length={holeDefinition.LengthMeters}m par={holeDefinition.Par}.");
             holeSettings.activeTeeVariant = teeVariant;
             basket.par = holeDefinition.Par;
             Plugin.LogSource.LogInfo($"Imported hole {i + 1}: tee=({teePosition.x:F1},{teePosition.y:F1},{teePosition.z:F1}), basket=({basketPosition.x:F1},{basketPosition.y:F1},{basketPosition.z:F1}), par={holeDefinition.Par}, nominalLength={holeDefinition.LengthMeters}m, OB zones={holeDefinition.ObZones.Count}.");

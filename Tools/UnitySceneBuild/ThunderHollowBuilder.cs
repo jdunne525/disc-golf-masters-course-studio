@@ -97,9 +97,12 @@ public static class ThunderHollowBuilder
     static GameObject BuildTerrain(TerrainDataJson data)
     {
         var go = new GameObject("ThunderHollowTerrain");
-        // Unity centers the terrain surface on its transform: place it so the surface spans
-        // x 0..width, z 0..length, matching the document coordinates used for trees and holes.
-        go.transform.position = new Vector3(data.widthMeters * 0.5f, 0f, data.lengthMeters * 0.5f);
+        // Unity's terrain surface grows from the transform's position in +X/+Z (local 0..size), it is
+        // not centred on the transform: a top-down probe render showed the surface anchored at the
+        // transform, offset half a map from the trees and holes. Keep the transform at the origin so
+        // the surface spans x 0..width, z 0..length, matching the document coordinates the trees,
+        // holes and the ground mesh collider use.
+        go.transform.position = Vector3.zero;
         var terrain = go.AddComponent<Terrain>();
         // The disc's own collision matrix ignores the game's Terrain layer, so ground starts on the
         // Default layer: the disc collides with it, the loader's first-contact remap moves it onto the
@@ -139,7 +142,10 @@ public static class ThunderHollowBuilder
         // the ground without physics and the disc falling through. Carry the same surface as an
         // explicit decimated MeshCollider instead.
         var groundGo = new GameObject("ThunderHollowGround");
-        groundGo.transform.position = go.transform.position;
+        // The ground mesh vertices are authored centred on their own local origin, so the ground
+        // object carries the half-size offset itself; it must not inherit the terrain's transform,
+        // which now sits at the origin because Unity grows the terrain surface from there.
+        groundGo.transform.position = new Vector3(data.widthMeters * 0.5f, 0f, data.lengthMeters * 0.5f);
         groundGo.layer = 0;
         groundGo.isStatic = true;
         var mf = groundGo.AddComponent<MeshFilter>();
