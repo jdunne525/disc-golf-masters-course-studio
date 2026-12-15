@@ -124,6 +124,15 @@ function hslToRgb({ h, s, l }) {
 }
 const toHex = ({ r, g, b }) => '#' + [r, g, b].map((v) => Math.round(clamp(v, 0, 1) * 255).toString(16).padStart(2, '0')).join('');
 
+// Studio's 3D world palette lives in the document's style.look3d: an autumn woods mix for the
+// crowns and its own rough/fairway greens for the ground. The map colours (style.*) are the
+// top-down layer; look3d is what the 3D view shows, so the bake and the trees take look3d.
+const LOOK3D = style.look3d || {};
+const TREE_MIX = (LOOK3D.treeMix && LOOK3D.treeMix.length)
+  ? LOOK3D.treeMix
+  : ['#7a4b26', '#8c6a24', '#6e2f20', '#80582a', '#3f4a2b', '#93782e'];
+const CONIFER_MIX = ['#3f4a2b', '#2f4a33', '#3a5a3a'];
+
 function foliageTint(color, rand) {
   const { h, s, l } = rgbToHsl(parseColor(color));
   return hslToRgb({
@@ -141,8 +150,12 @@ for (const item of (doc.items || [])) {
   typeCounts[type] = (typeCounts[type] || 0) + 1;
   // Studio's per-tree seed over the item id (three/trees' create3dTree)
   const seed = [...String(item.id || '')].reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) >>> 0, 7);
+  // Callers invoke rand() with no argument (foliageTint and the look3d mix pick both do), so the
+  // tick advances itself; an explicit index still works for callers that pass one.
+  let randTick = 0;
   const rand = (i) => {
-    const x = Math.sin(seed * 0.0001 + i * 12.9898) * 43758.5453;
+    const k = i === undefined ? randTick++ : i;
+    const x = Math.sin(seed * 0.0001 + k * 12.9898) * 43758.5453;
     return x - Math.floor(x);
   };
   trees.push({
@@ -150,7 +163,19 @@ for (const item of (doc.items || [])) {
     z: Math.round(item.y * FT * 100) / 100,
     height: Math.round((item.height || 30) * FT * 100) / 100,
     radius: Math.round((item.radius || 10) * FT * 100) / 100,
-    color: toHex(foliageTint(item.color || '#4a7a3a', rand)),
+    color: toHex((() => {
+      const mixColor = (type === 'conifer' || type === 'evergreen')
+        ? CONIFER_MIX[Math.floor(rand() * CONIFER_MIX.length)]
+        : TREE_MIX[Math.floor(rand() * TREE_MIX.length)];
+      // Studio's 3D crowns sit at the mix's own lightness with a little per-tree variation;
+      // lifting them toward a bright crown washed the woods out to yellow blobs.
+      const { h, s, l } = rgbToHsl(parseColor(mixColor));
+      return hslToRgb({
+        h: h + (rand() - 0.5) * 0.03,
+        s: clamp(s * (0.85 + rand() * 0.3), 0.25, 0.6),
+        l: clamp(l * (0.85 + rand() * 0.25) + 0.02, 0.16, 0.36),
+      });
+    })()),
     type,
     rotY: Math.round((item.rotation || 0) * 10) / 10,
   });
@@ -177,6 +202,9 @@ const AREA_DEFAULTS = {
   sand:      { color: '#d9c48f', fill: 0.5 },
   rock:      { color: '#9a948a', fill: 0.6 },
 };
+// The ground keeps the map's own colours: Studio drapes the painted top-down map over the 3D
+// ground (ground.ts: painted ?? photo), and the painted map is this style's palette - the same
+// colours gl-reference.bmp was rendered with. look3d colours the 3D objects (trees, structures).
 const STYLE_AREA = { fairway: style.fairway, rough: style.rough, ob: style.ob, hazard: style.hazard, water: style.water };
 const LINE_DEFAULTS = {
   path:   { color: style.path || '#c8a06a', width: 5 },

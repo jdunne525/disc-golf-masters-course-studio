@@ -318,7 +318,9 @@ public static class ThunderHollowBuilder
         var domeMesh = GetOrBuildMesh("Assets/ThunderHollow/Meshes/dome.mesh", () => MakeDomeMesh());
         var coneMesh = GetOrBuildMesh("Assets/ThunderHollow/Meshes/cone.mesh", () => MakeConeMesh());
 
-        var trunkMat = GetOrBuildMaterial("Assets/ThunderHollow/Materials/trunk.mat", "ThunderHollowTrunk", new Color(0.32f, 0.24f, 0.16f), 0.9f);
+        // look3d.trees is #7a4b26; under the warm sun it read salmon, so the trunk sits a shade
+        // darker than the palette entry while staying the same hue family.
+        var trunkMat = GetOrBuildMaterial("Assets/ThunderHollow/Materials/trunk.mat", "ThunderHollowTrunk", new Color(0.35f, 0.22f, 0.12f), 0.9f);
         // A little grain over the canopy colours so crowns do not read as flat blobs; the colours
         // themselves are the document's, lifted the way Studio lifts them (see gen-unity-data.cjs).
         var canopyNoise = GetOrBuildTexture("Assets/ThunderHollow/Textures/canopy-noise.tex", () => MakeCanopyNoise());
@@ -399,12 +401,30 @@ public static class ThunderHollowBuilder
             }
             else
             {
-                // Dome mesh: unit ellipsoid centred at origin -> scale.y = world height
+                // Dome mesh: unit ellipsoid centred at origin -> scale.y = world height.
+                // Studio's treeLook "natural" crowns are clusters, not one smooth ellipsoid: a
+                // central lobe with two smaller shoulders reads as a crown from every angle.
+                // Lobe offsets/scales are fractions of the parent's own axes, so the parent's
+                // non-uniform scale turns them into world offsets and sizes as intended.
                 varfm.sharedMesh = domeMesh;
                 float domeHeight = isBush ? h * 0.8f : h * 0.55f;
-                foliage.transform.localScale = new Vector3(r * 2f, domeHeight, r * 2f);
                 float centreY = isBush ? domeHeight * 0.5f : trunkHeight + domeHeight * 0.3f;
+                foliage.transform.localScale = new Vector3(r * 2f, domeHeight, r * 2f);
                 foliage.transform.localPosition = new Vector3(0f, centreY, 0f);
+
+                var lobeA = new GameObject("lobe_a");
+                lobeA.transform.parent = foliage.transform;
+                var fa = lobeA.AddComponent<MeshFilter>(); fa.sharedMesh = domeMesh;
+                var ra = lobeA.AddComponent<MeshRenderer>(); ra.sharedMaterial = material;
+                lobeA.transform.localPosition = new Vector3(0.28f, -0.12f, 0.12f);
+                lobeA.transform.localScale = new Vector3(0.65f, 0.72f, 0.65f);
+
+                var lobeB = new GameObject("lobe_b");
+                lobeB.transform.parent = foliage.transform;
+                var fb = lobeB.AddComponent<MeshFilter>(); fb.sharedMesh = domeMesh;
+                var rb = lobeB.AddComponent<MeshRenderer>(); rb.sharedMaterial = material;
+                lobeB.transform.localPosition = new Vector3(-0.25f, -0.05f, -0.22f);
+                lobeB.transform.localScale = new Vector3(0.6f, 0.66f, 0.6f);
             }
             index++;
         }
@@ -588,7 +608,7 @@ public static class ThunderHollowBuilder
         var light = lightGo.AddComponent<Light>();
         light.type = LightType.Directional;
         // Studio's demo light: a strong sun (CourseView's "strong sun, soft even sky"), warm white
-        light.intensity = 1.6f;
+        light.intensity = 1.1f;
         light.color = new Color(1f, 0.965f, 0.898f); // Studio's 0xfff6e5
         lightGo.transform.rotation = Quaternion.Euler(45f, -30f, 0f);
         light.shadows = LightShadows.Soft;
@@ -779,9 +799,15 @@ public static class ThunderHollowBuilder
             for (int i = 0; i < T; i++)
             {
                 float xf = g.minXFt + (float)i / (T - 1) * spanX;
-                px[j * T + i] = photo != null
-                    ? SamplePhoto(photo, xf / g.canvasWft * photo.width, yf / g.canvasHft * photo.height)
-                    : new Color(0.30f, 0.42f, 0.22f);
+                // Studio's 3D ground drapes the painted top-down map in place of the photo
+                // (ground.ts: painted ?? photo), and that map carries no photo: a height-graded
+                // olive-to-sage base under the area fills, exactly how gl-reference.bmp reads.
+                float hM = SampleTerrainMeters(t, xf * 0.3048f, yf * 0.3048f);
+                float th = Mathf.Clamp01((hM - t.minHeightMeters) / Math.Max(t.maxHeightMeters - t.minHeightMeters, 1f));
+                px[j * T + i] = new Color(
+                    (50f + th * 120f) / 255f,
+                    (70f + th * 110f) / 255f,
+                    (40f + th * 120f) / 255f);
             }
         }
 
@@ -999,7 +1025,14 @@ public static class ThunderHollowBuilder
     static Material GetOrBuildMaterial(string path, string name, Color color, float smoothness)
     {
         var existing = AssetDatabase.LoadAssetAtPath<Material>(path);
-        if (existing != null) return existing;
+        if (existing != null)
+        {
+            // Rebuilds must carry the new colours: the asset survives between builds, so take the
+            // cached one but refresh its base colour and smoothness instead of keeping the old.
+            existing.SetColor("_BaseColor", color);
+            existing.SetFloat("_Smoothness", smoothness);
+            return existing;
+        }
         var shader = Shader.Find("Universal Render Pipeline/Lit");
         if (shader == null) throw new InvalidOperationException("URP Lit shader not found");
         var material = new Material(shader) { name = name };

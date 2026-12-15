@@ -95,6 +95,12 @@ the person running it says go.
 4. Licence position (D1) still open: Studio-derived assets stay out of release archives until
    sign-off; bundle stays in ignored `_sandbox`.
 
+## Where the runbook lives
+
+`docs/IN-GAME-VERIFICATION-RUNBOOK.md` (committed with this plan's update) carries the launch
+rule (Steam only), the auto-run config and its save-on-exit gotcha, screenshot/input script
+notes, and the artefact map. Read it first when resuming.
+
 ## Standing prohibitions from 2026-12-14
 
 - No network probes, hosts edits, or boot-guard plugins.

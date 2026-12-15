@@ -1,0 +1,60 @@
+# In-game verification runbook (Disc Golf Masters + CourseStudio loader)
+
+Written 2026-12-14 after the post-incident boot failures were resolved. Read this before any
+launch, drive or screenshot of an imported course.
+
+## Launch: always through Steam, never the exe directly
+
+- `powershell -Command "Start-Process 'steam://run/2819400'"` is the launch that boots.
+- Launching `Disc Golf Masters.exe` directly from a shell (Start-Process with or without
+  `-logFile`) dies at boot with
+  `Unity.Services.Core.ServicesInitializationException: The Cloud Save service has not been
+  initialized` after `[ServiceBootloader] Boot step failed: IPlatformService`. This happened on
+  every direct launch (vanilla included? no - vanilla was only ever launched from Steam or the
+  desktop) and is a launch-context problem, not a mod problem: it reproduced with **zero**
+  plugins loaded and with doorstop present.
+- Evidence chain: five direct-exe launches crashed (both plugins, one plugin, zero plugins);
+  three Steam launches booted (2026-12-14 13:26 by another session, 23:2x and 23:3x with
+  Thunder Hollow loaded). The Unity-services outage of that evening was real but separate; the
+  boot crash followed the launch path, not the mods.
+- If a launch dies, check `BepInEx/LogOutput.log` and the player log for
+  `Boot step failed` / `ServicesInitializationException` before blaming any plugin.
+
+## Driving to a course without a keyboard owner
+
+- `TechDiscInput`'s auto-run presses the game's own menu buttons from inside the process
+  (no injected keys, no pointer), so it works with the desktop locked or absent. Config lives in
+  `C:\Games\DiscGolfMasters_TechDiscMod\BepInEx\config\com.techdisc.input.cfg`:
+  - `MeasurementAutoRun = true` turns it on;
+  - `AutoRunCourseCard = <course name>` picks the card by its label text (case-insensitive);
+  - `AutoRunCardIndex = -1` means match the text instead of the list position.
+- The config is read **once at plugin load**: edit it, then restart the game (via Steam) for the
+  change to take effect.
+- Route it drives: launch dialog -> SOLO -> course card -> layout -> PLAY -> tee. It logs every
+  button and press (`auto-run: pressed [n/20] ...`), and the loader logs
+  `Placed hole i of '<course>'` with tee/basket coordinates once the round loads.
+
+## Screenshots and input
+
+- Screenshots: `_sandbox/shot2.ps1 -Out <path>` (title-exact PrintWindow capture). Do not use the
+  skill's `shot.ps1 -ProcessName`: it picks `GetProcessesByName(...)[0]`, which can be a child
+  stub with no window.
+- Keys/clicks: `_sandbox/input2.ps1 -ProcessName "Disc Golf Masters" -Combo <key>`; it
+  AttachThreadInput-activates the window first (plain activation loses the foreground here).
+  UI driver keys: **F12** dump (`button[i] path @(x,y) WxH` lines in `LogOutput.log`),
+  **F9** pointer step, **F10** press. Arrow keys need the extended flag; F7/F8/F11 never arrive.
+- A `WerFault.exe` crash dialog steals the foreground; kill it before driving.
+
+## Where things live
+
+- Installed course: `plugins/CustomCourseLoader/Courses/thunder-hollow.json` + card PNG +
+  `plugins/CustomCourseLoader/Maps/thunder-hollow-map/scene.bundle` under
+  `C:\Games\DiscGolfMasters_TechDiscMod`.
+- Source of the bundle: `_sandbox/thunder-unity` (Unity project, git-ignored) built by
+  `Tools/UnitySceneBuild/ThunderHollowBuilder.cs`; packaged by `Tools/ConvertUnitySceneBundle.ps1`.
+- Offline verification that must keep passing: `Tools/VerifyGlideLineHoles.cjs` (placement,
+  colliders, ground mesh - looks only, never placement), `Tools/ValidateCoursePackage.ps1`.
+- Visual targets: `_sandbox/gl-reference.bmp` (Studio top-down), `_sandbox/thunder-unity/
+  {side,tee,map,sky}-view.png` (Unity probe renders), `_sandbox/thunder-background.jpg` (site
+  photo), `_sandbox/thunder-unity/Assets/Data/sky-midday.jpg` (Studio sky photo).
+- Session notes: `_sandbox/SESSION-NOTES.md`; resume plan: `plans/resume-in-game-verification.md`.
