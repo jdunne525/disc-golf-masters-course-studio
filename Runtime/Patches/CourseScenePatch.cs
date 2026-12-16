@@ -165,6 +165,10 @@ internal static class ShotLimitPatch
                 return;
 
             Plugin.LogSource.LogInfo($"Imported-map player throw-complete callback: course='{custom.Definition.Name}', hole={currentHole.HoleNr}, throwCount={__instance.GetCurrentThrowCount(false, 0)}.");
+            var abT = currentHole.ActiveBasket != null ? currentHole.ActiveBasket.transform.position : Vector3.zero;
+            var atT = currentHole.ActiveTeepad != null ? currentHole.ActiveTeepad.transform.position : Vector3.zero;
+            var plT = __instance.transform.position;
+            Plugin.LogSource.LogInfo($"Throw-time hole {currentHole.HoleNr}: basket=({abT.x:F2},{abT.y:F2},{abT.z:F2}) tee=({atT.x:F2},{atT.y:F2},{atT.z:F2}) player=({plT.x:F2},{plT.y:F2},{plT.z:F2}) fwd=({__instance.transform.forward.x:F2},{__instance.transform.forward.z:F2})");
 
             if (custom.Definition.MapScene != null && custom.Definition.MapLighting?.RealtimeMapShadows == true)
                 ImportedShadowDiagnostics.LogAfterRenderOnce();
