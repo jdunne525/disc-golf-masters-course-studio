@@ -169,6 +169,18 @@ internal static class ShotLimitPatch
             var atT = currentHole.ActiveTeepad != null ? currentHole.ActiveTeepad.transform.position : Vector3.zero;
             var plT = __instance.transform.position;
             Plugin.LogSource.LogInfo($"Throw-time hole {currentHole.HoleNr}: basket=({abT.x:F2},{abT.y:F2},{abT.z:F2}) tee=({atT.x:F2},{atT.y:F2},{atT.z:F2}) player=({plT.x:F2},{plT.y:F2},{plT.z:F2}) fwd=({__instance.transform.forward.x:F2},{__instance.transform.forward.z:F2})");
+            try
+            {
+                foreach (var bb in UnityEngine.Object.FindObjectsOfType<BasketBehaviour>())
+                {
+                    var p = bb.transform.position;
+                    Plugin.LogSource.LogInfo($"BasketBehaviour scene scan: name='{bb.name}' go='{bb.gameObject.name}' pos=({p.x:F2},{p.y:F2},{p.z:F2}) active={bb.gameObject.activeInHierarchy} enabled={bb.enabled}");
+                }
+            }
+            catch (Exception ex)
+            {
+                Plugin.LogSource.LogWarning($"BasketBehaviour scan failed: {ex.Message}");
+            }
 
             if (custom.Definition.MapScene != null && custom.Definition.MapLighting?.RealtimeMapShadows == true)
                 ImportedShadowDiagnostics.LogAfterRenderOnce();
