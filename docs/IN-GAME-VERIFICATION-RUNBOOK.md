@@ -58,3 +58,23 @@ launch, drive or screenshot of an imported course.
   {side,tee,map,sky}-view.png` (Unity probe renders), `_sandbox/thunder-background.jpg` (site
   photo), `_sandbox/thunder-unity/Assets/Data/sky-midday.jpg` (Studio sky photo).
 - Session notes: `_sandbox/SESSION-NOTES.md`; resume plan: `plans/resume-in-game-verification.md`.
+## If the game self-updates and the mod stops loading
+
+Steam can apply a game update between sessions (watch `GameAssembly.dll`'s timestamp). BepInEx then
+declares the interop assemblies outdated, runs Cpp2IL, and fails on newer metadata
+(`Unsupported metadata version found! We support 23-106, got 108`), ending with
+`Unable to execute IL2CPP chainloader, no plugins will be loaded`. The game still launches vanilla and
+shows its own "Game modification detected" dialog, which is the game's file check, not injection.
+
+Recovery, in order of preference:
+
+1. Roll the game back to the previous build in Steam (beta/beta-rollback tab) so the pinned interop
+   matches again.
+2. Install a BepInEx/Cpp2IL build that supports the new metadata version. This needs a network
+   download and must be authorized explicitly before use.
+3. To keep compiling in the meantime, restore interop DLLs into `<loader root>\BepInEx\interop\`
+   (a pre-update backup exists at `C:\Games\DiscGolfMasters_TechDiscMod$d`); `dotnet build` guards on
+   `Assembly-CSharp.dll` being present there. Do not fake `assembly-hash.txt`: old interop against a
+   new GameAssembly risks native-offset crashes.
+
+Symptom checklist: empty or stale `BepInEx/LogOutput.log`, zero "Spawned player" lines, vanilla menu.
