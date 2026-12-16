@@ -165,6 +165,28 @@ internal static class ShotLimitPatch
                 return;
 
             Plugin.LogSource.LogInfo($"Imported-map player throw-complete callback: course='{custom.Definition.Name}', hole={currentHole.HoleNr}, throwCount={__instance.GetCurrentThrowCount(false, 0)}.");
+            // The game repositions the player at the next tee but keeps the previous facing, so the
+            // lineup on holes 2+ pointed backwards; aim at the next basket here, before hole start.
+            var nextIdx = currentHole.HoleNr;
+            if (custom.Definition.MapScene != null && nextIdx < custom.Definition.Holes.Count)
+            {
+                var nd = custom.Definition.Holes[nextIdx];
+                if (nd.MapTeePosition != null && nd.MapBasketPosition != null)
+                {
+                    var mb = custom.Definition.MapWorldBounds;
+                    var cx = mb != null ? (mb.MinX + mb.MaxX) * 0.5f : 0f;
+                    var tp = new Vector3(2f * cx - nd.MapTeePosition.X, nd.MapTeePosition.Y, nd.MapTeePosition.Z);
+                    var bp = new Vector3(2f * cx - nd.MapBasketPosition.X, nd.MapBasketPosition.Y, nd.MapBasketPosition.Z);
+                    var nd2 = bp - tp;
+                    nd2.y = 0f;
+                    if (nd2.sqrMagnitude > 0.01f)
+                    {
+                        var aim = Quaternion.LookRotation(nd2.normalized, Vector3.up);
+                        aim = Quaternion.AngleAxis(-nd.TeeYawDegrees, Vector3.up) * aim;
+                        __instance.transform.rotation = aim;
+                    }
+                }
+            }
             var abT = currentHole.ActiveBasket != null ? currentHole.ActiveBasket.transform.position : Vector3.zero;
             var atT = currentHole.ActiveTeepad != null ? currentHole.ActiveTeepad.transform.position : Vector3.zero;
             var plT = __instance.transform.position;
@@ -751,7 +773,6 @@ internal static partial class CourseScenePatcher
 
             var direction = basketPosition - teePosition;
             direction.y = 0f;
-            direction.x = -direction.x;
             var aimRotation = direction.sqrMagnitude > 0.01f
                 ? Quaternion.LookRotation(direction.normalized, Vector3.up)
                 : tee.transform.rotation;
