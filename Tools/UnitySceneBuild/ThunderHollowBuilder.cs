@@ -445,6 +445,11 @@ public static class ThunderHollowBuilder
             index++;
         }
         treesRoot.isStatic = true;
+        // Certainty layer: dump the instantiated tree positions so Tools/VerifyWorldMapping.cjs can
+        // prove the bundle's scene carries the mirrored coordinates, not just the data files.
+        var dump = new System.Text.StringBuilder();
+        foreach (Transform ch in treesRoot.transform) dump.Append(ch.position.x.ToString("F4")).Append(',').Append(ch.position.z.ToString("F4")).Append('\n');
+        System.IO.File.WriteAllText(System.IO.Path.GetFullPath(BuildDir) + "/tree-dump.json", dump.ToString());
         AssetDatabase.SaveAssets();
         Debug.Log($"ThunderHollow: {index} trees placed");
     }
