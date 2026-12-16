@@ -78,3 +78,18 @@ Recovery, in order of preference:
    new GameAssembly risks native-offset crashes.
 
 Symptom checklist: empty or stale `BepInEx/LogOutput.log`, zero "Spawned player" lines, vanilla menu.
+
+## Metadata 108: no public interop tool as of 2026-12-16
+
+The 2026-12-16 game update moved the game to IL2CPP metadata version 108. Every parser available on
+this machine caps at 106: BepInEx be.793 (bundled Cpp2IL), the Feb 2026 set at
+`C:\Games\DiscGolfMasters_TechDiscMod$d` (Cpp2IL 2022.1.0-pre.21), Il2CppDumper v6.7.46 (Jul 2024),
+and Il2CppInterop v1.6.0 (Dec 2026, whose CLI only consumes Il2CppDumper output). Consequence: no mod
+can load on the updated build until a parser supporting 108 ships or the game is rolled back. The
+course bundle, course JSON and loader DLL are intact and run on the previous build.
+
+Decision taken 2026-12-16: do not fake `assembly-hash.txt` (old interop against a new GameAssembly
+risks native-offset crashes), do not chase Steam beta rollback through UI automation (unreliable and
+abandons the updated build), and do not download further parsers without the person's authorization.
+The loader core was upgraded in place to the Feb 2026 set with the old core kept at
+`BepInEx/core-backup-2025-11`; interop DLLs were restored from `$d` so builds compile.
