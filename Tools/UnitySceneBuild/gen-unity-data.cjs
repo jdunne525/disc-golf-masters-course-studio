@@ -277,11 +277,18 @@ fs.writeFileSync(path.join(OUT, 'scenery.json'), JSON.stringify({ structures, am
 console.log(`scenery.json: ${structures.length} structures, ${amenities.length} amenities`);
 
 // ---- Tee furniture inputs: Studio draws a tee pad and a HOLE sign at every tee ----
-const teeItems = (doc.items || []).filter(i => i.type === 'tee');
-const basketItems = (doc.items || []).filter(i => i.type === 'basket');
+// Hole order must follow the document's hole numbers (the order the course package and the
+// validator use), not the order tee items happen to appear in items[] - pairing by index put
+// every pad on the wrong hole.
+const holesSorted = [...(doc.holes || [])].sort((a, b) => (a.number || 0) - (b.number || 0));
+const activeLayout = (doc.layouts || []).find(l => l.id === doc.activeLayout) || (doc.layouts || [])[0];
+const teeItems = (doc.items || []).filter(i => i.type === 'tee' && (!activeLayout || !i.level || i.level === activeLayout.tee));
+const basketItems = (doc.items || []).filter(i => i.type === 'basket' && (!activeLayout || !i.position || i.position === activeLayout.pin));
 const teeHoles = [];
-for (let i = 0; i < Math.min(teeItems.length, basketItems.length); i++) {
-  const t = teeItems[i], b = basketItems[i];
+for (const h of holesSorted) {
+  const t = teeItems.find(i => i.holeId === h.id);
+  const b = basketItems.find(i => i.holeId === h.id);
+  if (!t || !b) { console.warn(`holes.json: hole ${h.number} has no tee/basket pair`); continue; }
   const dx = (b.x - t.x) * FT, dz = (b.y - t.y) * FT;
   teeHoles.push({
     x: Math.round(t.x * FT * 100) / 100,
