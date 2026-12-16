@@ -160,20 +160,71 @@ internal sealed partial class CourseRegistry
     // binding starts the round.
     public void FocusThunderCard(CourseSelectionViewController view)
     {
-        var gate = System.IO.Path.Combine(BepInEx.Paths.PluginPath, "CustomCourseLoader", "autostart-thunder.txt");
-        if (!System.IO.File.Exists(gate))
+        if (!AutoStartGatePresent())
             return;
 
         var grid = view.coursesGrid;
         if (grid == null || grid.childCount <= 4)
             return;
 
-        var card = grid.children[4];
+        // Find our card by name rather than by index: the vanilla block can carry a daily card or
+        // reorder, and an index guess opened Maple Hill instead of the course under verification.
+        UnityEngine.UIElements.VisualElement card = null;
+        for (var i = 0; i < grid.childCount; i++)
+        {
+            var child = grid.children[i];
+            if (child == null || child.name == null)
+                continue;
+
+            if (child.name.IndexOf("thunder", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                card = child;
+                _log.LogInfo($"Autostart gate: focus placed on the Thunder Hollow card at grid index {i}.");
+                break;
+            }
+        }
+
+        if (card == null)
+        {
+            // Our courses are appended after the vanilla block, Thunder first among them.
+            var fallbackIndex = grid.childCount - 8;
+            if (fallbackIndex < 0)
+                return;
+
+            card = grid.children[fallbackIndex];
+            _log.LogInfo($"Autostart gate: no Thunder-named card; focusing grid index {fallbackIndex}.");
+        }
+
         if (card == null)
             return;
 
         card.Focus();
-        _log.LogInfo("Autostart gate: focus placed on the Thunder Hollow card.");
+    }
+
+    private static bool AutoStartGatePresent() =>
+        System.IO.File.Exists(System.IO.Path.Combine(BepInEx.Paths.PluginPath, "CustomCourseLoader", "autostart-thunder.txt"));
+
+    // Whatever the selector asks to play, the gate makes it Thunder Hollow: the swap sits on the
+    // game's own start call, so a wrong card, a wrong layout or the daily challenge all resolve to
+    // the course under verification without any focus or Tab counting involved.
+    public void SwapLayoutToThunderIfGated(ref CourseLayout layout)
+    {
+        if (!AutoStartGatePresent())
+            return;
+
+        foreach (var record in _records)
+        {
+            if (!string.Equals(record.Definition.Id, "thunder-hollow", StringComparison.OrdinalIgnoreCase) || record.Layout == null)
+                continue;
+
+            if (!ReferenceEquals(layout, record.Layout))
+            {
+                layout = record.Layout;
+                _log.LogInfo("Autostart gate: swapped the requested layout to Thunder Hollow.");
+            }
+
+            return;
+        }
     }
 
     // Keyboard driving of the course grid proved flaky (dropped Tab presses land on the wrong
@@ -189,8 +240,7 @@ internal sealed partial class CourseRegistry
             return;
         }
 
-        var gate = System.IO.Path.Combine(BepInEx.Paths.PluginPath, "CustomCourseLoader", "autostart-thunder.txt");
-        if (!System.IO.File.Exists(gate))
+        if (!AutoStartGatePresent())
         {
             _log.LogWarning("Autostart gate file is missing.");
             return;

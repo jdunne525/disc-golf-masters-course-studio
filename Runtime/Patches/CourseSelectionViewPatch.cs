@@ -136,6 +136,17 @@ internal static class SoloControllerBindViewPatch
     }
 }
 
+// The gate swaps the layout on the game's own start call: any card, layout or the daily
+// challenge resolves to the course under verification, so no focus order is trusted.
+[HarmonyPatch(typeof(SoloModeViewController), "StartPlayingNewRound")]
+internal static class StartPlayingNewRoundSwapPatch
+{
+    private static void Prefix(ref CourseLayout __0)
+    {
+        Plugin.Registry.SwapLayoutToThunderIfGated(ref __0);
+    }
+}
+
 [HarmonyPatch(typeof(CourseSelectionViewController), "SetupCourseSelection")]
 internal static class CourseSelectionViewPatch
 {
