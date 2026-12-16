@@ -163,7 +163,7 @@ for (const item of (doc.items || [])) {
     return x - Math.floor(x);
   };
   trees.push({
-    x: Math.round(mirrorX(item.x) * FT * 100) / 100,
+    x: Math.round(item.x * FT * 100) / 100,
     z: Math.round(item.y * FT * 100) / 100,
     height: Math.round((item.height || 30) * FT * 100) / 100,
     radius: Math.round((item.radius || 10) * FT * 100) / 100,
@@ -175,7 +175,7 @@ for (const item of (doc.items || [])) {
         : TREE_MIX[Math.floor(rand() * TREE_MIX.length)];
     })(),
     type,
-    rotY: Math.round(-(item.rotation || 0) * 10) / 10,
+    rotY: Math.round((item.rotation || 0) * 10) / 10,
   });
 }
 fs.writeFileSync(path.join(OUT, 'trees.json'), JSON.stringify({ trees }));

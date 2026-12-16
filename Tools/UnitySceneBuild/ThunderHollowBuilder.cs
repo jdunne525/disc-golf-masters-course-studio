@@ -353,14 +353,17 @@ public static class ThunderHollowBuilder
             // Batch-mode Terrain.SampleHeight proved unreliable (native heightfield not always
             // uploaded headless), so trees stand at heights computed from the same grid the
             // terrain mesh was built from: bilinear over terrain.json texels, in metres.
-            float baseY = SampleTerrainMeters(terrainJson, tree.x, tree.z);
+            // trees.json stays document-direct for the validator; the scene is mirrored about X,
+            // so tree instances land at the mirrored coordinate and mirrored yaw.
+            float mirrorTreeX = terrainJson.widthMeters - tree.x;
+            float baseY = SampleTerrainMeters(terrainJson, mirrorTreeX, tree.z);
             float h = Math.Max(tree.height, 0.5f);
             float r = Math.Max(tree.radius, 0.2f);
 
             var node = new GameObject($"tree_{index}");
             node.transform.parent = treesRoot.transform;
-            node.transform.position = new Vector3(tree.x, baseY, tree.z);
-            node.transform.rotation = Quaternion.Euler(0f, tree.rotY, 0f);
+            node.transform.position = new Vector3(mirrorTreeX, baseY, tree.z);
+            node.transform.rotation = Quaternion.Euler(0f, -tree.rotY, 0f);
             node.isStatic = true;
 
             var color = ParseColor(tree.color);
