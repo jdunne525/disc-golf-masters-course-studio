@@ -494,6 +494,9 @@ public static class StudioTreeKit
         mat = new Material(LeafShader()) { name = "ThunderHollowLeaf_" + key };
         mat.SetColor("_Tint", tint);
         mat.SetVector("_SunDir", new Vector4(sunDir.x, sunDir.y, sunDir.z, 0f));
+        // constant light: the ndl sun term made sun-facing cards blow out to bright gold and read
+        // as sun reflection on the polygons; matte foliage keeps every card at one light level
+        mat.SetFloat("_FlatLight", 0f);
         mat.SetTexture("_BaseMap", needles ? NeedleAtlasAsset() : LeafAtlasAsset(species));
         LeafMats[key] = mat;
         return mat;
@@ -584,9 +587,7 @@ public static class StudioTreeKit
             Leaves = MeshAsset(leaves, leafPath),
             Mass = MeshAsset(mass, massPath),
             Needles = needles,
-            // one foliage family across broadleaf and bush: rotating species put gold aspen
-            // crowns beside green ones and the contrast read as shining panels
-            Species = needles ? "pine" : "oak",
+            Species = needles ? "pine" : new[] { "oak", "ash", "aspen" }[variant % 3],
             BarkFile = needles ? "pine_color_1k.jpg" : (variant % 2 == 0 ? "oak_color_1k.jpg" : "birch_color_1k.jpg"),
         };
         Protos[key] = proto;

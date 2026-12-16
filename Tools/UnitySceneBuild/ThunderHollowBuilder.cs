@@ -180,6 +180,7 @@ public static class ThunderHollowBuilder
             EditorSceneManager.SaveScene(scene, ScenePath);
             Debug.Log($"ThunderHollow: scene saved to {ScenePath}");
 
+            MatteEverything();
             AddSceneToBuildSettings();
             BuildBundle();
             Debug.Log("ThunderHollow: BUILD COMPLETE");
@@ -437,8 +438,7 @@ public static class ThunderHollowBuilder
             massGo.transform.localRotation = Quaternion.identity;
             massGo.transform.localScale = scale;
             massGo.AddComponent<MeshFilter>().sharedMesh = proto.Mass;
-            massGo.AddComponent<MeshRenderer>().sharedMaterial =
-                StudioTreeKit.LeafSolidMaterial(tint, proto.Species, proto.Needles, StudioSunDir());
+            massGo.AddComponent<MeshRenderer>().sharedMaterial = StudioTreeKit.CanopyMaterial(tint);
             index++;
         }
         treesRoot.isStatic = true;
@@ -1220,6 +1220,26 @@ public static class ThunderHollowBuilder
         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         mr.receiveShadows = false;
         Debug.Log("ThunderHollow: photo sky dome built");
+    }
+
+    // The sun must not mirror off any imported polygon: every Lit material in the scene gets zero
+    // smoothness, zero metallic and black specular, so no facet can shine.
+    static void MatteEverything()
+    {
+        int polished = 0;
+        foreach (var mr in UnityEngine.Object.FindObjectsOfType<MeshRenderer>())
+        {
+            var m = mr.sharedMaterial;
+            if (m == null || m.shader == null) continue;
+            var name = m.shader.name;
+            if (name.IndexOf("Unlit", StringComparison.Ordinal) >= 0) continue;
+            if (name.IndexOf("Lit", StringComparison.Ordinal) < 0) continue;
+            m.SetFloat(Shader.PropertyToID("_Smoothness"), 0f);
+            m.SetFloat(Shader.PropertyToID("_Metallic"), 0f);
+            m.SetColor(Shader.PropertyToID("_SpecularColor"), Color.black);
+            polished++;
+        }
+        Debug.Log($"ThunderHollow: {polished} materials made matte against sun reflection");
     }
 
     static void AddSceneToBuildSettings()
