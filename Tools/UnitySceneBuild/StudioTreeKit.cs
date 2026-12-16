@@ -99,13 +99,14 @@ public static class StudioTreeKit
         float c = Mathf.Cos(spin), s = Mathf.Sin(spin);
         Vector3 ax = (t1 * c + t2 * s) * (size / 2f);
         Vector3 ay = (t2 * c - t1 * s) * (size / 2f);
-        // the drawn atlas is a 2x2 grid of leaf clusters: a card spans exactly one cell
-        float u0 = (cell % 2) * 0.5f, v0 = (cell / 2) * 0.5f;
+        // the species-sprite atlas is a 4x4 grid: a card spans exactly one cell so no quad ever
+        // straddles two sprites and picks up their flat fill margins
+        float u0 = (cell % 4) * 0.25f, v0 = (cell / 4) * 0.25f;
         int base0 = b.Pos.Count;
         b.Vert(p - ax - ay, normal, u0, v0, shade * 0.9f);
-        b.Vert(p + ax - ay, normal, u0 + 0.5f, v0, shade * 0.9f);
-        b.Vert(p + ax + ay, normal, u0 + 0.5f, v0 + 0.5f, shade);
-        b.Vert(p - ax + ay, normal, u0, v0 + 0.5f, shade);
+        b.Vert(p + ax - ay, normal, u0 + 0.25f, v0, shade * 0.9f);
+        b.Vert(p + ax + ay, normal, u0 + 0.25f, v0 + 0.25f, shade);
+        b.Vert(p - ax + ay, normal, u0, v0 + 0.25f, shade);
         b.Idx.Add(base0); b.Idx.Add(base0 + 1); b.Idx.Add(base0 + 2);
         b.Idx.Add(base0); b.Idx.Add(base0 + 2); b.Idx.Add(base0 + 3);
     }
@@ -387,16 +388,12 @@ public static class StudioTreeKit
 
     public static Texture2D LeafAtlasAsset(string species)
     {
-        // Studio's own drawn leaf-cluster atlas (treeKit.ts getLeafAtlas port): its 2x2 cell
-        // layout matches the card UVs exactly, so no fill margins ever enter a card quad.
-        string path = "Assets/ThunderHollow/Textures/leaf-atlas-studio.png";
-        var existing = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
-        if (existing != null)
-        {
-            ForceCutoutImport(path);
-            return existing;
-        }
-        return SaveTextureAsset(LeafAtlas(), path);
+        // ez-tree species leaf sprites composited onto a 4x4 card grid; the grid matches the card
+        // UVs exactly, so quads sample one sprite each and never the flat fill margins.
+        var t = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Data/leaf-atlas-" + species + ".png");
+        if (t == null) return NeedleAtlasAsset();
+        ForceCutoutImport("Assets/Data/leaf-atlas-" + species + ".png");
+        return t;
     }
 
     // Mipmaps average a cutout atlas's leaf alpha with the transparent gaps between leaves, so at
@@ -587,7 +584,9 @@ public static class StudioTreeKit
             Leaves = MeshAsset(leaves, leafPath),
             Mass = MeshAsset(mass, massPath),
             Needles = needles,
-            Species = needles ? "pine" : new[] { "oak", "ash", "aspen" }[variant % 3],
+            // one foliage family across broadleaf and bush: rotating species put gold aspen
+            // crowns beside green ones and the contrast read as shining panels
+            Species = needles ? "pine" : "oak",
             BarkFile = needles ? "pine_color_1k.jpg" : (variant % 2 == 0 ? "oak_color_1k.jpg" : "birch_color_1k.jpg"),
         };
         Protos[key] = proto;
@@ -745,7 +744,7 @@ public static class StudioTreeKit
         {
             Vector3 outv = (p - center).normalized;
             Vector3 facing = (outv + new Vector3(rnd() - 0.5f, rnd() - 0.3f, rnd() - 0.5f) * 1.1f).normalized;
-            Card(leaves, p, facing, s * (0.75f + rnd() * 0.5f), rnd() * Mathf.PI * 2f, normalAt(p, facing), shadeAt(p), (int)(rnd() * 4));
+            Card(leaves, p, facing, s * (0.75f + rnd() * 0.5f), rnd() * Mathf.PI * 2f, normalAt(p, facing), shadeAt(p), (int)(rnd() * 16));
         };
         int perTip = near ? 10 : 2;
         foreach (var t in tips)
@@ -814,12 +813,12 @@ public static class StudioTreeKit
                     float inner = Smooth(0f, 1f, Mathf.Sqrt(p.x * p.x + p.z * p.z) / Mathf.Max(0.03f, L));
                     float shade = Mathf.Max(0.2f, (0.35f + 0.65f * inner) * (0.7f + 0.3f * t));
                     float spin = Mathf.Atan2(to.z - from.z, to.x - from.x) + (rnd() - 0.5f) * 0.4f;
-                    Card(leaves, p, facing, s * (0.85f + rnd() * 0.3f), spin, normal, shade, (int)(rnd() * 4));
+                    Card(leaves, p, facing, s * (0.85f + rnd() * 0.3f), spin, normal, shade, (int)(rnd() * 16));
                     if (near && k % 2 == 0)
                     {
                         Vector3 across = Vector3.Cross(facing, new Vector3(Mathf.Cos(spin), 0f, Mathf.Sin(spin))).normalized;
                         across = Vector3.Lerp(across, outv, 0.4f).normalized;
-                        Card(leaves, p, across, s * (0.7f + rnd() * 0.25f), spin + Mathf.PI / 2f * (rnd() < 0.5f ? 1f : -1f), normal, shade * 0.92f, (int)(rnd() * 4));
+                        Card(leaves, p, across, s * (0.7f + rnd() * 0.25f), spin + Mathf.PI / 2f * (rnd() < 0.5f ? 1f : -1f), normal, shade * 0.92f, (int)(rnd() * 16));
                     }
                 }
             }
