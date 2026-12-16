@@ -83,6 +83,7 @@ internal static class CourseSelectionBindViewPatch
     {
         Plugin.Registry.SetUpCourseSelection(__instance);
         Plugin.Registry.RefreshCourseEntries(__instance);
+        Plugin.Registry.FocusThunderCard(__instance);
         Plugin.LogSource.LogInfo($"Selector grid children after injection: {(__instance.coursesGrid == null ? -1 : __instance.coursesGrid.childCount)}.");
     }
 }
@@ -113,6 +114,7 @@ internal static class CourseSelectionEnablePatch
     private static void Postfix(CourseSelectionViewController __instance)
     {
         Plugin.Registry.SetUpCourseSelection(__instance);
+        Plugin.Registry.FocusThunderCard(__instance);
 
         if (__instance != null && _rebuilt.Add(__instance.Pointer))
         {
@@ -127,7 +129,10 @@ internal static class SoloControllerBindViewPatch
 {
     private static void Postfix(SoloModeViewController __instance, UnityEngine.UIElements.VisualElement __0)
     {
+        Plugin.LogSource.LogInfo("Selector injection hook: SoloModeViewController.BindView fired.");
         Plugin.Registry.TrySetUpSelectionFromSoloController();
+        Plugin.Registry.NoteSoloController(__instance);
+        Plugin.Registry.TryAutoStartThunder();
     }
 }
 

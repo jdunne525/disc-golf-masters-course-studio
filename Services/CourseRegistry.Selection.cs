@@ -145,6 +145,69 @@ internal sealed partial class CourseRegistry
 
     private readonly System.Collections.Generic.Dictionary<System.IntPtr, int> _lastGoodChildCount = new();
 
+    private SoloModeViewController _soloController;
+    private bool _autoStarted;
+
+    public void NoteSoloController(SoloModeViewController controller)
+    {
+        if (controller != null)
+            _soloController = controller;
+    }
+
+    // Counting Tab presses proved unreliable (dropped presses land on the wrong card), so the gate
+    // file puts focus on the Thunder Hollow card directly: the vanilla cards fill slots 0-3 and our
+    // courses follow, Thunder first. One Enter then opens the course page and the solo controller
+    // binding starts the round.
+    public void FocusThunderCard(CourseSelectionViewController view)
+    {
+        var gate = System.IO.Path.Combine(BepInEx.Paths.PluginPath, "CustomCourseLoader", "autostart-thunder.txt");
+        if (!System.IO.File.Exists(gate))
+            return;
+
+        var grid = view.coursesGrid;
+        if (grid == null || grid.childCount <= 4)
+            return;
+
+        var card = grid.children[4];
+        if (card == null)
+            return;
+
+        card.Focus();
+        _log.LogInfo("Autostart gate: focus placed on the Thunder Hollow card.");
+    }
+
+    // Keyboard driving of the course grid proved flaky (dropped Tab presses land on the wrong
+    // card), so a gate file lets the loader start the round itself once the selector is live.
+    public void TryAutoStartThunder()
+    {
+        if (_autoStarted)
+            return;
+
+        if (_soloController == null)
+        {
+            _log.LogWarning("Autostart gate: no solo mode controller has bound yet.");
+            return;
+        }
+
+        var gate = System.IO.Path.Combine(BepInEx.Paths.PluginPath, "CustomCourseLoader", "autostart-thunder.txt");
+        if (!System.IO.File.Exists(gate))
+        {
+            _log.LogWarning("Autostart gate file is missing.");
+            return;
+        }
+
+        foreach (var record in _records)
+        {
+            if (!string.Equals(record.Definition.Id, "thunder-hollow", StringComparison.OrdinalIgnoreCase) || record.Layout == null)
+                continue;
+
+            _autoStarted = true;
+            _soloController.StartPlayingNewRound(record.Layout);
+            _log.LogInfo("Autostart gate: starting a Thunder Hollow round from the selector.");
+            return;
+        }
+    }
+
     // The game binds the selector twice: our cards land in the grid on the first pass, and the
     // second pass rebuilds the grid from the game's own data, wiping them. Re-add only when the
     // child count shows that wipe, so a grid we already filled is left alone.

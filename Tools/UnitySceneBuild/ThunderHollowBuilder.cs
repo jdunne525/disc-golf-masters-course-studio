@@ -755,10 +755,11 @@ public static class ThunderHollowBuilder
             node.transform.position = new Vector3(h.x, baseY, h.z);
             node.transform.rotation = Quaternion.Euler(0f, h.yaw, 0f);
             node.isStatic = true;
-            AddProp(node, PrimitiveType.Cube, 2.2f * ft, 0.08f * ft, 3.2f * ft, "#f8fafc", new Vector3(0f, 0.04f * ft, 0f));
-            AddProp(node, PrimitiveType.Cube, 1.1f * ft, 0.09f * ft, 1.6f * ft, "#3b82f6", new Vector3(0f, 0.045f * ft, 0f));
-            AddProp(node, PrimitiveType.Cube, 0.1f * ft, 3f * ft, 0.1f * ft, "#52525b", new Vector3(1.9f * ft, 1.5f * ft, 0f));
-            AddProp(node, PrimitiveType.Cube, 2.2f * ft, 1f * ft, 0.08f * ft, "#ffffff", new Vector3(1.9f * ft, 2.6f * ft, 0f), $"tee-sign-{i + 1}.png");
+            // Dimensions are metres, not feet: the feet-scaled pad read as a shoebox from the tee.
+            AddProp(node, PrimitiveType.Cube, 2.4f, 0.06f, 3.6f, "#f8fafc", new Vector3(0f, 0.03f, 0f));
+            AddProp(node, PrimitiveType.Cube, 1.2f, 0.07f, 1.8f, "#3b82f6", new Vector3(0f, 0.035f, 0f));
+            AddProp(node, PrimitiveType.Cube, 0.08f, 1.6f, 0.08f, "#52525b", new Vector3(0.9f, 0.8f, 0f));
+            AddProp(node, PrimitiveType.Cube, 1.2f, 0.7f, 0.06f, "#ffffff", new Vector3(0.9f, 1.45f, 0f), $"tee-sign-{i + 1}.png");
         }
         Debug.Log($"ThunderHollow: {holes.holes.Count} tee pads and signs placed");
     }

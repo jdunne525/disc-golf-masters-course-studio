@@ -797,10 +797,10 @@ internal static partial class CourseScenePatcher
                 ? Quaternion.LookRotation(direction.normalized, Vector3.up)
                 : tee.transform.rotation;
             aimRotation = Quaternion.AngleAxis(-holeDefinition.TeeYawDegrees, Vector3.up) * aimRotation;
-            // The tee pad's own rotation is what the game reads when it grounds the player at the
-            // tee, so it must face the basket itself; compensating for the aim child's local rotation
-            // here left the player spawning a quarter-turn off on imported maps.
-            var teeRotation = aimRotation;
+            // The game grounds the player reading the pad's left axis as its visible facing, so the
+            // rotation handed to the pad is a quarter-turn clockwise of the basket direction: that is
+            // what puts the visible facing on the basket instead of 90 degrees to its left.
+            var teeRotation = Quaternion.AngleAxis(90f, Vector3.up) * aimRotation;
             var basketRotation = Quaternion.Euler(0f, -holeDefinition.BasketYawDegrees, 0f);
 
             tee.transform.SetPositionAndRotation(teePosition, teeRotation);
@@ -816,6 +816,11 @@ internal static partial class CourseScenePatcher
                 var variantTee = holeSettings.GetTeepad(variant);
                 if (variantTee != null) variantTee.transform.SetPositionAndRotation(teePosition, teeRotation);
             }
+
+            // The baked furniture keeps the document yaw, which points the pad and sign sideways to
+            // the play line; turn the whole node to the same rotation the game grounds the player on.
+            var furniture = FindTeeFurniture(mapScene, i + 1);
+            if (furniture != null) furniture.transform.rotation = teeRotation;
             if (autoHoles != null)
             {
                 try
@@ -883,7 +888,7 @@ internal static partial class CourseScenePatcher
             var dir = spawnBasketPos - spawnTeePos;
             dir.y = 0f;
             var spawnRotation = dir.sqrMagnitude > 0.01f
-                ? Quaternion.LookRotation(dir.normalized, Vector3.up)
+                ? Quaternion.AngleAxis(90f, Vector3.up) * Quaternion.LookRotation(dir.normalized, Vector3.up)
                 : Quaternion.identity;
             player.transform.SetPositionAndRotation(spawnTeePos, spawnRotation);
             Plugin.LogSource.LogInfo($"Spawned player on hole {spawnIdx + 1} tee ({spawnTeePos.x:F2},{spawnTeePos.y:F2},{spawnTeePos.z:F2}) facing the basket ({spawnBasketPos.x:F2},{spawnBasketPos.y:F2},{spawnBasketPos.z:F2}).");
@@ -1069,6 +1074,35 @@ internal static partial class CourseScenePatcher
     }
 
     private static float GetPlayableBoundaryMargin(Bounds bounds) => Mathf.Clamp(Mathf.Max(bounds.size.x, bounds.size.z) * 0.05f, 10f, 40f);
+
+    private static Transform _teeFurnitureRoot;
+
+    private static Transform FindTeeFurniture(Scene mapScene, int holeNumber)
+    {
+        if (_teeFurnitureRoot == null)
+        {
+            foreach (var root in mapScene.GetRootGameObjects())
+            {
+                if (root.name == "ThunderHollowTeeFurniture")
+                {
+                    _teeFurnitureRoot = root.transform;
+                    break;
+                }
+            }
+        }
+
+        if (_teeFurnitureRoot == null)
+            return null;
+
+        for (var c = 0; c < _teeFurnitureRoot.childCount; c++)
+        {
+            var child = _teeFurnitureRoot.GetChild(c);
+            if (child.name == $"tee_furniture_{holeNumber}")
+                return child;
+        }
+
+        return null;
+    }
 
     private static void HideBaseCourse(CourseManager courseManager, string sceneName, int activeHoleCount, Light retainedBaseSun, string courseName)
     {
