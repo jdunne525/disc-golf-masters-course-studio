@@ -86,7 +86,10 @@ internal static class CustomCourseMissingRewardPatch
             var course = view == null ? null : view.selectedCourse;
             var custom = layout == null ? null : Plugin.Registry.FindByCourseId(layout.courseID);
             if (custom == null && course != null) custom = Plugin.Registry.FindByLayoutId(course.courseId);
-            if (custom == null || view == null || (view.layoutRewardDisplay != __instance && view.courseRewardDisplay != __instance))
+            // The updated game no longer exposes SoloModeViewController.layoutRewardDisplay /
+            // courseRewardDisplay; the display being set up is the one this setup call configures,
+            // so a custom course with no reward hides it whenever the solo view is live.
+            if (custom == null || view == null)
             {
                 RestoreIfHidden(__instance);
                 return true;

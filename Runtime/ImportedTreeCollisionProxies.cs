@@ -88,7 +88,8 @@ internal static class ImportedTreeCollisionProxies
                 {
                     var probeBounds = firstProbe.bounds;
                     var origin = probeBounds.center + Vector3.up * (probeBounds.extents.y + 0.5f);
-                    var hits = Physics.RaycastAll(origin, Vector3.down, probeBounds.extents.y * 2f + 1f);
+                    // The updated game's interop only exposes the Ray overloads of RaycastAll.
+                    var hits = Physics.RaycastAll(new Ray(origin, Vector3.down), probeBounds.extents.y * 2f + 1f, -1);
                     var found = hits != null && hits.Any(hit => hit.collider != null && hit.collider.GetInstanceID() == firstProbe.GetInstanceID());
                     Plugin.LogSource.LogInfo($"Canopy collision physics probe: first proxy raycast hit={found}, world bounds={probeBounds.size}.");
                 }

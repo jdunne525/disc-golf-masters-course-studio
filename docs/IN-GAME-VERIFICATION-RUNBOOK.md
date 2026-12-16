@@ -93,3 +93,43 @@ risks native-offset crashes), do not chase Steam beta rollback through UI automa
 abandons the updated build), and do not download further parsers without the person's authorization.
 The loader core was upgraded in place to the Feb 2026 set with the old core kept at
 `BepInEx/core-backup-2025-11`; interop DLLs were restored from `$d` so builds compile.
+
+## Working stack on the 2026-12-16 game (metadata 108), verified 2026-12-16
+
+The game self-updated to IL2CPP metadata 108; the December-5 interop set no longer matches it.
+The working replacement is installed in `C:\Games\DiscGolfMasters_TechDiscMod\BepInEx`:
+
+- `BepInEx\core`: BepInEx built from `master` (Unity.IL2CPP output), Il2CppInterop 1.6.0
+  (Generator/Common/StructGenerator/Runtime/HarmonySupport), source-built Cpp2IL `development`
+  (LibCpp2IL + Cpp2IL.Core), AsmResolver 6.0.1, AssetRipper.CIL 1.3.2, Iced 1.21.0,
+  TerraFX.Interop.Windows (net6.0). Restore point: `BepInEx\core-backup-2025-11`.
+- `BepInEx\interop`: 158 files / 155 DLLs regenerated for metadata 108.
+- `BepInEx\config\BepInEx.cfg`: `UnityLogListening = false` is REQUIRED, or the chainloader
+  never completes (`SetupUnityLogging` blocks on the new Unity logging bridge).
+- The plugin loads with "33 applied, 1 skipped" patches; `CourseSelectionViewAwakePatch` is the
+  skip (the regenerated stub has no `CourseSelectionViewController.Awake`).
+- TechDiscInput still cannot load on this build: Il2CppInterop refuses to register delegate
+  types ("Base class Il2CppSystem.Object is value type"). Its loss removes the F9/F10/F12
+  UI driver; the game must be driven by keyboard instead.
+
+### Keyboard-only route to a Thunder Hollow round (mouse injection is dead on this build)
+
+1. Launch the game; at the main menu SOLO starts focused - press Enter.
+2. On the solo course page press Tab six times: the first custom card (Thunder Hollow leads the
+   custom list) takes focus. Enter opens the course page.
+3. Tab twice puts PLAY in focus; Enter starts the round on hole 1.
+4. Poll `BepInEx/LogOutput.log` for "Spawned player on hole 1 tee".
+
+### Build quirks this stack introduces (all handled in code)
+
+- `Scene.isLoaded` reads false for loaded scenes; every gate on it was replaced by our own
+  bookkeeping or `Scene.IsValid()`.
+- `SceneManager.SetActiveScene` on the imported scene is refused; apply continues without it.
+- `DelegateSupport.ConvertDelegate<UnityAction<...>>` throws; scene change events are skipped and
+  the bundle scene is loaded synchronously instead of asynchronously.
+- `AddComponent` of our own MonoBehaviour components fails (same native value-type refusal), so
+  the loading driver and overlay stay unavailable; loading runs synchronously.
+- The leaf shader must be written against URP includes (`Core.hlsl`, `UniversalForward` +
+  `ShadowCaster` LightMode tags); legacy `UnityCG.cginc` passes are rejected as "not supported on
+  this GPU". `StudioTreeKit.LeafShader` regenerates the shader source, so edit the embedded
+  `ShaderSource`, not the generated `.shader` file.

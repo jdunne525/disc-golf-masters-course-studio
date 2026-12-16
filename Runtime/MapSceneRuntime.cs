@@ -46,11 +46,48 @@ internal static class MapSceneRuntime
         if (_initialized)
             return;
 
-        _sceneLoadedCallback = DelegateSupport.ConvertDelegate<UnityAction<Scene, LoadSceneMode>>(new Action<Scene, LoadSceneMode>(OnSceneLoaded));
-        _sceneUnloadedCallback = DelegateSupport.ConvertDelegate<UnityAction<Scene>>(new Action<Scene>(OnSceneUnloaded));
-        SceneManager.sceneLoaded += _sceneLoadedCallback;
-        SceneManager.sceneUnloaded += _sceneUnloadedCallback;
+        try
+        {
+            _sceneLoadedCallback = DelegateSupport.ConvertDelegate<UnityAction<Scene, LoadSceneMode>>(new Action<Scene, LoadSceneMode>(OnSceneLoaded));
+            _sceneUnloadedCallback = DelegateSupport.ConvertDelegate<UnityAction<Scene>>(new Action<Scene>(OnSceneUnloaded));
+            SceneManager.sceneLoaded += _sceneLoadedCallback;
+            SceneManager.sceneUnloaded += _sceneUnloadedCallback;
+        }
+        catch (Exception ex)
+        {
+            // The 2026-12-16 build's native metadata rejects registering delegate types, so the
+            // scene change events cannot be subscribed. Poll the active scene from the round hooks
+            // instead: the bundle scene load and the return to the menu are still observable.
+            _sceneEventsUnavailable = true;
+            Plugin.LogSource.LogWarning($"Scene change events unavailable on this build ({ex.Message}); polling the active scene instead.");
+        }
+
         _initialized = true;
+    }
+
+    private static bool _sceneEventsUnavailable;
+
+    public static void PollSceneChanges()
+    {
+        if (!_sceneEventsUnavailable || !_initialized)
+            return;
+
+        var active = SceneManager.GetActiveScene();
+        if (!active.isLoaded || string.IsNullOrEmpty(active.name))
+            return;
+
+        if (!_hasLoadedScene && !string.IsNullOrWhiteSpace(_sceneName) &&
+            string.Equals(active.name, _sceneName, StringComparison.OrdinalIgnoreCase))
+        {
+            OnSceneLoaded(active, LoadSceneMode.Single);
+            return;
+        }
+
+        if (_hasLoadedScene && _loadedScene.isLoaded &&
+            !string.Equals(active.name, _sceneName, StringComparison.OrdinalIgnoreCase))
+        {
+            OnSceneUnloaded(active);
+        }
     }
 
     public static void BeginPreload(CustomCourseRecord custom)
@@ -145,11 +182,33 @@ internal static class MapSceneRuntime
         _scenePath = requestedPath;
 
         _sceneName = Path.GetFileNameWithoutExtension(_scenePath);
-        _loadOperation = SceneManager.LoadSceneAsync(_scenePath, LoadSceneMode.Additive);
-        if (_loadOperation == null)
-            throw new InvalidOperationException($"Unity couldn't start loading scene '{_scenePath}'.");
-
         Plugin.LogSource.LogInfo($"Loading imported map scene '{_sceneName}'.");
+
+        // This build cannot observe scene change events (delegate registration is refused by the
+        // native metadata), so load the scene synchronously: it is ready the moment this returns.
+        SceneManager.LoadScene(_scenePath, LoadSceneMode.Additive);
+
+        Scene loadedScene = default;
+        var found = false;
+        for (int i = 0; i < SceneManager.sceneCount && !found; i++)
+        {
+            var candidate = SceneManager.GetSceneAt(i);
+            if (string.Equals(candidate.name, _sceneName, StringComparison.OrdinalIgnoreCase))
+            {
+                loadedScene = candidate;
+                found = true;
+            }
+        }
+
+        if (!found)
+        {
+            var names = new System.Text.StringBuilder();
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+                names.Append(SceneManager.GetSceneAt(i).name).Append(',');
+            throw new InvalidOperationException($"Unity could not load scene '{_scenePath}'; loaded scenes: {names}");
+        }
+
+        OnSceneLoaded(loadedScene, LoadSceneMode.Additive);
     }
 
     private static void HandlePreloadFailure(CustomCourseRecord custom, Exception ex)
@@ -182,11 +241,13 @@ internal static class MapSceneRuntime
 
     public static void Cleanup()
     {
-        if (_hasLoadedScene && _loadedScene.isLoaded)
+        // Scene.isLoaded reads false on this build's interop even for loaded scenes, so the
+        // unload decision rides on our own flag instead.
+        if (_hasLoadedScene)
         {
             var baseScene = FindBaseCourseScene();
             var activeScene = SceneManager.GetActiveScene();
-            if (baseScene.isLoaded && activeScene.handle == _loadedScene.handle)
+            if (baseScene.IsValid() && activeScene.handle == _loadedScene.handle)
                 SceneManager.SetActiveScene(baseScene);
             SceneManager.UnloadSceneAsync(_loadedScene);
         }
@@ -243,7 +304,7 @@ internal static class MapSceneRuntime
         if (_activeRecord == null || _courseManager == null || string.IsNullOrWhiteSpace(_sceneName))
             return;
 
-        if (!_hasLoadedScene || !_loadedScene.isLoaded)
+        if (!_hasLoadedScene)
             return;
 
         if (_applied || _applyAttempted || _courseManager.holeList == null || _courseManager.holeList.Length == 0)
@@ -371,7 +432,8 @@ internal static class MapSceneRuntime
         for (var i = 0; i < _courseManager.holeList.Length; i++)
         {
             var hole = _courseManager.holeList[i];
-            if (hole != null && hole.gameObject.scene.isLoaded)
+            // Scene.isLoaded reads false on this build's interop; any hole lives in the base scene.
+            if (hole != null && hole.gameObject != null)
                 return hole.gameObject.scene;
         }
         return default;

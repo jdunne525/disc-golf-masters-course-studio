@@ -52,6 +52,85 @@ internal static class CourseEntryViewPatch
     }
 }
 
+// The 2026-12-16 update left CourseSelectionViewController.Awake undefined in the regenerated
+// interop, so the selector can no longer be discovered through its own lifecycle. The solo mode
+// controller does start on this page, so inject the custom courses when it does and find the
+// selection view by reflection at that point.
+[HarmonyPatch(typeof(SoloModeViewController), "Start")]
+internal static class SoloControllerStartPatch
+{
+    private static void Postfix(SoloModeViewController __instance)
+    {
+        Plugin.LogSource.LogInfo("Selector injection hook: SoloModeViewController.Start fired.");
+        Plugin.Registry.TrySetUpSelectionFromSoloController();
+    }
+}
+
+[HarmonyPatch(typeof(SoloModeViewController), "Awake")]
+internal static class SoloControllerAwakePatch
+{
+    private static void Postfix(SoloModeViewController __instance)
+    {
+        Plugin.LogSource.LogInfo("Selector injection hook: SoloModeViewController.Awake fired.");
+        Plugin.Registry.TrySetUpSelectionFromSoloController();
+    }
+}
+
+[HarmonyPatch(typeof(CourseSelectionViewController), "BindView")]
+internal static class CourseSelectionBindViewPatch
+{
+    private static void Postfix(CourseSelectionViewController __instance, UnityEngine.UIElements.VisualElement __0)
+    {
+        Plugin.Registry.SetUpCourseSelection(__instance);
+        Plugin.Registry.RefreshCourseEntries(__instance);
+        Plugin.LogSource.LogInfo($"Selector grid children after injection: {(__instance.coursesGrid == null ? -1 : __instance.coursesGrid.childCount)}.");
+    }
+}
+
+[HarmonyPatch(typeof(CourseSelectionViewController), "Start")]
+internal static class CourseSelectionStartPatch
+{
+    private static void Postfix(CourseSelectionViewController __instance)
+    {
+        Plugin.LogSource.LogInfo("Selector injection hook: CourseSelectionViewController.Start fired.");
+        Plugin.Registry.SetUpCourseSelection(__instance);
+    }
+}
+
+[HarmonyPatch(typeof(CourseSelectionViewController), "OnEnable")]
+internal static class CourseSelectionEnablePatch
+{
+    private static readonly System.Collections.Generic.HashSet<System.IntPtr> _rebuilt = new();
+
+    // Inject before the game's own body builds the course list, so the first build already
+    // contains the custom courses; the postfix covers later re-enables.
+    private static void Prefix(CourseSelectionViewController __instance)
+    {
+        Plugin.Registry.RegisterCoursesIntoSoloConfiguration();
+        Plugin.Registry.SetUpCourseSelection(__instance);
+    }
+
+    private static void Postfix(CourseSelectionViewController __instance)
+    {
+        Plugin.Registry.SetUpCourseSelection(__instance);
+
+        if (__instance != null && _rebuilt.Add(__instance.Pointer))
+        {
+            __instance.gameObject.SetActive(false);
+            __instance.gameObject.SetActive(true);
+        }
+    }
+}
+
+[HarmonyPatch(typeof(SoloModeViewController), "BindView")]
+internal static class SoloControllerBindViewPatch
+{
+    private static void Postfix(SoloModeViewController __instance, UnityEngine.UIElements.VisualElement __0)
+    {
+        Plugin.Registry.TrySetUpSelectionFromSoloController();
+    }
+}
+
 [HarmonyPatch(typeof(CourseSelectionViewController), "SetupCourseSelection")]
 internal static class CourseSelectionViewPatch
 {

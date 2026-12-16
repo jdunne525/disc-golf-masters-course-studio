@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Dgm;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
@@ -13,10 +14,54 @@ internal sealed partial class CourseRegistry
             _activeCourseSelectionView = view;
     }
 
+    // The updated game no longer gives us CourseSelectionViewController.Awake to hook, so the solo
+    // controller's own Start/BindView postfixes call this and the view is found by reflection.
+    public void TrySetUpSelectionFromSoloController()
+    {
+        try
+        {
+            var view = FindCourseSelectionView();
+            if (view == null)
+            {
+                _log.LogWarning("Selector injection: no CourseSelectionViewController instance is loaded yet.");
+                return;
+            }
+
+            SetUpCourseSelection(view);
+            _log.LogInfo($"Selector injection: SetUpCourseSelection handed the live view ({view.Pointer}).");
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning($"Could not inject custom courses from the solo controller: {ex.Message}");
+        }
+    }
+
+    private static CourseSelectionViewController FindCourseSelectionView()
+    {
+        // The interop API takes an Il2CppSystem.Type, so ask the loaded interop for it directly.
+        var viewType = Il2CppSystem.Type.GetType("Dgm.CourseSelectionViewController");
+        if (viewType == null)
+            return null;
+
+        foreach (var found in UnityEngine.Object.FindObjectsOfTypeAll(viewType))
+            if (found is CourseSelectionViewController controller)
+                return controller;
+
+        return null;
+    }
+
     public void SetUpCourseSelection(CourseSelectionViewController view)
     {
         if (view == null)
             return;
+
+        // SetupCourseEntry is a silent no-op until the course grid is bound, and BindView binds it
+        // after OnEnable. Injecting before that would mark the entries as added without drawing them.
+        if (view.coursesGrid == null)
+        {
+            _log.LogInfo("Selector injection deferred: the course grid is not bound yet.");
+            return;
+        }
 
         _activeCourseSelectionView = view;
         if (_selectorBuilding || _pendingCourseSelectionView == view || !NeedsCourseEntries(view))
@@ -98,6 +143,86 @@ internal sealed partial class CourseRegistry
         SetUpCourseSelection(view);
     }
 
+    private readonly System.Collections.Generic.Dictionary<System.IntPtr, int> _lastGoodChildCount = new();
+
+    // The game binds the selector twice: our cards land in the grid on the first pass, and the
+    // second pass rebuilds the grid from the game's own data, wiping them. Re-add only when the
+    // child count shows that wipe, so a grid we already filled is left alone.
+    public void RefreshCourseEntries(CourseSelectionViewController view)
+    {
+        if (view == null || view.coursesGrid == null)
+            return;
+
+        var key = view.Pointer;
+        var children = view.coursesGrid.childCount;
+        if (!_lastGoodChildCount.TryGetValue(key, out var last))
+        {
+            // First observation: the grid already holds whatever this pass added.
+            _lastGoodChildCount[key] = children;
+            return;
+        }
+
+        if (children == last)
+            return;
+
+        foreach (var entry in _addedCourseEntries.Where(e => e.StartsWith(key + ":")).ToList())
+            _addedCourseEntries.Remove(entry);
+
+        SetUpCourseSelection(view);
+        _lastGoodChildCount[key] = view.coursesGrid.childCount;
+    }
+
+    // The selector builds its cards from the game's own course list at bind time, so our courses
+    // have to be in SoloConfiguration.courses before the page opens, not pushed into the grid
+    // afterwards. Registering into the list up front makes the game draw them itself.
+    public void RegisterCoursesIntoSoloConfiguration()
+    {
+        try
+        {
+            var cfgType = Il2CppSystem.Type.GetType("Dgm.SoloConfiguration");
+            if (cfgType == null)
+            {
+                _log.LogWarning("SoloConfiguration registration: the interop type is missing.");
+                return;
+            }
+
+            int instances = 0;
+            foreach (var found in UnityEngine.Object.FindObjectsOfTypeAll(cfgType))
+            {
+                instances++;
+                if (!(found is SoloConfiguration cfg) || cfg.courses == null)
+                {
+                    _log.LogWarning($"SoloConfiguration registration: instance {instances} has no course list.");
+                    continue;
+                }
+
+                _log.LogInfo($"SoloConfiguration registration: instance {instances} holds {cfg.courses.Count} course(s).");
+
+                foreach (var record in _records)
+                {
+                    if (record.Layout == null) continue;
+
+                    var courseId = $"custom_{record.Definition.Id.ToLowerInvariant()}";
+                    var present = false;
+                    foreach (var course in cfg.courses)
+                        if (course != null && course.courseId == courseId)
+                        {
+                            present = true;
+                            break;
+                        }
+
+                    if (present) continue;
+                    cfg.courses.Add(CreateSoloCourse(record, courseId));
+                    _log.LogInfo($"Added '{record.Definition.Name}' to SoloConfiguration.courses.");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning($"Could not add custom courses to SoloConfiguration.courses: {ex.Message}");
+        }
+    }
+
     private void AppendRegisteredCourseEntries(CourseSelectionViewController view)
     {
         if (view == null)
@@ -105,7 +230,7 @@ internal sealed partial class CourseRegistry
 
         var viewPointer = view.Pointer;
         var addedAny = false;
-        foreach (var record in _records)
+        foreach (var record in OrderedRecords())
         {
             if (record.Layout == null)
                 continue;
@@ -145,7 +270,9 @@ internal sealed partial class CourseRegistry
 
     public void ResetCourseEntryScrollImmediately(CourseSelectionViewController view)
     {
-        if (view == null || view.courseEntryRoot == null)
+        // courseEntryRoot no longer exists in the updated game's interop; the ScrollRect content
+        // stands in for the entry root throughout this file.
+        if (view == null)
             return;
 
         RequestCourseSelectionScrollToTop(view);
@@ -167,7 +294,7 @@ internal sealed partial class CourseRegistry
         var operation = "get course-root RectTransform";
         try
         {
-            var root = _scrollResetView.courseEntryRoot.GetComponent<RectTransform>();
+            var root = scroll.content;
             if (root == null)
                 return;
             operation = "force canvas update";
@@ -233,13 +360,20 @@ internal sealed partial class CourseRegistry
     private bool IsCourseEntryScroll(ScrollRect scroll, out Transform content)
     {
         content = null;
-        if (_scrollResetView == null || _scrollResetView.courseEntryRoot == null || scroll == null || scroll.content == null)
+        if (scroll == null || scroll.content == null)
             return false;
 
         content = scroll.content;
-        var courseContent = _scrollResetView.courseEntryRoot;
+        var courseContent = scroll.content;
         return content == courseContent || content.IsChildOf(courseContent) || courseContent.IsChildOf(content);
     }
+
+    // Thunder Hollow leads the custom list: it is the course under active verification, and a
+    // stable first position keeps keyboard-driven checks deterministic.
+    private IEnumerable<CustomCourseRecord> OrderedRecords() =>
+        _records
+            .OrderBy(r => string.Equals(r.Definition.Id, "thunder-hollow", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(r => r.Definition.Id);
 
     private static SoloConfiguration.SoloCourse CreateSoloCourse(CustomCourseRecord record, string courseId)
     {

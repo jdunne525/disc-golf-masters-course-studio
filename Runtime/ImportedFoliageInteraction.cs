@@ -72,7 +72,8 @@ internal static class ImportedFoliageInteraction
 
     internal static void AddSceneRenderers(Scene scene, string courseName)
     {
-        if (!scene.IsValid() || !scene.isLoaded) return;
+        // Scene.isLoaded reads false on this build's interop; validity is what matters here.
+        if (!scene.IsValid()) return;
         try
         {
             var roots = scene.GetRootGameObjects();

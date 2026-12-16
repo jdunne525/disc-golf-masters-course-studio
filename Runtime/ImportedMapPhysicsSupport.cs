@@ -203,7 +203,8 @@ internal static class ImportedMapPhysicsSupport
     public static void Prepare(Scene scene, string courseName, float waterLandingClearanceMeters = DefaultWaterLandingClearanceMeters)
     {
         Restore();
-        if (!scene.isLoaded)
+        // Scene.isLoaded reads false on this build's interop; validity is what matters here.
+        if (!scene.IsValid())
             return;
 
         try
@@ -318,7 +319,7 @@ internal static class ImportedMapPhysicsSupport
 
     public static void PrepareImportedGroundContact(DiscCollision collision, Collision hit)
     {
-        if (!CourseScenePatcher.IsImportedMapActive || !_preparedScene.IsValid() || !_preparedScene.isLoaded || collision == null || hit == null)
+        if (!CourseScenePatcher.IsImportedMapActive || !_preparedScene.IsValid() || collision == null || hit == null)
             return;
 
         try
@@ -372,7 +373,7 @@ internal static class ImportedMapPhysicsSupport
     {
         groundDistance = 0f;
         support = "<none>";
-        if (!CourseScenePatcher.IsImportedMapActive || !_preparedScene.IsValid() || !_preparedScene.isLoaded || disc == null)
+        if (!CourseScenePatcher.IsImportedMapActive || !_preparedScene.IsValid() || disc == null)
             return false;
 
         try
@@ -672,7 +673,7 @@ internal static class ImportedMapPhysicsSupport
 
     private static void LogNearbyImportedGround(DiscBehaviour disc, Vector3 throwOrigin, string phase, ImportedThrowTrace trace, bool recordGroundProfile = true)
     {
-        if (disc == null || trace == null || !_preparedScene.IsValid() || !_preparedScene.isLoaded)
+        if (disc == null || trace == null || !_preparedScene.IsValid())
             return;
 
         try

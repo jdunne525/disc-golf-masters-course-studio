@@ -433,45 +433,7 @@ public static class StudioTreeKit
     }
 
     const string ShaderSource =
-        "Shader \"ThunderHollow/LeafCutout\"\n" +
-        "{\n" +
-        "  Properties { _BaseMap(\"Atlas\", 2D) = \"white\" {} _Tint(\"Tint\", Color) = (1,1,1,1) _SunDir(\"SunDir\", Vector) = (0,1,0,0) _FlatLight(\"FlatLight\", Float) = 1 _ClipOn(\"ClipOn\", Float) = 1 }\n" +
-        "  SubShader\n" +
-        "  {\n" +
-        "    Tags { \"Queue\"=\"AlphaTest\" \"RenderType\"=\"TransparentCutout\" \"IgnoreProjection\"=\"True\" }\n" +
-        "    Cull Off\n" +
-        "    Pass\n" +
-        "    {\n" +
-        "      HLSLPROGRAM\n" +
-        "      #pragma vertex vert\n" +
-        "      #pragma fragment frag\n" +
-        "      #include \"UnityCG.cginc\"\n" +
-        "      struct appdata { float4 vertex : POSITION; float3 normal : NORMAL; float4 color : COLOR; float2 uv : TEXCOORD0; };\n" +
-        "      struct v2f { float4 pos : SV_POSITION; float3 nrm : TEXCOORD0; float4 col : TEXCOORD1; float2 uv : TEXCOORD2; };\n" +
-        "      sampler2D _BaseMap; float4 _BaseMap_ST; float4 _Tint; float4 _SunDir; float _ClipOn; float _FlatLight;\n" +
-        "      v2f vert(appdata v)\n" +
-        "      {\n" +
-        "        v2f o;\n" +
-        "        o.pos = UnityObjectToClipPos(v.vertex);\n" +
-        "        o.nrm = UnityObjectToWorldNormal(v.normal);\n" +
-        "        o.col = v.color;\n" +
-        "        o.uv = TRANSFORM_TEX(v.uv, _BaseMap);\n" +
-        "        return o;\n" +
-        "      }\n" +
-        "      fixed4 frag(v2f i) : SV_Target\n" +
-        "      {\n" +
-        "        fixed4 t = tex2D(_BaseMap, i.uv);\n" +
-        "        clip(mix(1.0, t.a - 0.42, _ClipOn));\n" +
-        "        float ndl = max(dot(normalize(i.nrm), normalize(_SunDir.xyz)), 0.0);\n" +
-        "        float light = lerp(0.9, 0.5 + 0.6 * ndl, _FlatLight);\n" +
-        "        fixed3 base = t.rgb * i.col.rgb * _Tint.rgb * 0.9;\n" +
-        "        fixed3 rgb = base * light + base * 0.06;\n" +
-        "        return fixed4(rgb, 1.0);\n" +
-        "      }\n" +
-        "      ENDHLSL\n" +
-        "    }\n" +
-        "  }\n" +
-        "}\n";
+"// Thunder Hollow leaf crowns: alpha-cutout cards lit flat by the document's sun direction.\n"        + "// Written against the universal render pipeline's own includes because the 2026-12-16 game\n"        + "// build refuses legacy UnityCG.cginc passes (\"none of subshaders/fallbacks are suitable\").\n"        + "Shader \"ThunderHollow/LeafCutout\"\n"        + "{\n"        + "    Properties\n"        + "    {\n"        + "        _BaseMap(\"Atlas\", 2D) = \"white\" {}\n"        + "        _Tint(\"Tint\", Color) = (1,1,1,1)\n"        + "        _SunDir(\"SunDir\", Vector) = (0,1,0,0)\n"        + "        _FlatLight(\"FlatLight\", Float) = 1\n"        + "        _ClipOn(\"ClipOn\", Float) = 1\n"        + "    }\n"        + "\n"        + "    SubShader\n"        + "    {\n"        + "        Tags { \"Queue\"=\"AlphaTest\" \"RenderType\"=\"TransparentCutout\" \"IgnoreProjection\"=\"True\" }\n"        + "        Cull Off\n"        + "\n"        + "        Pass\n"        + "        {\n"        + "            Tags { \"LightMode\" = \"UniversalForward\" }\n"        + "            HLSLPROGRAM\n"        + "            #pragma vertex vert\n"        + "            #pragma fragment frag\n"        + "            #include \"Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl\"\n"        + "\n"        + "            TEXTURE2D(_BaseMap);\n"        + "            SAMPLER(sampler_BaseMap);\n"        + "\n"        + "            CBUFFER_START(UnityPerMaterial)\n"        + "                float4 _BaseMap_ST;\n"        + "                float4 _Tint;\n"        + "                float3 _SunDir;\n"        + "                float _ClipOn;\n"        + "                float _FlatLight;\n"        + "            CBUFFER_END\n"        + "\n"        + "            struct Attributes\n"        + "            {\n"        + "                float4 positionOS : POSITION;\n"        + "                float3 normalOS   : NORMAL;\n"        + "                float4 color      : COLOR;\n"        + "                float2 uv         : TEXCOORD0;\n"        + "            };\n"        + "\n"        + "            struct Varyings\n"        + "            {\n"        + "                float4 positionCS : SV_POSITION;\n"        + "                float3 nrm        : TEXCOORD0;\n"        + "                float4 col        : TEXCOORD1;\n"        + "                float2 uv         : TEXCOORD2;\n"        + "            };\n"        + "\n"        + "            Varyings vert(Attributes v)\n"        + "            {\n"        + "                Varyings o;\n"        + "                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);\n"        + "                o.nrm = TransformObjectToWorldNormal(v.normalOS);\n"        + "                o.col = v.color;\n"        + "                o.uv = TRANSFORM_TEX(v.uv, _BaseMap);\n"        + "                return o;\n"        + "            }\n"        + "\n"        + "            half4 frag(Varyings i) : SV_Target\n"        + "            {\n"        + "                half4 t = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);\n"        + "                clip(lerp(1.0, t.a - 0.42, _ClipOn));\n"        + "                half ndl = max(dot(normalize(i.nrm), normalize(_SunDir)), 0.0);\n"        + "                half light = lerp(0.9, 0.5 + 0.6 * ndl, _FlatLight);\n"        + "                half3 base = t.rgb * i.col.rgb * _Tint.rgb * 0.9;\n"        + "                half3 rgb = base * light + base * 0.06;\n"        + "                return half4(rgb, 1.0);\n"        + "            }\n"        + "            ENDHLSL\n"        + "        }\n"        + "\n"        + "        Pass\n"        + "        {\n"        + "            // Tree shadows land on the baked ground only when the crowns cast them.\n"        + "            Tags { \"LightMode\" = \"ShadowCaster\" }\n"        + "            HLSLPROGRAM\n"        + "            #pragma vertex ShadowVert\n"        + "            #pragma fragment ShadowFrag\n"        + "            #include \"Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl\"\n"        + "\n"        + "            TEXTURE2D(_BaseMap);\n"        + "            SAMPLER(sampler_BaseMap);\n"        + "\n"        + "            CBUFFER_START(UnityPerMaterial)\n"        + "                float4 _BaseMap_ST;\n"        + "                float _ClipOn;\n"        + "            CBUFFER_END\n"        + "\n"        + "            struct ShadowAttributes\n"        + "            {\n"        + "                float4 positionOS : POSITION;\n"        + "                float2 uv         : TEXCOORD0;\n"        + "            };\n"        + "\n"        + "            struct ShadowVaryings\n"        + "            {\n"        + "                float4 positionCS : SV_POSITION;\n"        + "                float2 uv         : TEXCOORD0;\n"        + "            };\n"        + "\n"        + "            ShadowVaryings ShadowVert(ShadowAttributes v)\n"        + "            {\n"        + "                ShadowVaryings o;\n"        + "                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);\n"        + "                o.uv = TRANSFORM_TEX(v.uv, _BaseMap);\n"        + "                return o;\n"        + "            }\n"        + "\n"        + "            half4 ShadowFrag(ShadowVaryings i) : SV_Target\n"        + "            {\n"        + "                clip(lerp(1.0, SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a - 0.42, _ClipOn));\n"        + "                return half4(0, 0, 0, 0);\n"        + "            }\n"        + "            ENDHLSL\n"        + "        }\n"        + "    }\n"        + "}\n";
 
     public static Shader LeafShader()
     {

@@ -36,6 +36,14 @@ internal static class CourseScenePatch
         var custom = layout == null ? null : Plugin.Registry.FindByCourseId(layout.courseID);
         Plugin.LogSource.LogInfo($"Round scene hook: manager={(__instance == null ? "<null>" : __instance.GetType().Name)}, course={(layout == null ? "<null>" : layout.courseID.ToString())}, layout={(layout == null ? "<null>" : layout.layoutID)}, custom={(custom?.Definition.Id ?? "<none>")}.");
 
+
+        if (custom == null)
+        {
+            // A round on a vanilla course means we left the imported map: drop it so the vanilla
+            // round is not contaminated by leftover additive scene content.
+            MapSceneRuntime.Cleanup();
+        }
+
         if (custom?.Definition.MapScene != null)
         {
             CourseScenePatcher.RestoreSnapshots();
@@ -603,7 +611,9 @@ internal static partial class CourseScenePatcher
 
     internal static bool ApplyImportedMap(CourseManager courseManager, PlayerBehaviour player, int startHoleIndex, CustomCourseRecord custom, Scene mapScene)
     {
-        if (courseManager == null || courseManager.holeList == null || !mapScene.isLoaded)
+        // Scene.isLoaded reads false on this build's interop even for a loaded scene, so the
+        // scene validity is taken from the caller's own bookkeeping.
+        if (courseManager == null || courseManager.holeList == null)
             return false;
 
         var requiredHoleCount = custom.Definition.Holes.Count;
@@ -647,7 +657,17 @@ internal static partial class CourseScenePatcher
             ? FindBaseCourseSun(mapScene, custom.Layout?.sceneName) : null;
         if (custom.Layout != null)
             HideBaseCourse(courseManager, custom.Layout.sceneName, count, baseSun, custom.Definition.Name);
-        SceneManager.SetActiveScene(mapScene);
+        try
+        {
+            SceneManager.SetActiveScene(mapScene);
+        }
+        catch (Exception ex)
+        {
+            // This build's native scene bookkeeping can refuse activation even for a scene we just
+            // loaded additively; everything we place is parented explicitly, so continue without it.
+            Plugin.LogSource.LogWarning($"Could not make imported scene '{mapScene.name}' active: {ex.Message}");
+        }
+
         LogImportedCameraOcclusionContext(mapScene, custom.Definition.Name);
         ApplyImportedCameraOcclusionSetting(mapLighting, custom.Definition.Name);
         if (mapLighting.UseBaseSkybox)
@@ -1057,13 +1077,16 @@ internal static partial class CourseScenePatcher
         for (var i = 0; i < holesInCourse.Length; i++)
         {
             var hole = holesInCourse[i];
-            if (hole != null && hole.gameObject.scene.isLoaded)
+            // Scene.isLoaded reads false on this build's interop, so the base scene is found by
+            // the name the hole lives in instead.
+            if (hole != null && hole.gameObject != null &&
+                string.Equals(hole.gameObject.scene.name, sceneName, StringComparison.OrdinalIgnoreCase))
             {
                 scene = hole.gameObject.scene;
                 break;
             }
         }
-        if (!scene.isLoaded)
+        if (!scene.IsValid())
         {
             Plugin.LogSource.LogWarning($"Base DGM course scene '{sceneName}' wasn't loaded; leaving its environment visible.");
             return;
@@ -1495,7 +1518,8 @@ internal static partial class CourseScenePatcher
         groundCollider = null;
         for (var preparationPass = 0; preparationPass < 9; preparationPass++)
         {
-            var hits = Physics.RaycastAll(origin, Vector3.down, distance);
+            // The updated game's interop only exposes the Ray overloads of RaycastAll.
+            var hits = Physics.RaycastAll(new Ray(origin, Vector3.down), distance, -1);
             if (LayoutRayDiagnosticsEnabled && preparationPass == 0)
             {
                 LayoutRayCount++;
@@ -1619,7 +1643,8 @@ internal static partial class CourseScenePatcher
 
     private static bool TryFindGround(Scene mapScene, Vector3 origin, float distance, float preferredGroundY, out Vector3 position)
     {
-        var hits = Physics.RaycastAll(origin, Vector3.down, distance);
+        // The updated game's interop only exposes the Ray overloads of RaycastAll.
+        var hits = Physics.RaycastAll(new Ray(origin, Vector3.down), distance, -1);
         var found = false;
         var closestGroundDelta = float.PositiveInfinity;
         position = default;
@@ -1650,7 +1675,8 @@ internal static partial class CourseScenePatcher
             return authoredPosition;
 
         var origin = new Vector3(authoredPosition.x, preferredGroundY + 25f, authoredPosition.z);
-        var hits = Physics.RaycastAll(origin, Vector3.down, 50f);
+        // The updated game's interop only exposes the Ray overloads of RaycastAll.
+        var hits = Physics.RaycastAll(new Ray(origin, Vector3.down), 50f, -1);
         var found = false;
         var bestScore = float.PositiveInfinity;
         var bestPoint = default(Vector3);

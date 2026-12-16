@@ -52,15 +52,12 @@
   <!-- The installed game's generated interop, however many assemblies this build produced: the
        references are read from the folder, not listed here. A member Unity's own assemblies carry
        but this build did not generate then cannot be referenced at all, which is the point - it
-       fails in the build instead of throwing System.MissingMethodException in the game. -->
+       fails in the build instead of throwing System.MissingMethodException in the game.
+       The wildcard goes straight into Reference's Include so each matched file path is the
+       reference; the transformed-include/HintPath pattern resolved nothing against the
+       regenerated interop on 2026-12-16 and silently dropped every reference. -->
   <ItemGroup>
-    <InteropAssembly Include="$(GameRoot)\BepInEx\interop\*.dll" />
+    <Reference Include="$(GameRoot)\BepInEx\interop\*.dll" Private="false" />
   </ItemGroup>
-
-  <Target Name="AddGeneratedInteropReferences" BeforeTargets="ResolveAssemblyReferences">
-    <ItemGroup>
-      <Reference Include="@(InteropAssembly-&gt;'%(FileName)')" HintPath="%(FullPath)" Private="false" />
-    </ItemGroup>
-  </Target>
 
 </Project>
