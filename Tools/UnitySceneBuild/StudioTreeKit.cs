@@ -99,6 +99,7 @@ public static class StudioTreeKit
         float c = Mathf.Cos(spin), s = Mathf.Sin(spin);
         Vector3 ax = (t1 * c + t2 * s) * (size / 2f);
         Vector3 ay = (t2 * c - t1 * s) * (size / 2f);
+        // the drawn atlas is a 2x2 grid of leaf clusters: a card spans exactly one cell
         float u0 = (cell % 2) * 0.5f, v0 = (cell / 2) * 0.5f;
         int base0 = b.Pos.Count;
         b.Vert(p - ax - ay, normal, u0, v0, shade * 0.9f);
@@ -386,12 +387,16 @@ public static class StudioTreeKit
 
     public static Texture2D LeafAtlasAsset(string species)
     {
-        // ez-tree's own species leaf atlases, as-is, composited onto the card grid so the
-        // existing cell UVs land on real leaf sprites with their alpha intact.
-        var t = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Data/leaf-atlas-" + species + ".png");
-        if (t == null) return NeedleAtlasAsset();
-        ForceCutoutImport("Assets/Data/leaf-atlas-" + species + ".png");
-        return t;
+        // Studio's own drawn leaf-cluster atlas (treeKit.ts getLeafAtlas port): its 2x2 cell
+        // layout matches the card UVs exactly, so no fill margins ever enter a card quad.
+        string path = "Assets/ThunderHollow/Textures/leaf-atlas-studio.png";
+        var existing = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        if (existing != null)
+        {
+            ForceCutoutImport(path);
+            return existing;
+        }
+        return SaveTextureAsset(LeafAtlas(), path);
     }
 
     // Mipmaps average a cutout atlas's leaf alpha with the transparent gaps between leaves, so at
@@ -433,7 +438,7 @@ public static class StudioTreeKit
     const string ShaderSource =
         "Shader \"ThunderHollow/LeafCutout\"\n" +
         "{\n" +
-        "  Properties { _BaseMap(\"Atlas\", 2D) = \"white\" {} _Tint(\"Tint\", Color) = (1,1,1,1) _SunDir(\"SunDir\", Vector) = (0,1,0,0) _ClipOn(\"ClipOn\", Float) = 1 }\n" +
+        "  Properties { _BaseMap(\"Atlas\", 2D) = \"white\" {} _Tint(\"Tint\", Color) = (1,1,1,1) _SunDir(\"SunDir\", Vector) = (0,1,0,0) _FlatLight(\"FlatLight\", Float) = 1 _ClipOn(\"ClipOn\", Float) = 1 }\n" +
         "  SubShader\n" +
         "  {\n" +
         "    Tags { \"Queue\"=\"AlphaTest\" \"RenderType\"=\"TransparentCutout\" \"IgnoreProjection\"=\"True\" }\n" +
@@ -446,7 +451,7 @@ public static class StudioTreeKit
         "      #include \"UnityCG.cginc\"\n" +
         "      struct appdata { float4 vertex : POSITION; float3 normal : NORMAL; float4 color : COLOR; float2 uv : TEXCOORD0; };\n" +
         "      struct v2f { float4 pos : SV_POSITION; float3 nrm : TEXCOORD0; float4 col : TEXCOORD1; float2 uv : TEXCOORD2; };\n" +
-        "      sampler2D _BaseMap; float4 _BaseMap_ST; float4 _Tint; float4 _SunDir; float _ClipOn;\n" +
+        "      sampler2D _BaseMap; float4 _BaseMap_ST; float4 _Tint; float4 _SunDir; float _ClipOn; float _FlatLight;\n" +
         "      v2f vert(appdata v)\n" +
         "      {\n" +
         "        v2f o;\n" +
@@ -461,7 +466,7 @@ public static class StudioTreeKit
         "        fixed4 t = tex2D(_BaseMap, i.uv);\n" +
         "        clip(mix(1.0, t.a - 0.42, _ClipOn));\n" +
         "        float ndl = max(dot(normalize(i.nrm), normalize(_SunDir.xyz)), 0.0);\n" +
-        "        float light = 0.5 + 0.6 * ndl;\n" +
+        "        float light = lerp(0.9, 0.5 + 0.6 * ndl, _FlatLight);\n" +
         "        fixed3 base = t.rgb * i.col.rgb * _Tint.rgb * 0.9;\n" +
         "        fixed3 rgb = base * light + base * 0.06;\n" +
         "        return fixed4(rgb, 1.0);\n" +
@@ -507,7 +512,21 @@ public static class StudioTreeKit
         mat.SetColor("_Tint", tint);
         mat.SetVector("_SunDir", new Vector4(sunDir.x, sunDir.y, sunDir.z, 0f));
         mat.SetFloat("_ClipOn", 0f);
+        mat.SetFloat("_FlatLight", 0f);
         mat.SetTexture("_BaseMap", needles ? NeedleAtlasAsset() : LeafAtlasAsset(species));
+        LeafMats[key] = mat;
+        return mat;
+    }
+
+    public static Material CanopyMaterial(Color tint)
+    {
+        // Flat matte crown core: URP Lit with zero specular and a constant tint, so no facet can
+        // catch light or sample a bright texel and read as shine.
+        string key = "canopy_" + tint.r.ToString("F3") + "_" + tint.g.ToString("F3") + "_" + tint.b.ToString("F3");
+        if (LeafMats.TryGetValue(key, out var mat)) return mat;
+        mat = new Material(Shader.Find("Universal Render Pipeline/Unlit")) { name = "ThunderHollowCanopy_" + key };
+        // darkened tint: the core reads as shadowed interior depth, not a bright flat panel
+        mat.SetColor("_BaseColor", new Color(tint.r * 0.45f, tint.g * 0.45f, tint.b * 0.45f, 1f));
         LeafMats[key] = mat;
         return mat;
     }
@@ -615,16 +634,18 @@ public static class StudioTreeKit
 
     static void AddFace(Buf b, Vector3 center, Vector3 radii, Vector3 d0, Vector3 d1, Vector3 d2, Func<float> rnd)
     {
-        int cell = (int)(rnd() * 16);
-        float u0 = (cell % 4) / 4f, v0 = (cell / 4) / 4f;
+        // one fixed leaf cluster per crown core: flat matte colour keeps the core from reading
+        // as a bright panel; the cluster region gives it leaf texture
+        int cell = 1;
+        float u0 = (cell % 2) * 0.5f, v0 = (cell / 2) * 0.5f;
         Vector3[] ds = { d0, d1, d2 };
         // sample around each cell centre: the sprite's leaf mass sits there, so every facet passes
         // the cutout instead of landing in a clipped gap or transparent margin
         Vector2[] us =
         {
-            new Vector2(u0 + 0.1f + 0.06f * rnd(), v0 + 0.1f + 0.06f * rnd()),
-            new Vector2(u0 + 0.1f + 0.06f * rnd(), v0 + 0.1f + 0.06f * rnd()),
-            new Vector2(u0 + 0.1f + 0.06f * rnd(), v0 + 0.1f + 0.06f * rnd()),
+            new Vector2(u0 + 0.12f + 0.01f * rnd(), v0 + 0.12f + 0.01f * rnd()),
+            new Vector2(u0 + 0.13f + 0.01f * rnd(), v0 + 0.12f + 0.01f * rnd()),
+            new Vector2(u0 + 0.12f + 0.01f * rnd(), v0 + 0.13f + 0.01f * rnd()),
         };
         for (int k = 0; k < 3; k++)
         {
