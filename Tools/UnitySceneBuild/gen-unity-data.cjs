@@ -31,6 +31,10 @@ for (const k of Object.keys(heights)) {
   xs.push(x); ys.push(y);
 }
 const minX = Math.min(...xs), maxX = Math.max(...xs);
+// Studio's 3D world is the mirror image of the canvas mapping about X: placing scene content with
+// the canvas chirality renders hole 1 backwards (trees on the left, basket around the left corner).
+// Mirror x for all scene-side content; hole JSON positions stay document-direct for the validator.
+const mirrorX = (xf) => (minX + maxX) - xf;
 const minY = Math.min(...ys), maxY = Math.max(...ys);
 console.log(`grid x ${minX}..${maxX} (${xs.length} cols), y ${minY}..${maxY} (${ys.length} rows), spacing ${grid}`);
 
@@ -63,7 +67,7 @@ let hMin = Infinity, hMax = -Infinity;
 for (let j = 0; j < N; j++) {
   const yf = minY + (j / (N - 1)) * (maxY - minY);
   for (let i = 0; i < N; i++) {
-    const xf = minX + (i / (N - 1)) * (maxX - minX);
+    const xf = mirrorX(minX + (i / (N - 1)) * (maxX - minX));
     const h = sampleFt(xf, yf);
     raw[j * N + i] = h;
     if (h < hMin) hMin = h;
@@ -159,7 +163,7 @@ for (const item of (doc.items || [])) {
     return x - Math.floor(x);
   };
   trees.push({
-    x: Math.round(item.x * FT * 100) / 100,
+    x: Math.round(mirrorX(item.x) * FT * 100) / 100,
     z: Math.round(item.y * FT * 100) / 100,
     height: Math.round((item.height || 30) * FT * 100) / 100,
     radius: Math.round((item.radius || 10) * FT * 100) / 100,
@@ -171,7 +175,7 @@ for (const item of (doc.items || [])) {
         : TREE_MIX[Math.floor(rand() * TREE_MIX.length)];
     })(),
     type,
-    rotY: Math.round((item.rotation || 0) * 10) / 10,
+    rotY: Math.round(-(item.rotation || 0) * 10) / 10,
   });
 }
 fs.writeFileSync(path.join(OUT, 'trees.json'), JSON.stringify({ trees }));
@@ -206,7 +210,7 @@ const LINE_DEFAULTS = {
   stream: { color: '#2b8fd6', width: 6 },
   // walk lines have no width in Studio (a dashed map line); the bake skips them
 };
-const pt = (p) => ({ x: p.x, y: p.y });
+const pt = (p) => ({ x: mirrorX(p.x), y: p.y });
 const areas = [];
 const lines = [];
 for (const item of (doc.items || [])) {
@@ -229,7 +233,7 @@ const gp = doc.groundPaint || {};
 for (const [key, value] of Object.entries(gp)) {
   const [x, y] = key.split(',').map(Number);
   const color = typeof value === 'string' ? value : value && value.color;
-  if (Number.isFinite(x) && Number.isFinite(y) && color) paint.push({ x, y, sizeFt: grid, color });
+  if (Number.isFinite(x) && Number.isFinite(y) && color) paint.push({ x: mirrorX(x), y, sizeFt: grid, color });
 }
 // ---- Background photo ----
 let hasPhoto = false;
@@ -262,14 +266,14 @@ for (const item of (doc.items || [])) {
       heightM: Math.round((item.height || 10) * FT * 100) / 100,
       roofColor: item.roofColor || '#57534e',
       wallColor: item.wallColor || '#d6d3d1',
-      points: item.points.map((p) => ({ x: Math.round(p.x * FT * 100) / 100, z: Math.round(p.y * FT * 100) / 100 })),
+      points: item.points.map((p) => ({ x: Math.round(mirrorX(p.x) * FT * 100) / 100, z: Math.round(p.y * FT * 100) / 100 })),
     });
   } else if (item.type === 'amenity') {
     amenities.push({
       kind: item.kind || 'sign',
-      x: Math.round(item.x * FT * 100) / 100,
+      x: Math.round(mirrorX(item.x) * FT * 100) / 100,
       z: Math.round(item.y * FT * 100) / 100,
-      rotY: Math.round((item.rotation || 0) * 10) / 10,
+      rotY: Math.round(-(item.rotation || 0) * 10) / 10,
     });
   }
 }
@@ -291,9 +295,9 @@ for (const h of holesSorted) {
   if (!t || !b) { console.warn(`holes.json: hole ${h.number} has no tee/basket pair`); continue; }
   const dx = (b.x - t.x) * FT, dz = (b.y - t.y) * FT;
   teeHoles.push({
-    x: Math.round(t.x * FT * 100) / 100,
+    x: Math.round(mirrorX(t.x) * FT * 100) / 100,
     z: Math.round(t.y * FT * 100) / 100,
-    yaw: Math.round(Math.atan2(dx, dz) * 180 / Math.PI * 10) / 10,
+    yaw: Math.round(-Math.atan2(dx, dz) * 180 / Math.PI * 10) / 10,
   });
 }
 fs.writeFileSync(path.join(OUT, 'holes.json'), JSON.stringify({ holes: teeHoles }));

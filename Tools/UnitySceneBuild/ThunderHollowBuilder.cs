@@ -1256,7 +1256,7 @@ public static class ThunderHollowBuilder
     // lights crowns from - Studio lights each card from where it sits on the crown.
     static Vector3 StudioSunDir()
     {
-        float az = 250f * Mathf.Deg2Rad;
+        float az = -250f * Mathf.Deg2Rad; // scene is mirrored about X; the sun mirrors with it
         float el = 80f * Mathf.Deg2Rad;
         return new Vector3(Mathf.Cos(el) * Mathf.Sin(az), Mathf.Sin(el), Mathf.Cos(el) * Mathf.Cos(az));
     }

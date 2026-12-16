@@ -737,17 +737,30 @@ internal static partial class CourseScenePatcher
                 return false;
             }
 
+            // Studio's 3D world is the mirror image of the canvas mapping, and the scene bundle
+            // carries mirrored scenery; hole objects are placed in the same mirrored frame so the
+            // forest reads on the correct side of each fairway. The course JSON stays
+            // document-direct: the validator reads it, not these transforms.
+            var mirrorBounds = custom.Definition.MapWorldBounds;
+            if (mirrorBounds != null)
+            {
+                var mirrorCentreX = (mirrorBounds.MinX + mirrorBounds.MaxX) * 0.5f;
+                teePosition.x = 2f * mirrorCentreX - teePosition.x;
+                basketPosition.x = 2f * mirrorCentreX - basketPosition.x;
+            }
+
             var direction = basketPosition - teePosition;
             direction.y = 0f;
+            direction.x = -direction.x;
             var aimRotation = direction.sqrMagnitude > 0.01f
                 ? Quaternion.LookRotation(direction.normalized, Vector3.up)
                 : tee.transform.rotation;
-            aimRotation = Quaternion.AngleAxis(holeDefinition.TeeYawDegrees, Vector3.up) * aimRotation;
+            aimRotation = Quaternion.AngleAxis(-holeDefinition.TeeYawDegrees, Vector3.up) * aimRotation;
             // The tee pad's own rotation is what the game reads when it grounds the player at the
             // tee, so it must face the basket itself; compensating for the aim child's local rotation
             // here left the player spawning a quarter-turn off on imported maps.
             var teeRotation = aimRotation;
-            var basketRotation = Quaternion.Euler(0f, holeDefinition.BasketYawDegrees, 0f);
+            var basketRotation = Quaternion.Euler(0f, -holeDefinition.BasketYawDegrees, 0f);
 
             tee.transform.SetPositionAndRotation(teePosition, teeRotation);
             basket.transform.SetPositionAndRotation(basketPosition, basketRotation);
