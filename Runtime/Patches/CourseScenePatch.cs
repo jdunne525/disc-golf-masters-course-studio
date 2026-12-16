@@ -311,6 +311,12 @@ internal static partial class CourseScenePatcher
             holeSettings.activePinVariant = pinVariant;
             holeSettings.activeTeeVariant = teeVariant;
             basket.par = holeDefinition.Par;
+            if (i == 0)
+            {
+                var ab = holeSettings.ActiveBasket == null ? Vector3.zero : holeSettings.ActiveBasket.transform.position;
+                var at = holeSettings.ActiveTeepad == null ? Vector3.zero : holeSettings.ActiveTeepad.transform.position;
+                Plugin.LogSource.LogInfo($"Hole 1 actual transforms: teeObj=({tee.transform.position.x:F2},{tee.transform.position.y:F2},{tee.transform.position.z:F2}), basketObj=({basket.transform.position.x:F2},{basket.transform.position.y:F2},{basket.transform.position.z:F2}), activeTee=({at.x:F2},{at.y:F2},{at.z:F2}), activeBasket=({ab.x:F2},{ab.y:F2},{ab.z:F2}).");
+            }
 
             AddObZones(holeSettings, teeStart, holeDefinition.ObZones);
             if (holeDefinition.CardEnabled && !string.IsNullOrWhiteSpace(holeDefinition.CardImage))
@@ -724,6 +730,17 @@ internal static partial class CourseScenePatcher
 
             tee.transform.SetPositionAndRotation(teePosition, teeRotation);
             basket.transform.SetPositionAndRotation(basketPosition, basketRotation);
+            // Every pin and tee variant object of the hole carries the map position: the round
+            // renders the active variant, and moving only the selected one left the visible basket
+            // at its base-course spot, behind the intended fairway.
+            foreach (var enumValue in Enum.GetValues(typeof(BasketBehaviour.PinVariant)))
+            {
+                var variant = (BasketBehaviour.PinVariant)enumValue;
+                var variantBasket = holeSettings.GetBasket(variant);
+                if (variantBasket != null) variantBasket.transform.SetPositionAndRotation(basketPosition, basketRotation);
+                var variantTee = holeSettings.GetTeepad(variant);
+                if (variantTee != null) variantTee.transform.SetPositionAndRotation(teePosition, teeRotation);
+            }
             if (autoHoles != null)
             {
                 try
@@ -754,6 +771,12 @@ internal static partial class CourseScenePatcher
             // and basket objects ended at. Tools/VerifyGlideLineHoles.cjs reads these lines back
             // and compares them against the GlideLine document hole by hole.
             Plugin.LogSource.LogInfo($"Placed hole {i + 1} of '{custom.Definition.Name}': tee=({teePosition.x:F2}, {teePosition.y:F2}, {teePosition.z:F2}) basket=({basketPosition.x:F2}, {basketPosition.y:F2}, {basketPosition.z:F2}) length={holeDefinition.LengthMeters}m par={holeDefinition.Par}.");
+            if (i == 0)
+            {
+                var ab2 = holeSettings.ActiveBasket == null ? Vector3.zero : holeSettings.ActiveBasket.transform.position;
+                var at2 = holeSettings.ActiveTeepad == null ? Vector3.zero : holeSettings.ActiveTeepad.transform.position;
+                Plugin.LogSource.LogInfo($"Hole 1 actual transforms: teeObj=({tee.transform.position.x:F2},{tee.transform.position.y:F2},{tee.transform.position.z:F2}), basketObj=({basket.transform.position.x:F2},{basket.transform.position.y:F2},{basket.transform.position.z:F2}), activeTee=({at2.x:F2},{at2.y:F2},{at2.z:F2}), activeBasket=({ab2.x:F2},{ab2.y:F2},{ab2.z:F2}).");
+            }
             holeSettings.activeTeeVariant = teeVariant;
             basket.par = holeDefinition.Par;
             Plugin.LogSource.LogInfo($"Imported hole {i + 1}: tee=({teePosition.x:F1},{teePosition.y:F1},{teePosition.z:F1}), basket=({basketPosition.x:F1},{basketPosition.y:F1},{basketPosition.z:F1}), par={holeDefinition.Par}, nominalLength={holeDefinition.LengthMeters}m, OB zones={holeDefinition.ObZones.Count}.");
