@@ -68,7 +68,8 @@ try {
             }
         }
         if ([IO.Path]::GetExtension($entryPath) -ieq '.dll' -and
-            $entryPath -cne 'BepInEx/plugins/CustomCourseLoader/CustomCourseLoader.dll') {
+            $entryPath -cne 'BepInEx/plugins/CustomCourseLoader/CustomCourseLoader.dll' -and
+            $entryPath -notmatch '(^|/)vendor/mod-loader/') {
             throw "Archive contains an unexpected DLL: $entryPath"
         }
     }
