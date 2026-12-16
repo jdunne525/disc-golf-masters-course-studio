@@ -667,6 +667,11 @@ internal static partial class CourseScenePatcher
             }
         }
 
+        var spawnTeePos = Vector3.zero;
+        var spawnBasketPos = Vector3.zero;
+        var haveSpawn = false;
+        // startHoleIndex arrives as the 1-based hole number the round started on
+        var spawnIdx = Math.Clamp(startHoleIndex > 0 ? startHoleIndex - 1 : 0, 0, count - 1);
         for (var i = 0; i < count; i++)
         {
             var holeDefinition = custom.Definition.Holes[i];
@@ -771,6 +776,12 @@ internal static partial class CourseScenePatcher
             // and basket objects ended at. Tools/VerifyGlideLineHoles.cjs reads these lines back
             // and compares them against the GlideLine document hole by hole.
             Plugin.LogSource.LogInfo($"Placed hole {i + 1} of '{custom.Definition.Name}': tee=({teePosition.x:F2}, {teePosition.y:F2}, {teePosition.z:F2}) basket=({basketPosition.x:F2}, {basketPosition.y:F2}, {basketPosition.z:F2}) length={holeDefinition.LengthMeters}m par={holeDefinition.Par}.");
+            if (i == spawnIdx)
+            {
+                spawnTeePos = teePosition;
+                spawnBasketPos = basketPosition;
+                haveSpawn = true;
+            }
             if (i == 0)
             {
                 var ab2 = holeSettings.ActiveBasket == null ? Vector3.zero : holeSettings.ActiveBasket.transform.position;
@@ -793,6 +804,20 @@ internal static partial class CourseScenePatcher
 
         if (autoHoles != null)
             Plugin.Registry.RefreshAutoLayoutMetadata(custom);
+
+        // The map path never runs the offset-based Apply, so the game's own spawn (base course
+        // position and facing) would leave the player looking away from the basket. Put the player
+        // on the start hole's tee, facing the basket.
+        if (haveSpawn && player != null)
+        {
+            var dir = spawnBasketPos - spawnTeePos;
+            dir.y = 0f;
+            var spawnRotation = dir.sqrMagnitude > 0.01f
+                ? Quaternion.LookRotation(dir.normalized, Vector3.up)
+                : Quaternion.identity;
+            player.transform.SetPositionAndRotation(spawnTeePos, spawnRotation);
+            Plugin.LogSource.LogInfo($"Spawned player on hole {spawnIdx + 1} tee ({spawnTeePos.x:F2},{spawnTeePos.y:F2},{spawnTeePos.z:F2}) facing the basket ({spawnBasketPos.x:F2},{spawnBasketPos.y:F2},{spawnBasketPos.z:F2}).");
+        }
 
         UnityMember.CallStatic(typeof(Physics), "SyncTransforms");
         var currentHole = GetCurrentHole(courseManager, startHoleIndex, custom.Definition.Holes.Count);
