@@ -111,6 +111,75 @@ internal static class ImportedFoliageInteraction
         catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not prepare scene-foliage interaction volumes for '{courseName}': {ex.Message}"); }
     }
 
+    // The imported map scene marshals zero roots to managed code on this build, so the renderer
+    // scan above cannot see the baked trees. The tree manifest we ship beside the bundle names every
+    // tree's position, height and species, so volumes are built from that data instead and the disc
+    // slowdown works without enumerating the native scene.
+    internal static void AddFromManifest()
+    {
+        try
+        {
+            var path = System.IO.Path.Combine(BepInEx.Paths.PluginPath, "CustomCourseLoader", "Maps", "thunder-hollow-map", "trees-manifest.json");
+            if (!System.IO.File.Exists(path))
+            {
+                Plugin.LogSource.LogWarning($"Imported foliage interaction: no tree manifest at '{path}'.");
+                return;
+            }
+
+            var text = System.IO.File.ReadAllText(path);
+            if (string.IsNullOrWhiteSpace(text))
+                return;
+
+            using var document = System.Text.Json.JsonDocument.Parse(text);
+            var countBefore = Volumes.Count;
+            foreach (var element in document.RootElement.EnumerateArray())
+            {
+                if (Volumes.Count >= MaxSceneVolumes)
+                    break;
+
+                var x = element.TryGetProperty("x", out var xe) ? xe.GetSingle() : 0f;
+                var z = element.TryGetProperty("z", out var ze) ? ze.GetSingle() : 0f;
+                var y = element.TryGetProperty("y", out var ye) ? ye.GetSingle() : 0f;
+                var h = element.TryGetProperty("h", out var he) ? he.GetSingle() : 0f;
+                var type = element.TryGetProperty("t", out var te) ? te.GetString() ?? "deciduous" : "deciduous";
+                if (h <= 0.1f)
+                    continue;
+
+                // A bush is short and wide; a conifer is tall and narrow; a broadleaf is in between.
+                // The ellipsoid is inset from the visible crown so the disc slows inside the leaves
+                // rather than at their outer edge, and stays clear of the trunk column.
+                float horizontal, vertical, centerY;
+                if (type == "bush")
+                {
+                    horizontal = Mathf.Clamp(h * 0.45f, 0.3f, 4f);
+                    vertical = Mathf.Clamp(h * 0.4f, 0.3f, 2.5f);
+                    centerY = y + h * 0.4f;
+                }
+                else if (type == "conifer")
+                {
+                    horizontal = Mathf.Clamp(h * 0.22f, 0.3f, 3f);
+                    vertical = Mathf.Clamp(h * 0.45f, 0.65f, 10f);
+                    centerY = y + h * 0.55f;
+                }
+                else
+                {
+                    horizontal = Mathf.Clamp(h * 0.32f, 0.35f, 5f);
+                    vertical = Mathf.Clamp(h * 0.4f, 0.65f, 8f);
+                    centerY = y + h * 0.5f;
+                }
+
+                AddVolume(new Vector3(x, centerY, z), horizontal, vertical);
+            }
+
+            var added = Volumes.Count - countBefore;
+            Plugin.LogSource.LogInfo($"Prepared {added} imported foliage interaction volumes from the tree manifest for foliage slowdown.");
+        }
+        catch (Exception ex)
+        {
+            Plugin.LogSource.LogWarning($"Could not prepare manifest foliage interaction volumes: {ex.Message}");
+        }
+    }
+
     private static bool IsFoliageRenderer(Renderer renderer)
     {
         if (HasFoliageWord(renderer.name) || HasFoliageWord(renderer.gameObject.name)) return true;

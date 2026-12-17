@@ -707,6 +707,11 @@ internal static partial class CourseScenePatcher
             Plugin.LogSource.LogWarning($"Could not inspect or repair materials in '{custom.Definition.Name}': {ex.Message}");
         }
 
+        // The imported scene marshals zero roots on this build, so the renderer scan cannot see the
+        // baked trees; build the foliage slowdown volumes from the shipped tree manifest instead.
+        if (mapLighting.ExperimentalFoliageInteractions)
+            ImportedFoliageInteraction.AddFromManifest();
+
         ClearImportedMapOutOfBounds(courseManager, count, custom.Definition.Name, mapScene, mapBounds);
 
         ImportedMapPhysicsSupport.Prepare(mapScene, custom.Definition.Name, custom.Definition.WaterLandingClearanceMeters);
