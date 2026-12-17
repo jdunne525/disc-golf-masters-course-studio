@@ -492,10 +492,10 @@ public static class StudioTreeKit
             return _flatGrain;
 
         _flatGrain = new Texture2D(8, 8, TextureFormat.RGBA32, false);
-        var rnd = Seeded(4242f);
+        var rnd = Seeded(4242);
         for (var i = 0; i < 64; i++)
         {
-            var v = 0.82f + rnd * 0.18f;
+            var v = 0.82f + rnd() * 0.18f;
             _flatGrain.SetPixel(i % 8, i / 8, new Color(v, v, v, 1f));
         }
 

@@ -135,3 +135,38 @@ edges that made the old tee view read as broken.
 - **M7 ship hygiene.** Attribution and licence notes in `docs/PORTING_GUIDE.md`; nothing Studio-derived is
   committed (the Unity project and its bundle stay under the ignored `_sandbox`); committed with the
   repo's hook prefix.
+
+## Status of the ground-quality pass (2026-12-17)
+
+The player reported the paths and ground reading "very low resolution and not very attractive" in game.
+At the 2048 bake a five-foot path spanned only ~5 texels and its ribbon was stamped with hard
+stair-step edges, so the complaint was resolution plus aliasing plus flat colour. Changes, all in
+`Tools/UnitySceneBuild/ThunderHollowBuilder.cs` (looks only; placement, colliders and the course JSON
+untouched):
+
+- **Bake resolution 2048 -> 4096.** A five-foot path now spans ~10 texels. The bundle grew from
+  12730 KB to 31546 KB (build112.log); the game loaded and played it without issue.
+- **Antialiased path ribbons.** `StampSegment` now measures each texel's distance to the segment and
+  blends the ribbon over one texel of coverage instead of stamping hard discs; the width wobbles
+  ±11% along the run (position-seeded noise, so consecutive segments agree at shared endpoints) so
+  paths do not read machine-straight. Coverage and centreline distance are recorded per texel.
+- **Path and road surface detail.** The dirt-scan grain is weighted by coverage (no halo at the edge),
+  plus a fine gravel speckle, a darker worn rim at the edges, a lighter polished centre, and two soft
+  wheel ruts on the roads at the fraction of the half-width wheels actually sit.
+- **Antialiased area fills and painted squares.** `FillRect` blends by fractional texel coverage, so
+  slanted area edges stop stair-stepping.
+- **The baked normal sheet is now used.** It was baked but never assigned; the ground material takes it
+  as `_BumpMap` at scale 0.6 (the same runtime-texture path the albedo proved through the bundle), with
+  the grass/dirt tile blended across the ribbon's antialiased edge.
+- Fixed two compile errors in the committed `StudioTreeKit.cs`/builder pair (`Seeded` returns
+  `Func<float>`; the Tools copies had never been compiled together).
+
+Verification: Unity 6000.3.27f1 batch build passed (build112.log, bundle 31546 KB);
+`ValidateCoursePackage.ps1` passed on the installed package; `VerifyGlideLineHoles.cjs` passed for all
+18 holes and the trees unchanged. In game: the autostart gate spawned hole 1 on the new bundle
+("Spawned player on hole 1 tee (114.84,32.87,258.78)"), one scripted throw landed at 56.2 m, the ground
+and road rendered textured with no errors, and the game was killed without saving. Side-by-side crops of
+the exported 4096 albedo against the old 2048 bake (`_sandbox/compare-ground-old-new.png`,
+`_sandbox/compare-path-old-new.png`) show the smoother, worn path edges. The Unity project's
+`Packages/manifest.json` had been overwritten with another Unity version's package set and was restored
+to the versions build111 resolved (sandbox-only, not committed).

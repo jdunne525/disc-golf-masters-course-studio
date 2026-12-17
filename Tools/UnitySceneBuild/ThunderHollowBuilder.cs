@@ -147,9 +147,10 @@ public static class ThunderHollowBuilder
 {
     const string ScenePath = "Assets/Scenes/ThunderHollow.unity";
     const string BuildDir = "build";
-    // Ground albedo bake resolution. The plan asked for 512x512; 1024 keeps the site photo readable
-    // from the tee while staying far inside the bundle sizes proven playable this session.
-    const int BakeRes = 2048;
+    // Ground albedo bake resolution. The plan asked for 512x512; 4096 doubles the texel density the
+    // 2048 bake had, so a five-foot path spans ~10 texels and its antialiased ribbon, grain and wear
+    // read up close instead of stair-stepping. The bundle grows with it; the build log records the size.
+    const int BakeRes = 4096;
 
     public static void Run()
     {
@@ -252,6 +253,8 @@ public static class ThunderHollowBuilder
             groundNormal = null;
         }
         AssetDatabase.CreateAsset(albedo, "Assets/ThunderHollow/Textures/ground-albedo.tex");
+        if (groundNormal != null)
+            AssetDatabase.CreateAsset(groundNormal, "Assets/ThunderHollow/Textures/ground-normal.tex");
 
         // The visible surface: the same grid as the collider at full resolution, carrying Studio's
         // baked albedo and normals under the matte shader. The Terrain component is gone: its
@@ -275,6 +278,14 @@ public static class ThunderHollowBuilder
         // values that kept the sheen out of the terrain path.
         var groundMat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ThunderHollowGroundMaterial" };
         groundMat.SetTexture("_BaseMap", albedo);
+        // The baked Studio normal sheet rides the same way the albedo does (a runtime texture on a
+        // renderer material - the path proven through the bundle), at a modest scale so the surface
+        // reads grainy up close without catching the sun.
+        if (groundNormal != null)
+        {
+            groundMat.SetTexture("_BumpMap", groundNormal);
+            groundMat.SetFloat("_BumpScale", 0.6f);
+        }
         // Lift the handpainted ground toward the game's summer grass instead of its dark olive.
         groundMat.SetColor("_BaseColor", new Color(0.75f, 0.90f, 0.50f));
         groundMat.SetColor("_SpecularColor", Color.black);
@@ -434,7 +445,7 @@ public static class ThunderHollowBuilder
             float natural = shape == "conifer" ? 0.62f : shape == "bush" ? 1.3f : 0.75f;
             float spread = Mathf.Clamp(r * 2f / h / natural, 0.02f, 50f);
             var tintRnd = StudioTreeKit.Seeded(index * 7919 + 13);
-            Color tint = StudioTreeKit.GameFoliageTint(proto.Needles, tintRnd);
+            Color tint = StudioTreeKit.GameFoliageTint(proto.Needles, tintRnd());
             Vector3 scale = new Vector3(h * spread, h, h * spread);
 
             var barkGo = new GameObject("bark");
@@ -1426,7 +1437,12 @@ public static class ThunderHollowBuilder
 
         // Areas in Studio's stacking order: rough and woods first, fairway and rule areas on top
         var fairMask = new bool[T * T];
-        var pathMask = new bool[T * T];
+        // Per-texel path fields: the ribbon's antialiased coverage (0..1), how far the texel sits
+        // from the centreline as a fraction of the local half-width (0 centre, 1 edge), and which
+        // texels belong to a road, so the detail pass can wear edges and rut the roads.
+        var pathCov = new float[T * T];
+        var pathEdge = new float[T * T];
+        var roadMask = new bool[T * T];
         var ordered = new List<AreaEntry>(g.areas);
         ordered.Sort((a, b) => AreaOrder(a.kind).CompareTo(AreaOrder(b.kind)));
         foreach (var area in ordered)
@@ -1447,11 +1463,12 @@ public static class ThunderHollowBuilder
             if (line.points == null || line.points.Count < 2) continue;
             var col = ParseColor(line.color);
             float rTex = Math.Max(line.widthFt * 0.5f / spanX * (T - 1), 0.75f);
+            bool isRoad = (line.kind ?? "").ToLowerInvariant() == "road" && line.widthFt >= 16f;
             for (int k = 0; k + 1 < line.points.Count; k++)
             {
                 var a = new Vector2((line.points[k].x - g.minXFt) / spanX * (T - 1), (line.points[k].y - g.minYFt) / spanY * (T - 1));
                 var b = new Vector2((line.points[k + 1].x - g.minXFt) / spanX * (T - 1), (line.points[k + 1].y - g.minYFt) / spanY * (T - 1));
-                StampSegment(px, T, a, b, col, rTex, pathMask);
+                StampSegment(px, T, a, b, col, rTex, pathCov, pathEdge, isRoad ? roadMask : null);
             }
         }
 
@@ -1477,13 +1494,39 @@ public static class ThunderHollowBuilder
                     int idx = j * T + i;
                     float xf = g.minXFt + (float)i / (T - 1) * spanX;
                     Color c = px[idx];
-                    if (pathMask[idx])
+                    float cov = pathCov[idx];
+                    if (cov > 0.02f)
                     {
+                        // The dirt scan's grain over the path colour, weighted by the ribbon's
+                        // coverage so the antialiased edge blends instead of haloes.
                         Color ds = grassSheet.GetPixelBilinear(Frac(xf / 7f), (3f + Frac(yf / 7f)) / 9f);
+                        float gw = 1.4f * cov;
                         c = new Color(
-                            Mathf.Max(0.15f, c.r * Mathf.Max(0.15f, 1f + (ds.r * 2f - 1f) * 1.4f)),
-                            Mathf.Max(0.15f, c.g * Mathf.Max(0.15f, 1f + (ds.g * 2f - 1f) * 1.4f)),
-                            Mathf.Max(0.15f, c.b * Mathf.Max(0.15f, 1f + (ds.b * 2f - 1f) * 1.4f)));
+                            Mathf.Max(0.15f, c.r * Mathf.Max(0.15f, 1f + (ds.r * 2f - 1f) * gw)),
+                            Mathf.Max(0.15f, c.g * Mathf.Max(0.15f, 1f + (ds.g * 2f - 1f) * gw)),
+                            Mathf.Max(0.15f, c.b * Mathf.Max(0.15f, 1f + (ds.b * 2f - 1f) * gw)),
+                            c.a);
+                        // Gravel speckle: a fine stable hash so the surface reads granular up close
+                        // instead of a flat wash.
+                        float sp = Mathf.Sin(i * 3.2233f + j * 7.19f) * 21377.7f;
+                        float speck = 1f + (sp - Mathf.Floor(sp) - 0.5f) * 0.20f * cov;
+                        // Edge wear: a darker, rougher rim a texel or two in from the edge, the way
+                        // a walked-on path frays.
+                        float ew = Smoothstep(0.70f, 1.0f, pathEdge[idx]);
+                        float rim = 1f - 0.16f * ew * cov;
+                        // Centre wear: the middle of a run polishes a shade lighter than its shoulders.
+                        float cw = Smoothstep(0.45f, 0.05f, pathEdge[idx]);
+                        float centre = 1f + 0.07f * cw * cov;
+                        c = new Color(c.r * speck * rim * centre, c.g * speck * rim * centre,
+                            c.b * speck * rim * centre, c.a);
+                        // Wheel wear on the roads: two soft darker ruts either side of centre, at the
+                        // fraction of the half-width a pair of wheels actually sits.
+                        if (roadMask[idx])
+                        {
+                            float band = Smoothstep(0.26f, 0.45f, pathEdge[idx]) * (1f - Smoothstep(0.55f, 0.72f, pathEdge[idx]));
+                            float rut = 1f - 0.09f * band * cov;
+                            c = new Color(c.r * rut, c.g * rut, c.b * rut, c.a);
+                        }
                     }
                     if (fairMask[idx])
                     {
@@ -1563,11 +1606,14 @@ public static class ThunderHollowBuilder
             for (int i = 0; i < T; i++)
             {
                 float xf = g.minXFt + (float)i / (T - 1) * spanX;
-                if (normalSheet != null && (pathMask[j * T + i] ? xf / 7f : xf / 5f) >= 0f)
+                if (normalSheet != null)
                 {
-                    Color n = normalSheet.GetPixelBilinear(
-                        Frac(pathMask[j * T + i] ? xf / 7f : xf / 5f),
-                        Frac(pathMask[j * T + i] ? yf / 7f : yf / 5f) / 9f);
+                    // Grass tile everywhere, dirt tile on the paths, blended across the ribbon's
+                    // antialiased edge so the bump does not step at the border.
+                    float mix = Smoothstep(0.25f, 0.75f, pathCov[j * T + i]);
+                    Color nG = normalSheet.GetPixelBilinear(Frac(xf / 5f), Frac(yf / 5f) / 9f);
+                    Color nD = normalSheet.GetPixelBilinear(Frac(xf / 7f), Frac(yf / 7f) / 9f);
+                    Color n = Color.Lerp(nG, nD, mix);
                     npx[j * T + i] = new Color(n.r * 2f - 1f, n.g * 2f - 1f, n.b * 2f - 1f, 1f) * 0.5f + new Color(0.5f, 0.5f, 0.5f, 0f);
                 }
                 else
@@ -1654,31 +1700,57 @@ public static class ThunderHollowBuilder
         for (int j = iy0; j <= iy1; j++)
             for (int i = ix0; i <= ix1; i++)
             {
-                px[j * T + i] = Color.Lerp(px[j * T + i], col, alpha);
-                if (mask != null) mask[j * T + i] = true;
+                // Fractional coverage of this texel by the rect, so a slanted area edge blends into
+                // the ground over a texel instead of stair-stepping.
+                float cx = Mathf.Min(i + 1f, x1) - Mathf.Max((float)i, x0);
+                float cy = Mathf.Min(j + 1f, y1) - Mathf.Max((float)j, y0);
+                if (cx <= 0f || cy <= 0f) continue;
+                float cover = Mathf.Clamp01(cx) * Mathf.Clamp01(cy);
+                px[j * T + i] = Color.Lerp(px[j * T + i], col, alpha * cover);
+                if (mask != null && cover >= 0.5f) mask[j * T + i] = true;
             }
     }
 
-    // A ribbon of half-width rTex stamped along a segment
-    static void StampSegment(Color[] px, int T, Vector2 a, Vector2 b, Color col, float rTex, bool[] mask = null)
+    // A ribbon of half-width rTex stamped along a segment with an antialiased edge: every texel in
+    // the band measures its distance to the segment, the width wobbles a little along the run the way
+    // a worn footpath does, and the coverage blends the ribbon into the ground over one texel instead
+    // of ending in a stair-step. The coverage and the centreline distance are recorded so the detail
+    // pass can wear the edges and rut the roads; the road flag marks its texels.
+    static void StampSegment(Color[] px, int T, Vector2 a, Vector2 b, Color col, float rTex,
+        float[] cov, float[] edge, bool[] road = null)
     {
-        float len = Vector2.Distance(a, b);
-        int steps = Mathf.Max(1, Mathf.CeilToInt(len / Math.Max(rTex * 0.5f, 0.5f)));
-        int ri = Mathf.CeilToInt(rTex);
-        for (int s = 0; s <= steps; s++)
+        float abx = b.x - a.x, abz = b.y - a.y;
+        float len2 = abx * abx + abz * abz;
+        if (len2 < 1e-9f) len2 = 1e-9f;
+        float pad = rTex * 1.25f + 2f;
+        int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x) - pad));
+        int x1 = Mathf.Min(T - 1, Mathf.CeilToInt(Mathf.Max(a.x, b.x) + pad));
+        int y0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, b.y) - pad));
+        int y1 = Mathf.Min(T - 1, Mathf.CeilToInt(Mathf.Max(a.y, b.y) + pad));
+        for (int j = y0; j <= y1; j++)
         {
-            float t = (float)s / steps;
-            int cx = Mathf.RoundToInt(Mathf.Lerp(a.x, b.x, t));
-            int cy = Mathf.RoundToInt(Mathf.Lerp(a.y, b.y, t));
-            for (int dy = -ri; dy <= ri; dy++)
-                for (int dx = -ri; dx <= ri; dx++)
+            for (int i = x0; i <= x1; i++)
+            {
+                float t = Mathf.Clamp01(((i - a.x) * abx + (j - a.y) * abz) / len2);
+                float wx = Mathf.Lerp(a.x, b.x, t);
+                float wy = Mathf.Lerp(a.y, b.y, t);
+                float dx = i - wx, dy = j - wy;
+                float d = Mathf.Sqrt(dx * dx + dy * dy);
+                // A stable wobble along the run, seeded over position so shared endpoints of
+                // consecutive segments agree: ribbons do not read machine-straight.
+                float wobble = 1f + (Noise2(wx / 30f + 11f, wy / 30f + 11f) - 0.5f) * 0.22f;
+                float rEff = rTex * wobble;
+                float c = Mathf.Clamp01(rEff + 0.5f - d);
+                if (c <= 0f) continue;
+                int idx = j * T + i;
+                px[idx] = Color.Lerp(px[idx], col, 0.85f * c);
+                if (c > cov[idx])
                 {
-                    if (dx * dx + dy * dy > rTex * rTex) continue;
-                    int x = cx + dx, y = cy + dy;
-                    if (x < 0 || y < 0 || x >= T || y >= T) continue;
-                    px[y * T + x] = Color.Lerp(px[y * T + x], col, 0.85f);
-                    if (mask != null) mask[y * T + x] = true;
+                    cov[idx] = c;
+                    edge[idx] = Mathf.Clamp01(d / Math.Max(rEff, 0.001f));
+                    if (road != null) road[idx] = true;
                 }
+            }
         }
     }
 
