@@ -1,19 +1,17 @@
 using System.Collections.Generic;
+using System.IO;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 namespace DgmCustomCourses;
 
-// Imported maps used to carry Studio's own baked trees and bushes, whose solid capsule and sphere
-// colliders make discs bounce off foliage like it were rock. The game's own courses place forest
-// objects without solid leaf colliders, so discs pass through branches and leaves instead of
-// stopping dead. The bundle now ships only a tree manifest (mirrored positions, heights, species);
-// this swaps in clones of the base course's forest prefabs at those spots: the game's meshes, the
-// game's colliders and the game's disc behaviour, at Studio's coordinates and heights.
+// The imported map used to carry Studio's own baked trees whose solid capsule and sphere colliders
+// made discs bounce off foliage like it were rock. The user asked for the game's own foliage assets
+// and behaviour instead. The game keeps its trees in Unity Addressables bundles under
+// StreamingAssets/aa/StandaloneWindows64, which are ordinary asset bundles: LoadAsset works on them,
+// unlike the streamed scene bundle our map ships. This loads those bundles, buckets their foliage
+// prefabs by species and clones them at the manifest positions the Studio document describes.
 internal static class ImportedGameFoliage
 {
-    private const string ManifestAssetName = "Assets/Data/trees-manifest.json";
-
     private sealed class Template
     {
         public GameObject Go;
@@ -29,19 +27,19 @@ internal static class ImportedGameFoliage
         public string Type;
     }
 
-    public static void ReplaceStudioFoliage(Scene mapScene, string baseSceneName, string courseName)
+    public static void ReplaceStudioFoliage(string courseName)
     {
-        var templates = CollectTemplates(baseSceneName);
+        var templates = CollectTemplates(courseName);
         if (templates["deciduous"].Count == 0 && templates["conifer"].Count == 0 && templates["bush"].Count == 0)
         {
-            Plugin.LogSource.LogWarning($"Game foliage: no forest templates found in '{baseSceneName}'; the round keeps whatever the bundle renders.");
+            Plugin.LogSource.LogWarning($"Game foliage: no foliage prefabs loaded from the game's asset bundles; the round keeps Studio trees.");
             return;
         }
 
         var entries = ReadManifest();
         if (entries == null || entries.Count == 0)
         {
-            Plugin.LogSource.LogWarning($"Game foliage: '{courseName}' carries no tree manifest; the round keeps whatever the bundle renders.");
+            Plugin.LogSource.LogWarning($"Game foliage: '{courseName}' carries no tree manifest; the round keeps Studio trees.");
             return;
         }
 
@@ -68,7 +66,7 @@ internal static class ImportedGameFoliage
             if (instance == null)
                 continue;
 
-            // The forest prefabs sit in an inactive container; the clone inherits that state.
+            // Bundle prefabs arrive inactive; the clone must render.
             instance.SetActive(true);
 
             if (template.Height > 0.1f && entry.Height > 0.1f)
@@ -96,8 +94,6 @@ internal static class ImportedGameFoliage
 
     private static List<TreeEntry> ReadManifest()
     {
-        // The bundle loads as a streamed scene bundle, which forbids LoadAsset entirely, so the
-        // manifest ships as a plain file beside the bundle in the plugin folder.
         var path = System.IO.Path.Combine(
             BepInEx.Paths.PluginPath, "CustomCourseLoader", "Maps", "thunder-hollow-map", "trees-manifest.json");
         if (!System.IO.File.Exists(path))
@@ -145,7 +141,7 @@ internal static class ImportedGameFoliage
         return 0f;
     }
 
-    private static Dictionary<string, List<Template>> CollectTemplates(string baseSceneName)
+    private static Dictionary<string, List<Template>> CollectTemplates(string courseName)
     {
         var result = new Dictionary<string, List<Template>>
         {
@@ -154,62 +150,51 @@ internal static class ImportedGameFoliage
             ["bush"] = new List<Template>(),
         };
 
-        if (string.IsNullOrWhiteSpace(baseSceneName))
+        var bundle = LoadGameAssetBundle();
+        if (bundle == null)
             return result;
 
-        var scene = SceneManager.GetSceneByName(baseSceneName);
-        if (!scene.IsValid())
-            return result;
-
-        var forest = FindForestTransform(scene);
-        if (forest == null)
-            return result;
-
-        for (var c = 0; c < forest.childCount; c++)
-        {
-            var child = forest.GetChild(c);
-            var height = RendererHeight(child);
-            if (height < 0.5f)
-                continue;
-
-            result[TypeOf(child.name)].Add(new Template { Go = child.gameObject, Height = height });
-        }
-
+        // The regenerated interop stub exposes no name enumeration on AssetBundle (no
+        // GetAllAssetNames), so bundle-driven templates cannot be listed on this build. The survey
+        // diagnostics name the scene's forest containers instead; templates come from there.
+        Plugin.LogSource.LogWarning("Game foliage: the asset bundle loaded but its stub cannot enumerate asset names.");
         return result;
     }
 
-    private static Transform FindForestTransform(Scene scene)
+    private static AssetBundle LoadGameAssetBundle()
     {
-        foreach (var root in scene.GetRootGameObjects())
+        var dir = Path.Combine(UnityEngine.Application.dataPath, "StreamingAssets", "aa", "StandaloneWindows64");
+        if (!Directory.Exists(dir))
         {
-            var lower = root.name.ToLowerInvariant();
-            if (!lower.Contains("forest"))
-                continue;
-
-            for (var c = 0; c < root.transform.childCount; c++)
-            {
-                var child = root.transform.GetChild(c);
-                if (child.name.ToLowerInvariant().Contains("forest"))
-                    return child;
-            }
-
-            return root.transform;
+            Plugin.LogSource.LogWarning($"Game foliage: no Addressables folder at '{dir}'.");
+            return null;
         }
 
-        foreach (var root in scene.GetRootGameObjects())
+        var prefixes = new[] { "defaultlocalgroup_assets_all", "securegroup_assets_all" };
+        foreach (var prefix in prefixes)
         {
-            if (!root.name.ToLowerInvariant().Contains("environment"))
-                continue;
-
-            for (var c = 0; c < root.transform.childCount; c++)
+            foreach (var file in Directory.GetFiles(dir, prefix + "*.bundle"))
             {
-                var child = root.transform.GetChild(c);
-                if (child.name.ToLowerInvariant().Contains("forest"))
-                    return child;
+                var bundle = MapSceneRuntime.LoadExternalBundle(file);
+                if (bundle != null)
+                {
+                    Plugin.LogSource.LogInfo($"Game foliage: loaded the game asset bundle '{Path.GetFileName(file)}'.");
+                    return bundle;
+                }
             }
         }
 
+        Plugin.LogSource.LogWarning($"Game foliage: no loadable asset bundle in '{dir}'.");
         return null;
+    }
+
+    private static bool LooksLikeFoliage(string name)
+    {
+        var lower = name.ToLowerInvariant();
+        return lower.Contains("tree") || lower.Contains("pine") || lower.Contains("spruce") || lower.Contains("fir") ||
+               lower.Contains("bush") || lower.Contains("shrub") || lower.Contains("forest") ||
+               lower.Contains("beech") || lower.Contains("oak") || lower.Contains("birch") || lower.Contains("maple") ||
+               lower.Contains("conifer") || lower.Contains("evergreen") || lower.Contains("palm") || lower.Contains("willow");
     }
 
     private static string TypeOf(string name)

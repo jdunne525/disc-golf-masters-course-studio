@@ -275,7 +275,8 @@ public static class ThunderHollowBuilder
         // values that kept the sheen out of the terrain path.
         var groundMat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ThunderHollowGroundMaterial" };
         groundMat.SetTexture("_BaseMap", albedo);
-        groundMat.SetColor("_BaseColor", Color.white);
+        // Lift the handpainted ground toward the game's summer grass instead of its dark olive.
+        groundMat.SetColor("_BaseColor", new Color(0.75f, 0.90f, 0.50f));
         groundMat.SetColor("_SpecularColor", Color.black);
         groundMat.SetFloat("_Smoothness", 0f);
         mr.sharedMaterial = groundMat;
@@ -348,9 +349,8 @@ public static class ThunderHollowBuilder
         // The baked tree geometry is gone: its solid foliage colliders made discs bounce off
         // leaves like rock. The bundle ships a manifest instead and the loader clones the game's
         // own forest prefabs at the same spots, so the behaviour matches vanilla maps.
-        // The game's own trees live in a native-only scene this build's interop cannot enumerate,
-        // so the forest prefabs we can reach are stumps and floor props: the Studio trees stay
-        // baked, and their foliage colliders are triggers so discs pass through like vanilla maps.
+        // Baked Studio trees stay in the bundle while the game's own foliage templates are still
+        // being identified; the swap replaces them once the templates are proven reachable.
         const bool BakeTreesIntoScene = true;
         var treesRoot = new GameObject("ThunderHollowTrees");
         Debug.Log("ThunderHollow: tree base heights computed bilinearly from terrain.json");
@@ -434,7 +434,7 @@ public static class ThunderHollowBuilder
             float natural = shape == "conifer" ? 0.62f : shape == "bush" ? 1.3f : 0.75f;
             float spread = Mathf.Clamp(r * 2f / h / natural, 0.02f, 50f);
             var tintRnd = StudioTreeKit.Seeded(index * 7919 + 13);
-            Color tint = StudioTreeKit.FoliageTint(color, tintRnd);
+            Color tint = StudioTreeKit.GameFoliageTint(proto.Needles, tintRnd);
             Vector3 scale = new Vector3(h * spread, h, h * spread);
 
             var barkGo = new GameObject("bark");
@@ -454,7 +454,9 @@ public static class ThunderHollowBuilder
             var lmf = leafGo.AddComponent<MeshFilter>();
             lmf.sharedMesh = proto.Leaves;
             var lmr = leafGo.AddComponent<MeshRenderer>();
-            var leafMat = StudioTreeKit.LeafMaterial(tint, proto.Species, proto.Needles, StudioSunDir());
+            // Flat game-style canopies: the autumn photo atlas made the crowns read as rust and
+            // glossy; solid tints read like the game's own stylised foliage.
+            var leafMat = StudioTreeKit.LeafSolidMaterial(tint, proto.Species, proto.Needles, StudioSunDir());
             lmr.sharedMaterial = leafMat;
             leafGo.transform.localScale = scale;
             var massGo = new GameObject("mass");
@@ -1131,9 +1133,11 @@ public static class ThunderHollowBuilder
 
         // Ambient matched to Studio's midday sky picture and its average colour (#9097a3)
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-        RenderSettings.ambientSkyColor = new Color(0.20f, 0.23f, 0.28f);
-        RenderSettings.ambientEquatorColor = new Color(0.16f, 0.18f, 0.16f);
-        RenderSettings.ambientGroundColor = new Color(0.07f, 0.08f, 0.06f);
+        // The game's maps sit in open daylight; the old dusk ambient made the imported scene read
+        // grey and dark next to vanilla courses.
+        RenderSettings.ambientSkyColor = new Color(0.45f, 0.60f, 0.80f);
+        RenderSettings.ambientEquatorColor = new Color(0.42f, 0.48f, 0.42f);
+        RenderSettings.ambientGroundColor = new Color(0.30f, 0.32f, 0.26f);
 
         var skyShader = Shader.Find("Skybox/Procedural");
         if (skyShader != null)

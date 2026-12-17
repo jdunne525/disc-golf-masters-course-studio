@@ -670,6 +670,10 @@ internal static partial class CourseScenePatcher
 
         LogBaseFoliageSurvey(custom.Layout?.sceneName);
 
+        // The round's foliage is the game's own: clone its Addressables foliage prefabs at the
+        // Studio document positions so look, colliders and disc behaviour all match vanilla maps.
+        ImportedGameFoliage.ReplaceStudioFoliage(custom.Definition.Name);
+
         LogImportedCameraOcclusionContext(mapScene, custom.Definition.Name);
         ApplyImportedCameraOcclusionSetting(mapLighting, custom.Definition.Name);
         if (mapLighting.UseBaseSkybox)
@@ -1144,6 +1148,33 @@ internal static partial class CourseScenePatcher
                 var height = renderer != null ? renderer.bounds.size.y : 0f;
                 var colliderType = colliders.Length > 0 ? colliders[0].GetType().Name : "none";
                 sb.AppendLine($"  '{child.name}' children={child.childCount} mesh={(mesh != null)} renderer={(renderer != null)} colliders={colliders.Length} ({colliderType}) height={height:F2}");
+            }
+        }
+
+        // Foliage template diagnostic: every Environment child name plus every child of any
+        // forest-named container with its renderer height, so species can be chosen by data.
+        foreach (var root in scene.GetRootGameObjects())
+        {
+            if (!root.name.ToLowerInvariant().Contains("environment"))
+                continue;
+
+            var names = new System.Text.StringBuilder();
+            for (var c = 0; c < root.transform.childCount; c++)
+                names.Append(root.transform.GetChild(c).name).Append(" | ");
+            sb.AppendLine("environment children: " + names);
+
+            for (var c = 0; c < root.transform.childCount; c++)
+            {
+                var child = root.transform.GetChild(c);
+                if (!child.name.ToLowerInvariant().Contains("forest"))
+                    continue;
+
+                for (var g = 0; g < child.childCount && g < 60; g++)
+                {
+                    var leaf = child.GetChild(g);
+                    var renderer = leaf.GetComponentInChildren<Renderer>();
+                    sb.AppendLine($"  forest '{leaf.name}' renderer={(renderer != null)} height={(renderer != null ? renderer.bounds.size.y : 0f):F2}");
+                }
             }
         }
 

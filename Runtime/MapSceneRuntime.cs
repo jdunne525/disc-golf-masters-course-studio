@@ -26,6 +26,9 @@ internal static class MapSceneRuntime
 
     // The most recently loaded bundle: the foliage swap reads its tree manifest from here.
     public static AssetBundle GetLoadedBundle() => LoadedBundles.Count > 0 ? LoadedBundles[LoadedBundles.Count - 1] : null;
+
+    // Loads a bundle the game owns (its Addressables asset bundles carry the vanilla foliage).
+    public static AssetBundle LoadExternalBundle(string path) => LoadBundleFromFile(path);
     private static bool _initialized;
     private static UnityAction<Scene, LoadSceneMode> _sceneLoadedCallback;
     private static UnityAction<Scene> _sceneUnloadedCallback;

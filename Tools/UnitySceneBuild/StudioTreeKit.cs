@@ -464,6 +464,45 @@ public static class StudioTreeKit
         return mat;
     }
 
+    // The game's foliage reads as vivid summer green with slight scatter; the Studio document's
+    // autumn rusts belong to its handpainted look, not to the game's maps. Conifers sit darker.
+    public static Color GameFoliageTint(bool needles, float rnd)
+    {
+        if (needles)
+            return new Color(0.18f + rnd * 0.08f, 0.38f + rnd * 0.10f, 0.16f + rnd * 0.06f);
+
+        var greens = new[]
+        {
+            new Color(0.36f, 0.55f, 0.22f),
+            new Color(0.44f, 0.62f, 0.26f),
+            new Color(0.30f, 0.50f, 0.20f),
+            new Color(0.50f, 0.66f, 0.30f),
+            new Color(0.40f, 0.58f, 0.24f),
+            new Color(0.34f, 0.52f, 0.26f),
+        };
+        var pick = (int)(rnd * greens.Length) % greens.Length;
+        return greens[pick];
+    }
+
+    private static Texture2D _flatGrain;
+
+    static Texture2D FlatGrain()
+    {
+        if (_flatGrain != null)
+            return _flatGrain;
+
+        _flatGrain = new Texture2D(8, 8, TextureFormat.RGBA32, false);
+        var rnd = Seeded(4242f);
+        for (var i = 0; i < 64; i++)
+        {
+            var v = 0.82f + rnd * 0.18f;
+            _flatGrain.SetPixel(i % 8, i / 8, new Color(v, v, v, 1f));
+        }
+
+        _flatGrain.Apply();
+        return _flatGrain;
+    }
+
     public static Material LeafSolidMaterial(Color tint, string species, bool needles, Vector3 sunDir)
     {
         // Opaque crown core: same shader with clipping off, so the mass behind the cards shows
@@ -475,7 +514,9 @@ public static class StudioTreeKit
         mat.SetVector("_SunDir", new Vector4(sunDir.x, sunDir.y, sunDir.z, 0f));
         mat.SetFloat("_ClipOn", 0f);
         mat.SetFloat("_FlatLight", 0f);
-        mat.SetTexture("_BaseMap", needles ? NeedleAtlasAsset() : LeafAtlasAsset(species));
+        // No photo atlas: the autumn photos are what made the crowns read as rust. A near-white
+        // grain lets the game's green tint dominate while keeping the crowns from reading flat.
+        mat.SetTexture("_BaseMap", FlatGrain());
         LeafMats[key] = mat;
         return mat;
     }
