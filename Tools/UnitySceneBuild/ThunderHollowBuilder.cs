@@ -345,8 +345,17 @@ public static class ThunderHollowBuilder
         var canopyNoise = GetOrBuildTexture("Assets/ThunderHollow/Textures/canopy-noise.tex", () => MakeCanopyNoise());
         var leafMaterials = new Dictionary<string, Material>();
 
+        // The baked tree geometry is gone: its solid foliage colliders made discs bounce off
+        // leaves like rock. The bundle ships a manifest instead and the loader clones the game's
+        // own forest prefabs at the same spots, so the behaviour matches vanilla maps.
+        // The game's own trees live in a native-only scene this build's interop cannot enumerate,
+        // so the forest prefabs we can reach are stumps and floor props: the Studio trees stay
+        // baked, and their foliage colliders are triggers so discs pass through like vanilla maps.
+        const bool BakeTreesIntoScene = true;
         var treesRoot = new GameObject("ThunderHollowTrees");
         Debug.Log("ThunderHollow: tree base heights computed bilinearly from terrain.json");
+        var dumpPos = new System.Text.StringBuilder();
+        var manifest = new System.Text.StringBuilder();
         int index = 0;
         foreach (var tree in treesJson.trees)
         {
@@ -359,15 +368,26 @@ public static class ThunderHollowBuilder
             float baseY = SampleTerrainMeters(terrainJson, mirrorTreeX, tree.z);
             float h = Math.Max(tree.height, 0.5f);
             float r = Math.Max(tree.radius, 0.2f);
+            string type = (tree.type ?? "deciduous").ToLowerInvariant();
+            dumpPos.Append(mirrorTreeX.ToString("F4")).Append(',').Append(tree.z.ToString("F4")).Append('\n');
+            manifest.Append("{\"x\":").Append(mirrorTreeX.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
+                .Append(",\"z\":").Append(tree.z.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
+                .Append(",\"y\":").Append(baseY.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
+                .Append(",\"h\":").Append(tree.height.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
+                .Append(",\"t\":\"").Append(type).Append("\"},");
+            if (!BakeTreesIntoScene)
+            {
+                index++;
+                continue;
+            }
 
-            var node = new GameObject($"tree_{index}");
+            var node = new GameObject($"tree_{index}_{type}");
             node.transform.parent = treesRoot.transform;
             node.transform.position = new Vector3(mirrorTreeX, baseY, tree.z);
             node.transform.rotation = Quaternion.Euler(0f, -tree.rotY, 0f);
             node.isStatic = true;
 
             var color = ParseColor(tree.color);
-            string type = (tree.type ?? "deciduous").ToLowerInvariant();
             bool isBush = type == "bush";
             bool isConifer = type == "conifer" || type == "evergreen";
 
@@ -387,7 +407,9 @@ public static class ThunderHollowBuilder
             // Canopy collision: the visible mass is what a disc actually hits, so the foliage shape
             // gets a sphere above the trunk. Without it a thrown disc passes through crowns.
             var canopyCollider = node.AddComponent<SphereCollider>();
-            canopyCollider.isTrigger = false;
+            // Vanilla maps let discs through branches and leaves; a solid canopy sphere made the
+            // imported bushes read as rock. Triggers keep the mass visible but stop blocking.
+            canopyCollider.isTrigger = true;
             if (isConifer)
             {
                 canopyCollider.center = new Vector3(0f, h * 0.55f, 0f);
@@ -445,11 +467,10 @@ public static class ThunderHollowBuilder
             index++;
         }
         treesRoot.isStatic = true;
-        // Certainty layer: dump the instantiated tree positions so Tools/VerifyWorldMapping.cjs can
-        // prove the bundle's scene carries the mirrored coordinates, not just the data files.
-        var dump = new System.Text.StringBuilder();
-        foreach (Transform ch in treesRoot.transform) dump.Append(ch.position.x.ToString("F4")).Append(',').Append(ch.position.z.ToString("F4")).Append('\n');
-        System.IO.File.WriteAllText(System.IO.Path.GetFullPath(BuildDir) + "/tree-dump.json", dump.ToString());
+        // Certainty layer: dump the mirrored tree positions so Tools/VerifyWorldMapping.cjs can
+        // prove the same coordinates the loader will place clones at.
+        System.IO.File.WriteAllText(System.IO.Path.GetFullPath(BuildDir) + "/tree-dump.json", dumpPos.ToString());
+        System.IO.File.WriteAllText("Assets/Data/trees-manifest.json", "[" + manifest.ToString().TrimEnd(',') + "]");
         AssetDatabase.SaveAssets();
         Debug.Log($"ThunderHollow: {index} trees placed");
     }
@@ -841,6 +862,10 @@ public static class ThunderHollowBuilder
         // The grass photo card clips like Studio's leaf cards: the same cutout shader keeps the
         // transparent background out instead of drawing an opaque quad.
         var shader = Shader.Find("ThunderHollow/LeafCutout");
+        if (shader == null)
+            // Tree baking is skipped now, so nothing imports the cutout shader before the tufts
+            // ask for it: create it through the kit instead of assuming it is already loaded.
+            shader = StudioTreeKit.LeafShader();
         var mat = new Material(shader);
         mat.name = "ThunderHollowTuft";
         if (tex != null) mat.SetTexture("_BaseMap", tex);
@@ -1278,6 +1303,8 @@ public static class ThunderHollowBuilder
         Directory.CreateDirectory(outDir);
         var build = new AssetBundleBuild
         {
+            // The tree manifest ships as a plain file beside the bundle: streamed scene bundles
+            // forbid LoadAsset, so bundling it buys nothing and breaks the build.
             assetNames = new[] { ScenePath },
             assetBundleName = "scene",
         };

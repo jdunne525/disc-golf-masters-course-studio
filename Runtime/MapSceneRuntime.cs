@@ -23,6 +23,9 @@ internal static class MapSceneRuntime
     private static LoadFromFileUnity6Delegate _loadFromFileUnity6;
     private static LoadFromFileLegacyDelegate _loadFromFileLegacy;
     private static readonly List<AssetBundle> LoadedBundles = new();
+
+    // The most recently loaded bundle: the foliage swap reads its tree manifest from here.
+    public static AssetBundle GetLoadedBundle() => LoadedBundles.Count > 0 ? LoadedBundles[LoadedBundles.Count - 1] : null;
     private static bool _initialized;
     private static UnityAction<Scene, LoadSceneMode> _sceneLoadedCallback;
     private static UnityAction<Scene> _sceneUnloadedCallback;
