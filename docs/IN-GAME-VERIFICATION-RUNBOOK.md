@@ -114,14 +114,25 @@ The working replacement is installed in `C:\Games\DiscGolfMasters_TechDiscMod\Be
 
 ### Keyboard-only route to a Thunder Hollow round (mouse injection is dead on this build)
 
-1. Launch the game; at the main menu SOLO starts focused - press Enter.
-2. On the solo course page press Tab six times: the first custom card (Thunder Hollow leads the
-   custom list) takes focus. Enter opens the course page.
-3. Tab twice puts PLAY in focus; Enter starts the round on hole 1.
+1. Create `autostart-thunder.txt` in the plugin dir. The gate swaps the requested `CourseLayout`
+   on the game's own `SoloModeViewController.StartPlayingNewRound`, so no card focus is trusted;
+   delete the file for normal play.
+2. Launch the game; press Enter to open the play page. The custom card list injects beside the
+   vanilla cards.
+3. Press Enter again. The swap makes whichever layout the game asks for resolve to Thunder Hollow;
+   the gate then starts the round directly once the solo controller binds.
 4. Poll `BepInEx/LogOutput.log` for "Spawned player on hole 1 tee".
+
+The "Game modification detected" modal re-appears in some sessions and swallows every Enter on the
+play pages. When the spawn line does not appear, repeat the pattern `space`, `tab`, `enter` (space
+dismisses the modal, tab moves focus off its OK button, enter activates the page) until the log
+shows the spawn. Never count Tab presses to reach a card; the swap removes that dependency.
 
 ### Build quirks this stack introduces (all handled in code)
 
+- `BuildPipeline.BuildAssetBundles` reports success from `File.Exists`, so a stale bundle left by
+  a failed build passes the check: delete `build/scene` before every Unity rebuild. Adding a second
+  asset name to the streamed scene bundle produces no output; keep the asset list to the scene only.
 - `Scene.isLoaded` reads false for loaded scenes; every gate on it was replaced by our own
   bookkeeping or `Scene.IsValid()`.
 - `SceneManager.SetActiveScene` on the imported scene is refused; apply continues without it.
