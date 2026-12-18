@@ -1274,14 +1274,18 @@ internal static partial class CourseScenePatcher
                 try
                 {
                     var previousMaterial = terrain.materialTemplate;
-                    if (terrainShader != null)
+                    // A fresh material instance carries no splat or detail textures: replacing a
+                    // terrain material that already uses the compatible shader would render the
+                    // whole terrain black. Swap only when the original shader is the one being
+                    // replaced; otherwise keep the map's own material exactly as authored.
+                    if (terrainShader != null && (previousMaterial == null || previousMaterial.shader == null || previousMaterial.shader.name != terrainShader.name))
                     {
                         var replacement = new Material(terrainShader) { name = "DGM_Imported_Terrain" };
                         terrain.materialTemplate = replacement;
                         TerrainMaterialSnapshots[terrain.GetInstanceID()] = new TerrainMaterialSnapshot(terrain, previousMaterial);
                         TemporaryMaterials.Add(replacement);
                     }
-                    Plugin.LogSource.LogInfo($"Imported terrain '{terrain.name}': tree prototypes={treeCount}, detail prototypes={detailCount}, original shader='{(previousMaterial == null || previousMaterial.shader == null ? "<default>" : previousMaterial.shader.name)}', replacement='{(terrainShader == null ? "<unavailable>" : terrainShader.name)}'.");
+                    Plugin.LogSource.LogInfo($"Imported terrain '{terrain.name}': tree prototypes={treeCount}, detail prototypes={detailCount}, original shader='{(previousMaterial == null || previousMaterial.shader == null ? "<default>" : previousMaterial.shader.name)}', replacement='{(terrainShader == null ? "<unavailable>" : (previousMaterial != null && previousMaterial.shader != null && previousMaterial.shader.name == terrainShader.name ? "kept (already compatible)" : terrainShader.name))}'.");
                 }
                 catch (Exception ex)
                 {

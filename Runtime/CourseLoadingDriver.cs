@@ -14,6 +14,8 @@ public sealed class CourseLoadingDriver : MonoBehaviour
         catch (Exception ex) { Plugin.LogSource.LogWarning($"Course selection loading failed: {ex}"); Plugin.Registry?.CancelCourseSelectionLoading(); }
         try { MapSceneRuntime.TickLoading(); }
         catch (Exception ex) { MapSceneRuntime.FailLoading(ex); }
+        try { ImportedPlacementRetry.Tick(); }
+        catch (Exception ex) { Plugin.LogSource.LogWarning($"Deferred imported placement retry failed: {ex.Message}"); }
         try { CourseSceneCardCapture.Tick(); }
         catch (Exception ex) { Plugin.LogSource.LogWarning($"Course card capture failed: {ex.Message}"); CourseSceneCardCapture.Cancel(); }
         try { RunupCameraDiagnostics.Tick(); }

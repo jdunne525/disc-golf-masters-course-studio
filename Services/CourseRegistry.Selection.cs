@@ -258,6 +258,90 @@ internal sealed partial class CourseRegistry
         }
     }
 
+    // The Thunder gate is for one course under verification; this gate names any registered course
+    // in a file the loader reads once, so an acceptance pass can play the course it is checking
+    // without a hand on the keyboard: whatever card, layout or daily challenge the game starts,
+    // the swap on its own start call resolves to the gated course, and once the selector binds the
+    // loader starts the round itself. First line of autostart.txt: a course id or course name.
+    private CustomCourseRecord _autostartRecord;
+    private bool _autostartResolved;
+    private bool _autostartStarted;
+
+    private CustomCourseRecord ResolveAutostartRecord()
+    {
+        if (_autostartResolved)
+            return _autostartRecord;
+
+        _autostartResolved = true;
+        var gate = System.IO.Path.Combine(BepInEx.Paths.PluginPath, "CustomCourseLoader", "autostart.txt");
+        if (!System.IO.File.Exists(gate))
+            return null;
+
+        string needle;
+        try
+        {
+            needle = (System.IO.File.ReadAllText(gate) ?? "").Split('\n')[0].Trim();
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning($"Autostart gate '{gate}' could not be read ({ex.Message}); no course will be autostarted.");
+            return null;
+        }
+
+        if (needle.Length == 0)
+        {
+            _log.LogWarning($"Autostart gate '{gate}' is empty; no course will be autostarted.");
+            return null;
+        }
+
+        foreach (var record in _records)
+        {
+            if (record.Layout == null)
+                continue;
+
+            if (string.Equals(record.Definition.Id, needle, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(record.Definition.Name, needle, StringComparison.OrdinalIgnoreCase))
+            {
+                _autostartRecord = record;
+                _log.LogInfo($"Autostart gate: '{gate}' names '{record.Definition.Name}' ({record.Definition.Id}).");
+                return record;
+            }
+        }
+
+        _log.LogWarning($"Autostart gate '{gate}' names '{needle}', which no registered course matches.");
+        return null;
+    }
+
+    public void SwapLayoutToGatedCourseIfAny(ref CourseLayout layout)
+    {
+        var record = ResolveAutostartRecord();
+        if (record == null || ReferenceEquals(layout, record.Layout))
+            return;
+
+        layout = record.Layout;
+        _log.LogInfo($"Autostart gate: swapped the requested layout to '{record.Definition.Name}'.");
+    }
+
+    public void TryAutoStartGatedCourse()
+    {
+        if (_autostartStarted)
+            return;
+
+        var record = ResolveAutostartRecord();
+        if (record == null)
+            return;
+
+        if (_soloController == null)
+        {
+            _log.LogWarning("Autostart gate: no solo mode controller has bound yet.");
+            return;
+        }
+
+        _autostartStarted = true;
+        _soloController.StartPlayingNewRound(record.Layout);
+        _log.LogInfo($"Autostart gate: starting a '{record.Definition.Name}' round from the selector.");
+    }
+
     // The game binds the selector twice: our cards land in the grid on the first pass, and the
     // second pass rebuilds the grid from the game's own data, wiping them. Re-add only when the
     // child count shows that wipe, so a grid we already filled is left alone.

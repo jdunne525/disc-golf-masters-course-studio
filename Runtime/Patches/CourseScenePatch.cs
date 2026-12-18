@@ -586,7 +586,7 @@ internal static partial class CourseScenePatcher
         }
     }
 
-    internal static bool ApplyImportedMap(CourseManager courseManager, PlayerBehaviour player, int startHoleIndex, CustomCourseRecord custom, Scene mapScene)
+    internal static bool ApplyImportedMap(CourseManager courseManager, PlayerBehaviour player, int startHoleIndex, CustomCourseRecord custom, Scene mapScene, bool finalPass = false)
     {
         // Scene.isLoaded reads false on this build's interop even for a loaded scene, so the
         // scene validity is taken from the caller's own bookkeeping.
@@ -607,6 +607,14 @@ internal static partial class CourseScenePatcher
         var hasBounds = TryGetSceneBounds(mapScene, out var mapBounds);
         if (hasBounds)
             Plugin.LogSource.LogInfo($"Imported scene content bounds for '{custom.Definition.Name}': X {mapBounds.min.x:F1}..{mapBounds.max.x:F1}, Y {mapBounds.min.y:F1}..{mapBounds.max.y:F1}, Z {mapBounds.min.z:F1}..{mapBounds.max.z:F1}; includes enabled renderers, non-trigger colliders, and terrains after large outlier filtering.");
+        if (!hasBounds && !finalPass)
+        {
+            // The map bundle instantiates its content after the round scene loads; an empty scene
+            // has no ground to ray at and no bounds to plan against. Defer instead of falling back
+            // to the authored bounds and placing holes against geometry that is not there yet.
+            ImportedPlacementRetry.Defer(courseManager, player, startHoleIndex, custom, mapScene, "the imported scene had no content yet");
+            return false;
+        }
         var configuredBounds = custom.Definition.MapWorldBounds;
         if (configuredBounds != null)
         {
@@ -627,6 +635,36 @@ internal static partial class CourseScenePatcher
         }
         if (hasBounds)
             Plugin.LogSource.LogInfo($"Imported map bounds for '{custom.Definition.Name}': X {mapBounds.min.x:F1}..{mapBounds.max.x:F1}, Y {mapBounds.min.y:F1}..{mapBounds.max.y:F1}, Z {mapBounds.min.z:F1}..{mapBounds.max.z:F1}.");
+
+        // Plan the grounded layout before any rendering side effect: a deferred placement retries the
+        // whole application, and the skybox snapshot, base-course hiding and material repairs must not
+        // run twice. The plan only reads the scene and the bounds, so it is safe to run first.
+        List<ImportedCoursePlanner.Hole> autoHoles = null;
+        if (string.Equals(custom.Definition.AutoLayout, "long", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                autoHoles = PlanLongImportedHoles(mapScene, mapBounds, custom.Definition.MapWorldBounds, custom.Definition.LayoutGroundColliderExclusions, count, custom.LayoutTargetLengths);
+                if (autoHoles.Count != count)
+                {
+                    if (!finalPass)
+                    {
+                        // No grounded positions usually means the map's colliders are still on their
+                        // way in. Defer the whole application while it is still side-effect-free.
+                        ImportedPlacementRetry.Defer(courseManager, player, startHoleIndex, custom, mapScene, "the ground grid found no grounded positions yet");
+                        return false;
+                    }
+                    Plugin.LogSource.LogError($"Could not find enough grounded positions for '{custom.Definition.Name}'. Skipping course placement rather than putting tees or baskets at a scene-bound fallback height.");
+                    return false;
+                }
+            }
+            catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not plan the long layout for '{custom.Definition.Name}': {ex.Message}"); }
+            if (autoHoles == null)
+            {
+                Plugin.LogSource.LogError($"Could not build a grounded layout for '{custom.Definition.Name}'. Skipping course placement rather than putting tees or baskets at a scene-bound fallback height.");
+                return false;
+            }
+        }
 
         var baseSkybox = RenderSettings.skybox;
         var mapLighting = custom.Definition.MapLighting ?? new MapLightingDefinition();
@@ -686,26 +724,6 @@ internal static partial class CourseScenePatcher
         ClearImportedMapOutOfBounds(courseManager, count, custom.Definition.Name, mapScene, mapBounds);
 
         ImportedMapPhysicsSupport.Prepare(mapScene, custom.Definition.Name, custom.Definition.WaterLandingClearanceMeters);
-
-        List<ImportedCoursePlanner.Hole> autoHoles = null;
-        if (string.Equals(custom.Definition.AutoLayout, "long", StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                autoHoles = PlanLongImportedHoles(mapScene, mapBounds, custom.Definition.MapWorldBounds, custom.Definition.LayoutGroundColliderExclusions, count, custom.LayoutTargetLengths);
-                if (autoHoles.Count != count)
-                {
-                    Plugin.LogSource.LogError($"Could not find enough grounded positions for '{custom.Definition.Name}'. Skipping course placement rather than putting tees or baskets at a scene-bound fallback height.");
-                    return false;
-                }
-            }
-            catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not plan the long layout for '{custom.Definition.Name}': {ex.Message}"); }
-            if (autoHoles == null)
-            {
-                Plugin.LogSource.LogError($"Could not build a grounded layout for '{custom.Definition.Name}'. Skipping course placement rather than putting tees or baskets at a scene-bound fallback height.");
-                return false;
-            }
-        }
 
         var spawnTeePos = Vector3.zero;
         var spawnBasketPos = Vector3.zero;
@@ -1407,6 +1425,23 @@ internal static partial class CourseScenePatcher
             SampleGroundGrid(gridSize);
             Plugin.LogSource.LogInfo($"Sparse imported ground retry: refined from {coarseSampleCount} samples on the coarse grid to {samples.Count} samples on a {gridSize}x{gridSize} grid.");
         }
+
+        // A roof, a bridge deck or the void under a map can sit far above or below the ground band
+        // and the grid has no other way to tell them apart. Drop samples straying more than fifteen
+        // metres from the median sample height so a planned hole never lands on a rooftop or under
+        // the world; the median itself moves with the map's real ground, sloped or not.
+        if (samples.Count > 0)
+        {
+            var heights = samples.Select(sample => sample.Y).OrderBy(height => height).ToArray();
+            var medianHeight = heights[heights.Length / 2];
+            var kept = samples.Where(sample => Mathf.Abs(sample.Y - medianHeight) <= 15f).ToList();
+            if (kept.Count >= 2 && kept.Count != samples.Count)
+            {
+                Plugin.LogSource.LogInfo($"Long imported layout dropped {samples.Count - kept.Count} ground candidate(s) more than 15 m from the median sample height ({medianHeight:F1}).");
+                samples = kept;
+                clearSamples = clearSamples.Where(sample => kept.Contains(sample)).ToList();
+            }
+        }
         LayoutRayDiagnosticsEnabled = false;
         Plugin.LogSource.LogInfo($"Imported layout ray diagnostic for '{mapScene.name}': bounds X {bounds.min.x:F1}..{bounds.max.x:F1}, Y {bounds.min.y:F1}..{bounds.max.y:F1}, Z {bounds.min.z:F1}..{bounds.max.z:F1}; excluded ground-name tokens=[{string.Join(", ", excludedGroundNames ?? Array.Empty<string>())}], rays={LayoutRayCount}, hits={LayoutRayHitCount}, mapHits={LayoutRayMapHitCount}, otherSceneHits={LayoutRayOtherSceneHitCount}, waterHits={LayoutRayWaterHitCount}, triggerHits={LayoutRayTriggerHitCount}, slopeRejected={LayoutRaySlopeHitCount}, namedRejected={LayoutRayNamedHitCount}, excludedGroundRejected={LayoutRayExcludedHitCount}, oversizedRejected={LayoutRayWideHitCount}, groundHeightRejected={LayoutRayHeightHitCount}, accepted={LayoutRayAcceptedCount}; examples={string.Join(" || ", LayoutRayExamples)}; excluded examples={string.Join(" || ", LayoutRayExcludedExamples)}.");
         for (var a = 0; a < samples.Count; a++)
@@ -1594,8 +1629,13 @@ internal static partial class CourseScenePatcher
                     if (LayoutRayDiagnosticsEnabled && preparationPass == 0) LayoutRayWideHitCount++;
                     continue;
                 }
-                var score = configuredBounds == null ? origin.y - hit.point.y : Mathf.Abs(hit.point.y - configuredBounds.GroundY);
-                if (configuredBounds != null && score > 20f)
+                // The surface a player stands on is the topmost surviving hit: an imported map can
+                // carry a lower proxy or valley floor beneath its visible terrain, and the old
+                // nearest-the-authored-groundY pick could place a tee or basket under the surface
+                // the player sees. The authored-groundY band still rejects hits absurdly far from
+                // the claimed ground; among the survivors the top one wins.
+                var score = origin.y - hit.point.y;
+                if (configuredBounds != null && Mathf.Abs(hit.point.y - configuredBounds.GroundY) > 20f)
                 {
                     if (LayoutRayDiagnosticsEnabled && preparationPass == 0) LayoutRayHeightHitCount++;
                     continue;

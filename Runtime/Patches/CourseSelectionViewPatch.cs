@@ -133,6 +133,7 @@ internal static class SoloControllerBindViewPatch
         Plugin.Registry.TrySetUpSelectionFromSoloController();
         Plugin.Registry.NoteSoloController(__instance);
         Plugin.Registry.TryAutoStartThunder();
+        Plugin.Registry.TryAutoStartGatedCourse();
     }
 }
 
@@ -144,6 +145,7 @@ internal static class StartPlayingNewRoundSwapPatch
     private static void Prefix(ref CourseLayout __0)
     {
         Plugin.Registry.SwapLayoutToThunderIfGated(ref __0);
+        Plugin.Registry.SwapLayoutToGatedCourseIfAny(ref __0);
     }
 }
 
