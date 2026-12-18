@@ -22,8 +22,8 @@ two things - Course Studio's plugin is copied onto the loader, and Course Studio
 of mods - and it writes no loader file of its own.
 
 Either mod's setup leaves you one window that manages them all: the mod loader's manager, with a
-shortcut named "Disc Golf Masters Mod Manager" in Start Menu\Programs\Disc Golf Masters (and on the
-Desktop if you left that box ticked). It lists every mod on this loader and lets you switch each one
+shortcut named "Disc Golf Masters Mod Manager" on the Desktop and in Start Menu\Programs\Disc Golf
+Masters. It lists every mod on this loader and lets you switch each one
 off and back on, and uninstall each one, on its own. Uninstalling everything takes the loader too, and
 the game starts exactly as Steam installed it.
 

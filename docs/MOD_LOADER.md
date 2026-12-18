@@ -48,8 +48,9 @@ Masters Mod Manager** - is the loader's file, not a mod's.
 Course Studio's setup carries its pinned copy (`vendor\mod-loader\DiscGolfMastersModManager.exe`) and hands it to the
 loader during the install, whether this install brought the loader or went onto one TechDiscMod brought.
 Nothing is installed separately: a person installs Course Studio and gets the window that lists both
-mods, with one Windows shortcut named "Disc Golf Masters Mod Manager" in `Start Menu\Programs\Disc Golf Masters`
-(and on the Desktop when the setup's Desktop box is ticked).
+mods, with one Windows shortcut named "Disc Golf Masters Mod Manager" on the Desktop and in
+`Start Menu\Programs\Disc Golf Masters`. The manager is the mods' point of entry, so its Desktop copy
+is not the setup's Desktop box to choose - that box is the editor's Desktop shortcut alone.
 
 The window reads `<loader root>\loader-mods.json`, so it offers what is actually installed rather than a
 list either mod wrote into it: Install, Enable, Disable, Uninstall this mod, Take every mod out, a

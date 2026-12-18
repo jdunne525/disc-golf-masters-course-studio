@@ -62,6 +62,9 @@ $found = Select-String -LiteralPath $pluginSource -Pattern 'PluginVersion\s*=\s*
 if (-not $found) { throw 'no PluginVersion in Plugin.cs to name the setup program for' }
 if (-not $Version) { $Version = $found.Matches[0].Groups[1].Value }
 if ($Draft -and $Prerelease) { throw 'choose either -Draft or -Prerelease' }
+# The numeric version Inno writes into the setup's properties: the bare x.y.z, without a -DRAFT or
+# -BETA suffix, which Inno rejects in VersionInfoVersion.
+$VersionNumeric = $Version -replace '-.*$', ''
 if ($Draft) { $Version = $Version + '-DRAFT' } elseif ($Prerelease) { $Version = $Version + '-BETA' }
 Write-Host "version: $Version"
 
@@ -287,7 +290,7 @@ Then run Tools\build-installer.cmd again.
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Write-Host "compiling with $Iscc ..."
-& $Iscc "/DAppVersion=$Version" "/O$OutDir" (Join-Path $RepoDir 'installer\course-studio.iss')
+& $Iscc "/DAppVersion=$Version" "/DAppVersionNumeric=$VersionNumeric" "/O$OutDir" (Join-Path $RepoDir 'installer\course-studio.iss')
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
 
 $Setup = DgmPath $OutDir "DiscGolfMasters-CourseStudio-Setup-$Version.exe"

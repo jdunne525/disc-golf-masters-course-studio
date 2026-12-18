@@ -22,8 +22,8 @@ What is in this folder
 
 The window that manages the mods
 --------------------------------
-"Disc Golf Masters Mod Manager" - Start Menu\Programs\Disc Golf Masters, and the Desktop if you ticked
-that box - is the mod loader's manager. It lists every mod installed on this loader, whichever mod
+"Disc Golf Masters Mod Manager" - on the Desktop and in Start Menu\Programs\Disc Golf Masters - is
+the mod loader's manager. It lists every mod installed on this loader, whichever mod
 installed first: this one, the Tech Disc mod, any other mod built for the same loader. Each mod has
 its own switch, its own version and its own Uninstall button, so switching one off costs only that
 mod and uninstalling one leaves the other installed and loading.

@@ -30,8 +30,12 @@
 #ifndef AppVersion
   #error AppVersion must be defined: build this with Tools\build-installer.ps1
 #endif
-#define PaddedVersion AppVersion + '+0'
-#define AppVersionNumeric Copy(PaddedVersion, 1, Pos('+', PaddedVersion) - 1)
+; The numeric version Windows reads out of the setup's properties, passed by the build script:
+; it cannot be derived here because AppVersion may carry a -DRAFT or -BETA suffix, and Inno
+; rejects a suffixed VersionInfoVersion.
+#ifndef AppVersionNumeric
+  #error AppVersionNumeric must be defined: build this with Tools\build-installer.ps1
+#endif
 ; Where Course Studio's own files go when you do not pick another folder. The game is given only the
 ; loader's two files, which point back here.
 #define StudioHomeDefault "C:\Games\DiscGolfMasters_CourseStudio"
@@ -85,6 +89,11 @@ SelectDirLabel3=Setup will put Course Studio - the plugin, the Course Editor and
 SelectDirBrowseLabel=To continue, click Next. To choose a different folder, click Browse. The game itself is picked on the next page; it is given two files that point at this folder.
 
 [Tasks]
+; The editor and its Start menu shortcut always come with the mod, and so does the mod manager's
+; Desktop shortcut - the manager is the point of entry to the mods, so it is not this box's to
+; choose (a silent install, or one run with a cleared /TASKS list, would otherwise leave the
+; Desktop with no way into the mods). What this box chooses is the editor's Desktop shortcut,
+; and it is ticked by default, because it is how the editor is opened again.
 Name: "desktopicon"; Description: "Create a shortcut on the Desktop for the Course Studio editor"; GroupDescription: "Extras:"
 
 [Files]
@@ -98,8 +107,9 @@ Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 [Icons]
 ; The editor is what a person comes back for. Its target reads loader-root.txt, so the shortcut opens
 ; the plugin the game actually loads - this folder's copy or the folder of the mod that brought the
-; loader first. The mod loader's manager keeps its own shortcut, written by the loader into
-; Start Menu\Programs\Disc Golf Masters; this setup neither writes nor removes that one.
+; loader first. The mod loader's manager keeps its own shortcuts, written by the loader into
+; Start Menu\Programs\Disc Golf Masters and always on the Desktop; this setup neither writes nor
+; removes those.
 Name: "{group}\Disc Golf Course Studio"; Filename: "{app}\CourseStudioEditor.cmd"
 Name: "{group}\Disc Golf Course Studio - mod loader status"; Filename: "{app}\Tools\Loader.cmd"; Parameters: "status"
 Name: "{autodesktop}\Disc Golf Course Studio"; Filename: "{app}\CourseStudioEditor.cmd"; Tasks: desktopicon
@@ -355,7 +365,7 @@ end;
 
 function SetupArgs(Param: string): string;
 var
-  App, Gui, LoaderCli, ShortcutDirs: string;
+  App, Gui, LoaderCli, ShortcutDirs, Desktop: string;
 begin
   App := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
   Result := '-NoProfile -ExecutionPolicy Bypass -File "' + App + '\Setup-CourseStudio.ps1"' +
@@ -381,11 +391,15 @@ begin
   Result := Result + ' -ControlPanel "' + AddBackslash(App) + 'CourseStudioEditor.cmd"';
   Result := Result + ' -Setup "' + ExpandConstant('{srcexe}') + '"';
   // Where the mod loader's manager shortcut goes: the loader's own Start Menu folder, and the Desktop
-  // when that box was left ticked. Two folders, joined for one parameter - Tools\Loader.cmd hands the
-  // list through cmd.exe as one string, and Setup-CourseStudio.ps1 splits it back.
+  // always. The manager is the point of entry to the mods, so its Desktop copy is not the desktopicon
+  // box's to choose - that box is the editor's Desktop shortcut alone, and a silent install or a
+  // cleared /TASKS list leaves the Desktop with no way into the mods when the box is not ticked.
+  // Two folders, joined for one parameter - Tools\Loader.cmd hands the list through cmd.exe as one
+  // string, and Setup-CourseStudio.ps1 splits it back.
   ShortcutDirs := LoaderShortcutDir;
-  if WizardIsTaskSelected('desktopicon') then
-    ShortcutDirs := ShortcutDirs + ';' + RemoveBackslashUnlessRoot(ExpandConstant('{autodesktop}'));
+  Desktop := RemoveBackslashUnlessRoot(ExpandConstant('{autodesktop}'));
+  if Desktop <> '' then
+    ShortcutDirs := ShortcutDirs + ';' + Desktop;
   Result := Result + ' -ShortcutDir "' + ShortcutDirs + '"';
   if PackageIsDraft then
     Result := Result + ' -AllowDraft';
