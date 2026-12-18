@@ -9,20 +9,25 @@ a second course would need.
 
 ## The shape of the import
 
-A Studio course becomes an in-game map through four stages:
+A Studio course becomes an in-game map through five stages:
 
 1. **Document → data files.** A Node script reads the Studio `.dgcourse` document and emits the
    geometry/colour data the Unity builder consumes.
+1b. **Document → Studio's exact tree meshes.** A headless browser grows every course tree through
+   Studio's own `create3dTree` code path and exports the near-detail meshes, textures and a per-tree
+   manifest (`Tools/ExportStudioTrees`).
 2. **Data files → Unity scene + asset bundle.** A C# Unity builder constructs the terrain, trees,
-   ground, scenery and tee furniture, saves a `.unity` scene, and builds an AssetBundle.
+   ground, scenery and tee furniture, saves a `.unity` scene, and builds an AssetBundle. When the
+   Studio tree export is present the builder instantiates Studio's own meshes instead of the
+   classic look-alike shapes.
 3. **Scene + bundle → installed map package.** The bundle, the tree manifest, the course JSON and a
    card image are placed under the loader's plugin data folder.
 4. **Loader runtime → in-game round.** The BepInEx loader loads the bundle, places the holes, spawns
    the player, repairs rendering, and (since `.105`) builds foliage-slowdown volumes from the tree
    manifest.
 
-Stages 1 and 2 produce everything visual and geometric. Stage 3 is file placement. Stage 4 is the
-runtime that makes it playable.
+Stages 1 and 1b produce the data; stage 2 turns it into everything visual and geometric. Stage 3 is
+file placement. Stage 4 is the runtime that makes it playable.
 
 ---
 
@@ -52,6 +57,31 @@ provided that course uses the same Studio export schema (same tree/terrain/hole 
 > Caveat: the Studio document schema is not versioned or validated here. A course exported by a
 > different Studio version, or one with unusual tree types or a different canvas convention, may
 > produce data the builder mis-reads. The validators in Stage 5 are the safety net.
+
+---
+
+## Stage 1b — Studio's exact tree meshes (headless export)
+
+Tool: `Tools/ExportStudioTrees` (see its README for setup and arguments)
+
+```
+node Tools\ExportStudioTrees\serve-doc.cjs "maps\thunder-hollow.dgcourse (1).json"   # + vite on 5199
+node Tools\ExportStudioTrees\run-export.cjs
+```
+
+A headless Chromium grows all 1122 course trees through Studio's real `create3dTree` path
+(`@dgreenheck/ez-tree`) and writes, per unique tree proto (Thunder Hollow: 117 protos):
+`tree_N_{bark,leaves}.obj` (positions, normals, UVs), the 12 runtime textures as vertically
+flipped PNGs into the Unity project's `Assets/Data/studio-trees/textures/`, and
+`studio-tree-export/manifest.json` mapping every course tree to its proto, tint, height, spread and
+lean. The run cross-checks its OBJ writer against three's `GLTFExporter` + `Tools/GlbToObj.cjs`
+before writing the manifest.
+
+The builder consumes the manifest when present (`ThunderHollow: trees use Studio's exported meshes`)
+and falls back to the classic `StudioTreeKit` shapes when absent. Visual scale follows the manifest;
+colliders, `tree-dump.json` and the runtime tree manifest keep the Stage 1 `trees.json` numbers, so
+the Stage 5 validators are unaffected. Known fidelity limits (leaf `onBeforeCompile` tint, no LOD
+ladder, unwired bark AO) are listed in `Tools/ExportStudioTrees/README.md`.
 
 ---
 

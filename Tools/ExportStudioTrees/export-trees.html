@@ -1,0 +1,227 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>studio tree export</title></head>
+<body>
+<script type="module">
+// Headless export of GlideLine Studio's own tree models for the Unity scene builder.
+// Grows every course tree through the exact viewport code path (create3dTree with the 3D
+// style's look), keeps the near-detail bark and leaves meshes (shared per grown proto),
+// and reports geometry as OBJ text in Tools/GlbToObj.cjs's format, runtime textures as
+// vertically flipped PNGs, and per-tree tint/scale/lean.
+import * as THREE from "three";
+import { create3dTree } from "/src/three/trees.ts";
+import { ezReady, ezLoaded } from "/src/three/ezShapes.ts";
+import { style3dOf, treeMixOf } from "/src/lib/landscapes.ts";
+import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
+
+const X = window.__export = {
+  ready: false, total: 0, progress: 0, log: [], errors: [],
+};
+const log = (m) => { X.log.push(String(m)); if (X.log.length > 4000) X.log.shift(); };
+
+// ---------------------------------------------------------------- OBJ writer (GlbToObj format)
+// One primitive, per-vertex v/vn/vt, faces "f a/t/n" with v-t-n sharing the vertex index,
+// vt's v flipped (1 - v) exactly as GlbToObj writes it. Positions toFixed(5), normals (4).
+function objBody(geo) {
+  const pos = geo.getAttribute("position");
+  const nor = geo.getAttribute("normal");
+  const uv = geo.getAttribute("uv");
+  const idx = geo.getIndex();
+  const pa = pos.array, n = pos.count;
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(`v ${pa[i * 3].toFixed(5)} ${pa[i * 3 + 1].toFixed(5)} ${pa[i * 3 + 2].toFixed(5)}`);
+  if (nor) {
+    const na = nor.array;
+    for (let i = 0; i < n; i++) out.push(`vn ${na[i * 3].toFixed(4)} ${na[i * 3 + 1].toFixed(4)} ${na[i * 3 + 2].toFixed(4)}`);
+  }
+  if (uv) {
+    const ua = uv.array;
+    for (let i = 0; i < n; i++) out.push(`vt ${ua[i * 2].toFixed(5)} ${(1 - ua[i * 2 + 1]).toFixed(5)}`);
+  }
+  const tris = idx ? idx.count / 3 : n / 3;
+  const ia = idx ? idx.array : null;
+  for (let t = 0; t < tris; t++) {
+    const a = (ia ? ia[t * 3] : t * 3) + 1;
+    const b = (ia ? ia[t * 3 + 1] : t * 3 + 1) + 1;
+    const c = (ia ? ia[t * 3 + 2] : t * 3 + 2) + 1;
+    if (nor && uv) out.push(`f ${a}/${a}/${a} ${b}/${b}/${b} ${c}/${c}/${c}`);
+    else if (uv) out.push(`f ${a}/${a} ${b}/${b} ${c}/${c}`);
+    else out.push(`f ${a} ${b} ${c}`);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- textures
+// The runtime's own pictures, drawn vertically flipped (the OBJ's vt is 1-v, and Unity
+// samples a texture's first row at v=1, so the file has to carry the flip for the two to
+// cancel into what three.js shows). Lossless PNG out of the decoded source pixels.
+const textures = new Map(); // texture uuid -> record
+function harvestTexture(tex, fileBase, role) {
+  if (!tex || !tex.image) return null;
+  let rec = textures.get(tex.uuid);
+  if (rec) return rec.file;
+  const img = tex.image;
+  const w = img.width, h = img.height;
+  if (!w || !h) { log(`texture ${fileBase}-${role}: no pixels`); return null; }
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const ctx = c.getContext("2d");
+  ctx.translate(0, h); ctx.scale(1, -1);
+  ctx.drawImage(img, 0, 0);
+  rec = {
+    key: `${fileBase}-${role}`,
+    file: `${fileBase}-${role}.png`,
+    dataUrl: c.toDataURL("image/png"),
+    repeat: tex.repeat ? [tex.repeat.x, tex.repeat.y] : [1, 1],
+    offset: tex.offset ? [tex.offset.x, tex.offset.y] : [0, 0],
+    wrap: [tex.wrapS, tex.wrapT],
+    width: w, height: h,
+    fromMaterial: null,
+  };
+  textures.set(tex.uuid, rec);
+  log(`texture ${rec.file}: ${w}x${h} repeat ${rec.repeat.join(",")} offset ${rec.offset.join(",")} wrap ${rec.wrap.join(",")}`);
+  return rec.file;
+}
+
+// ---------------------------------------------------------------- protos
+const protos = new Map(); // bark geometry uuid -> proto record
+const protoList = [];
+const treeRecords = [];
+
+const shapeOf = (it) => (it.treeType === "conifer" ? "conifer" : it.treeType === "bush" ? "bush" : "broadleaf");
+const typeOf = (matName) => {
+  const m = /^ez-(?:leaves|bark)-(.+)$/.exec(matName || "");
+  return m ? m[1] : "unknown";
+};
+const countOf = (geo) => (geo.index ? geo.index.count / 3 : geo.getAttribute("position").count / 3);
+
+function protoFor(item, bark, leaves) {
+  const key = bark.geometry.uuid;
+  let p = protos.get(key);
+  if (p) return p;
+  const shape = shapeOf(item);
+  const leafType = typeOf(leaves.material.name);
+  const barkType = typeOf(bark.material.name);
+  p = {
+    idx: protoList.length,
+    shape,
+    needles: shape === "conifer",
+    leafType, barkType,
+    leafMatName: leaves.material.name || null,
+    barkMatName: bark.material.name || null,
+    barkTint: bark.material.color.getHexString(),
+    alphaTest: leaves.material.alphaTest,
+    leafTex: harvestTexture(leaves.material.map, `leaves-${leafType}`, "color"),
+    barkTex: harvestTexture(bark.material.map, `bark-${barkType}`, "color"),
+    barkNormalTex: harvestTexture(bark.material.normalMap, `bark-${barkType}`, "normal"),
+    barkAoTex: harvestTexture(bark.material.aoMap, `bark-${barkType}`, "ao"),
+    barkRepeat: bark.material.map?.repeat ? [bark.material.map.repeat.x, bark.material.map.repeat.y] : [1, 1],
+    barkOffset: bark.material.map?.offset ? [bark.material.map.offset.x, bark.material.map.offset.y] : [0, 0],
+    leafHasColor: !!leaves.geometry.getAttribute("color"),
+    barkHasColor: !!bark.geometry.getAttribute("color"),
+    leafHasNormal: !!leaves.geometry.getAttribute("normal"),
+    barkHasNormal: !!bark.geometry.getAttribute("normal"),
+    barkVerts: bark.geometry.getAttribute("position").count,
+    barkTris: countOf(bark.geometry),
+    leafVerts: leaves.geometry.getAttribute("position").count,
+    leafTris: countOf(leaves.geometry),
+    treeCount: 0,
+    _bark: bark.geometry, _leaves: leaves.geometry,
+  };
+  protos.set(key, p);
+  protoList.push(p);
+  log(`proto ${p.idx}: ${shape} ${barkType}/${leafType} bark ${p.barkTris}t/${p.barkVerts}v leaves ${p.leafTris}t/${p.leafVerts}v ` +
+      `alphaTest ${p.alphaTest} barkTint ${p.barkTint} tex[${p.barkTex},${p.barkNormalTex},${p.barkAoTex}|${p.leafTex}]`);
+  return p;
+}
+
+// ---------------------------------------------------------------- init
+let items = null, look = null;
+X.init = (async () => {
+  await ezReady;
+  log("ezReady; ezLoaded=" + ezLoaded());
+  if (!ezLoaded()) throw new Error("ez-tree did not load; the export would be the classic stand-ins");
+  const doc = await (await fetch("http://127.0.0.1:8791/__doc.json")).json();
+  const st = style3dOf(doc.style);
+  look = { color: st.trees, mix: treeMixOf(st) };
+  log("look=" + JSON.stringify(look));
+  items = doc.items.filter(i => i.type === "tree");
+  X.total = items.length;
+  log("trees=" + items.length);
+  X.ready = true;
+})().catch(e => { X.error = String(e && e.stack || e); });
+
+// ---------------------------------------------------------------- stepping
+window.__exportStep = (from, to) => {
+  try {
+    for (let i = from; i < to && i < items.length; i++) {
+      const item = items[i];
+      const g = create3dTree(item, look);
+      const tilt = g.children[0];
+      const lod = tilt.children[0];
+      const near = lod.levels[0].object;
+      const bark = near.children[0], leaves = near.children[1];
+      const p = protoFor(item, bark, leaves);
+      if (p.shape !== shapeOf(item)) X.errors.push(`proto ${p.idx} shape clash at tree ${i} (${item.id})`);
+      p.treeCount++;
+      treeRecords.push({
+        p: p.idx,
+        tint: leaves.material.color.getHexString(),
+        h: bark.scale.y,
+        sx: bark.scale.x / bark.scale.y,
+        lean: item.lean ? [tilt.rotation.x, tilt.rotation.z] : null,
+        x: item.x, y: item.y, id: item.id,
+      });
+      X.progress = i + 1;
+      // (the groups are dropped, not disposed: their geometry is shared with the grown cache)
+    }
+    return { ok: true, progress: X.progress, protos: protoList.length, trees: treeRecords.length };
+  } catch (e) {
+    const msg = String(e && e.stack || e);
+    X.errors.push(msg);
+    return { ok: false, error: msg, progress: X.progress };
+  }
+};
+
+window.__exportProto = (idx) => {
+  const p = protoList[idx];
+  if (!p) return { ok: false, error: "no proto " + idx };
+  const barkName = `tree_${idx}_bark`, leavesName = `tree_${idx}_leaves`;
+  const meta = {};
+  for (const k of Object.keys(p)) if (!k.startsWith("_")) meta[k] = p[k];
+  return {
+    ok: true, meta,
+    barkObj: `mtllib ${barkName}.mtl\no ${barkName}\n` + objBody(p._bark).join("\n"),
+    leavesObj: `mtllib ${leavesName}.mtl\no ${leavesName}\n` + objBody(p._leaves).join("\n"),
+  };
+};
+
+window.__exportTrees = (from, to) => treeRecords.slice(from, to);
+window.__exportTextures = () => [...textures.values()].map(({ dataUrl, ...rest }) => rest);
+window.__exportTextureData = (key) => {
+  for (const r of textures.values()) if (r.key === key) return r.dataUrl;
+  return null;
+};
+
+// (the cross-check: one proto through three's own GLTFExporter, so Tools/GlbToObj.cjs can
+// prove this page's OBJ writer lands on the same bytes the proven grass path would)
+window.__exportCrossCheck = async (idx) => {
+  const p = protoList[idx];
+  if (!p) return { ok: false, error: "no proto " + idx };
+  const scene = new THREE.Scene();
+  scene.add(new THREE.Mesh(p._bark, new THREE.MeshBasicMaterial()));
+  const glb = await new GLTFExporter().parseAsync(scene, { binary: true });
+  const bytes = new Uint8Array(glb);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+  return { ok: true, base64: btoa(bin), bytes: bytes.length };
+};
+
+window.__exportSummary = () => ({
+  ready: X.ready, total: X.total, progress: X.progress,
+  protos: protoList.length, trees: treeRecords.length,
+  textures: textures.size, errors: X.errors.length,
+});
+</script>
+</body>
+</html>

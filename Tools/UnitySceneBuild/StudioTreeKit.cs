@@ -548,6 +548,47 @@ public static class StudioTreeKit
         return mat;
     }
 
+    // ---- materials for the exported Studio meshes (Tools/ExportStudioTrees) ----
+
+    // Leaf crowns on the exported geometry: the same ThunderHollow/LeafCutout shader as the classic
+    // cards, but sampling the export's own leaf atlas with the tree's own Studio tint (the exported
+    // material colour). The clip threshold stays the shader's 0.42; Studio's alphaTest is 0.5.
+    public static Material StudioLeafMaterial(Color tint, Texture2D atlas, Vector3 sunDir)
+    {
+        string key = "studioleaf_" + atlas.name + "_" + tint.r.ToString("F3") + "_" + tint.g.ToString("F3") + "_" + tint.b.ToString("F3");
+        if (LeafMats.TryGetValue(key, out var mat)) return mat;
+        mat = new Material(LeafShader()) { name = "ThunderHollowStudioLeaf_" + key };
+        mat.SetColor("_Tint", tint);
+        mat.SetVector("_SunDir", new Vector4(sunDir.x, sunDir.y, sunDir.z, 0f));
+        mat.SetFloat("_ClipOn", 1f);
+        mat.SetFloat("_FlatLight", 0f);
+        mat.SetTexture("_BaseMap", atlas);
+        LeafMats[key] = mat;
+        return mat;
+    }
+
+    // Bark on the exported geometry: URP Lit over the export's own bark photo, carrying the proto's
+    // Studio tint and the material's UV repeat/offset (three writes _BaseMap_ST as tiling+offset);
+    // the normal map tiles identically when the proto has one.
+    public static Material StudioBarkMaterial(string key, Color tint, Texture2D map, Vector4 mapST, Texture2D normal, Vector4 normalST)
+    {
+        if (BarkMats.TryGetValue(key, out var mat)) return mat;
+        mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ThunderHollowStudioBark_" + key };
+        mat.SetColor("_BaseColor", tint);
+        mat.SetFloat("_Smoothness", 0.05f);
+        mat.SetTexture("_BaseMap", map);
+        mat.SetVector("_BaseMap_ST", mapST);
+        if (normal != null)
+        {
+            mat.EnableKeyword("_NORMALMAP");
+            mat.SetTexture("_BumpMap", normal);
+            mat.SetVector("_BumpMap_ST", normalST);
+            mat.SetFloat("_BumpScale", 1f);
+        }
+        BarkMats[key] = mat;
+        return mat;
+    }
+
     // ---- the shapes (treeKit.ts broadleaf / conifer, near detail) ----
 
     static readonly Dictionary<string, Proto> Protos = new Dictionary<string, Proto>();

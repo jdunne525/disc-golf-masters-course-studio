@@ -46,6 +46,53 @@ public class TreesJson
     public List<TreeEntry> trees = new List<TreeEntry>();
 }
 
+// The headless export of Studio's own tree models (Tools/ExportStudioTrees): one record per
+// unique grown proto (meshes, textures, bark tint and UV tiling) and one per course tree tying
+// it to a proto with Studio's own tint, height, spread and lean. Units are feet; x/y are the
+// document's, unmirrored. Written by run-export.cjs into <project>/studio-tree-export.
+[Serializable]
+public class StudioProtoEntry
+{
+    public int idx;
+    public string shape;
+    public bool needles;
+    public string leafType;
+    public string barkType;
+    public string leafTex;
+    public string barkTex;
+    public string barkNormalTex;
+    public string barkTint;
+    public float alphaTest;
+    public float[] barkRepeat;
+    public float[] barkOffset;
+    public string barkMesh;
+    public string leavesMesh;
+}
+
+[Serializable]
+public class StudioTreeEntry
+{
+    public int p;
+    public string tint;
+    public float h;
+    public float sx;
+    public float[] lean;
+    public float x;
+    public float y;
+    public string id;
+}
+
+[Serializable]
+public class StudioTreesManifest
+{
+    public int version;
+    public string unit;
+    public int protoCount;
+    public int treeCount;
+    public List<StudioProtoEntry> protos;
+    public List<StudioTreeEntry> trees;
+}
+
 [Serializable]
 public class Point2
 {
@@ -147,6 +194,13 @@ public static class ThunderHollowBuilder
 {
     const string ScenePath = "Assets/Scenes/ThunderHollow.unity";
     const string BuildDir = "build";
+    // The headless export of Studio's own tree meshes (Tools/ExportStudioTrees): when the Unity
+    // project carries studio-tree-export/manifest.json the builder instantiates those exact meshes
+    // instead of the classic StudioTreeKit look-alikes. Meshes and manifest live outside Assets/;
+    // only the exported textures live under Assets/Data/studio-trees/textures.
+    const string StudioTreesDir = "studio-tree-export";
+    const string StudioTreeTexDir = "Assets/Data/studio-trees/textures";
+    const float FtToM = 0.3048f;
     // Ground albedo bake resolution. The plan asked for 512x512; 4096 doubles the texel density the
     // 2048 bake had, so a five-foot path spans ~10 texels and its antialiased ribbon, grain and wear
     // read up close instead of stair-stepping. The bundle grows with it; the build log records the size.
@@ -348,6 +402,14 @@ public static class ThunderHollowBuilder
         var leafCards = new Dictionary<string, Material>();
         System.IO.Directory.CreateDirectory("Assets/ThunderHollow/Meshes/crowns");
 
+        // Studio's own exported tree meshes win when the export is present in the project; the
+        // classic StudioTreeKit shapes stay as the documented fallback for an export-less build.
+        var studio = LoadStudioTreesManifest(treesJson);
+        Mesh[] studioBarkMeshes = studio == null ? null : new Mesh[studio.protos.Count];
+        Mesh[] studioLeafMeshes = studio == null ? null : new Mesh[studio.protos.Count];
+        var studioLeafMats = new Dictionary<string, Material>();
+        var studioBarkMats = new Dictionary<string, Material>();
+
         // look3d.trees is #7a4b26; under the warm sun it read salmon, so the trunk sits a shade
         // darker than the palette entry while staying the same hue family.
         var trunkMat = GetOrBuildMaterial("Assets/ThunderHollow/Materials/trunk.mat", "ThunderHollowTrunk", new Color(0.35f, 0.22f, 0.12f), 0.9f);
@@ -398,6 +460,17 @@ public static class ThunderHollowBuilder
             node.transform.rotation = Quaternion.Euler(0f, -tree.rotY, 0f);
             node.isStatic = true;
 
+            // The export's own per-tree record: proto, Studio tint, Studio-grown height, spread
+            // ratio and lean. The join was proven one-to-one and in order at load time.
+            StudioTreeEntry studioTree = studio == null ? null : studio.trees[index];
+            if (studioTree != null && studioTree.lean != null && studioTree.lean.Length == 2)
+            {
+                // Studio tilts inside the yaw group (group.rotation.y outside, tilt.rotation
+                // x/z inside); Unity's Euler(x, y, z) composes as Ry*Rx*Rz, the same order.
+                node.transform.rotation = Quaternion.Euler(
+                    studioTree.lean[0] * Mathf.Rad2Deg, -tree.rotY, studioTree.lean[1] * Mathf.Rad2Deg);
+            }
+
             var color = ParseColor(tree.color);
             bool isBush = type == "bush";
             bool isConifer = type == "conifer" || type == "evergreen";
@@ -434,49 +507,87 @@ public static class ThunderHollowBuilder
                 canopyCollider.radius = Math.Max(r, canopyHeight * 0.35f);
             }
 
-            // Trunk and crown: Studio's own tree construction - the tapered bark skeleton and the
-            // leaf-cluster cards gathered at the branch tips and over the crown's shell, grown once
-            // per shape and variant and scaled to the tree's height and crown width, tinted per
-            // tree the way Studio tints it. The colliders above are untouched, so hole and tree
-            // placement stay exactly as verified against the document.
-            string shape = isConifer ? "conifer" : (isBush ? "bush" : "broadleaf");
-            int variant = StudioTreeKit.ClassicVariant(StudioTreeKit.VariantOf(index.ToString(), shape), shape);
-            var proto = StudioTreeKit.GetProto(shape, variant);
-            float natural = shape == "conifer" ? 0.62f : shape == "bush" ? 1.3f : 0.75f;
-            float spread = Mathf.Clamp(r * 2f / h / natural, 0.02f, 50f);
-            var tintRnd = StudioTreeKit.Seeded(index * 7919 + 13);
-            Color tint = StudioTreeKit.GameFoliageTint(proto.Needles, tintRnd());
-            Vector3 scale = new Vector3(h * spread, h, h * spread);
+            // Trunk and crown. With the export present this is Studio's exact tree: the meshes
+            // create3dTree grew for this tree's proto, scaled by Studio's own spread ratio and
+            // the height Studio actually grew it to - which for the document's default-height
+            // bushes is below trees.json's default item.height. The colliders, the tree dump and
+            // the runtime manifest above are untouched either way, so hole and tree placement
+            // stays exactly as verified against the document.
+            if (studioTree != null)
+            {
+                var sp = studio.protos[studioTree.p];
+                if (studioBarkMeshes[studioTree.p] == null)
+                {
+                    studioBarkMeshes[studioTree.p] = ParseStudioObjMesh(Path.Combine(StudioTreesDir, sp.barkMesh));
+                    studioLeafMeshes[studioTree.p] = ParseStudioObjMesh(Path.Combine(StudioTreesDir, sp.leavesMesh));
+                }
+                float visualHeight = Mathf.Max(studioTree.h * FtToM, 0.25f);
+                Vector3 studioScale = new Vector3(visualHeight * studioTree.sx, visualHeight, visualHeight * studioTree.sx);
 
-            var barkGo = new GameObject("bark");
-            barkGo.transform.parent = node.transform;
-            barkGo.transform.localPosition = Vector3.zero;
-            barkGo.transform.localRotation = Quaternion.identity;
-            var bmf = barkGo.AddComponent<MeshFilter>();
-            bmf.sharedMesh = proto.Bark;
-            var bmr = barkGo.AddComponent<MeshRenderer>();
-            bmr.sharedMaterial = StudioTreeKit.BarkMaterial(proto.BarkFile);
-            barkGo.transform.localScale = scale;
+                var sBark = new GameObject("bark");
+                sBark.transform.parent = node.transform;
+                sBark.AddComponent<MeshFilter>().sharedMesh = studioBarkMeshes[studioTree.p];
+                sBark.AddComponent<MeshRenderer>().sharedMaterial = StudioBarkMaterial(studioBarkMats, sp);
+                sBark.transform.localScale = studioScale;
 
-            var leafGo = new GameObject("leaves");
-            leafGo.transform.parent = node.transform;
-            leafGo.transform.localPosition = Vector3.zero;
-            leafGo.transform.localRotation = Quaternion.identity;
-            var lmf = leafGo.AddComponent<MeshFilter>();
-            lmf.sharedMesh = proto.Leaves;
-            var lmr = leafGo.AddComponent<MeshRenderer>();
-            // Flat game-style canopies: the autumn photo atlas made the crowns read as rust and
-            // glossy; solid tints read like the game's own stylised foliage.
-            var leafMat = StudioTreeKit.LeafSolidMaterial(tint, proto.Species, proto.Needles, StudioSunDir());
-            lmr.sharedMaterial = leafMat;
-            leafGo.transform.localScale = scale;
-            var massGo = new GameObject("mass");
-            massGo.transform.parent = leafGo.transform.parent;
-            massGo.transform.localPosition = Vector3.zero;
-            massGo.transform.localRotation = Quaternion.identity;
-            massGo.transform.localScale = scale;
-            massGo.AddComponent<MeshFilter>().sharedMesh = proto.Mass;
-            massGo.AddComponent<MeshRenderer>().sharedMaterial = StudioTreeKit.CanopyMaterial(tint);
+                var sLeaves = new GameObject("leaves");
+                sLeaves.transform.parent = node.transform;
+                sLeaves.AddComponent<MeshFilter>().sharedMesh = studioLeafMeshes[studioTree.p];
+                string leafKey = studioTree.tint + "|" + sp.leafTex;
+                if (!studioLeafMats.TryGetValue(leafKey, out var sLeafMat))
+                {
+                    sLeafMat = StudioTreeKit.StudioLeafMaterial(ParseStudioHex(studioTree.tint), StudioTreeTexture(sp.leafTex, true, false), StudioSunDir());
+                    studioLeafMats[leafKey] = sLeafMat;
+                }
+                sLeaves.AddComponent<MeshRenderer>().sharedMaterial = sLeafMat;
+                sLeaves.transform.localScale = studioScale;
+            }
+            else
+            {
+                // Studio's own tree construction - the tapered bark skeleton and the
+                // leaf-cluster cards gathered at the branch tips and over the crown's shell, grown once
+                // per shape and variant and scaled to the tree's height and crown width, tinted per
+                // tree the way Studio tints it. The colliders above are untouched, so hole and tree
+                // placement stay exactly as verified against the document.
+                string shape = isConifer ? "conifer" : (isBush ? "bush" : "broadleaf");
+                int variant = StudioTreeKit.ClassicVariant(StudioTreeKit.VariantOf(index.ToString(), shape), shape);
+                var proto = StudioTreeKit.GetProto(shape, variant);
+                float natural = shape == "conifer" ? 0.62f : shape == "bush" ? 1.3f : 0.75f;
+                float spread = Mathf.Clamp(r * 2f / h / natural, 0.02f, 50f);
+                var tintRnd = StudioTreeKit.Seeded(index * 7919 + 13);
+                Color tint = StudioTreeKit.GameFoliageTint(proto.Needles, tintRnd());
+                Vector3 scale = new Vector3(h * spread, h, h * spread);
+
+                var barkGo = new GameObject("bark");
+                barkGo.transform.parent = node.transform;
+                barkGo.transform.localPosition = Vector3.zero;
+                barkGo.transform.localRotation = Quaternion.identity;
+                var bmf = barkGo.AddComponent<MeshFilter>();
+                bmf.sharedMesh = proto.Bark;
+                var bmr = barkGo.AddComponent<MeshRenderer>();
+                bmr.sharedMaterial = StudioTreeKit.BarkMaterial(proto.BarkFile);
+                barkGo.transform.localScale = scale;
+
+                var leafGo = new GameObject("leaves");
+                leafGo.transform.parent = node.transform;
+                leafGo.transform.localPosition = Vector3.zero;
+                leafGo.transform.localRotation = Quaternion.identity;
+                var lmf = leafGo.AddComponent<MeshFilter>();
+                lmf.sharedMesh = proto.Leaves;
+                var lmr = leafGo.AddComponent<MeshRenderer>();
+                // Flat game-style canopies: the autumn photo atlas made the crowns read as rust and
+                // glossy; solid tints read like the game's own stylised foliage.
+                var leafMat = StudioTreeKit.LeafSolidMaterial(tint, proto.Species, proto.Needles, StudioSunDir());
+                lmr.sharedMaterial = leafMat;
+                leafGo.transform.localScale = scale;
+                var massGo = new GameObject("mass");
+                massGo.transform.parent = leafGo.transform.parent;
+                massGo.transform.localPosition = Vector3.zero;
+                massGo.transform.localRotation = Quaternion.identity;
+                massGo.transform.localScale = scale;
+                massGo.AddComponent<MeshFilter>().sharedMesh = proto.Mass;
+                massGo.AddComponent<MeshRenderer>().sharedMaterial = StudioTreeKit.CanopyMaterial(tint);
+            }
             index++;
         }
         treesRoot.isStatic = true;
@@ -486,6 +597,158 @@ public static class ThunderHollowBuilder
         System.IO.File.WriteAllText("Assets/Data/trees-manifest.json", "[" + manifest.ToString().TrimEnd(',') + "]");
         AssetDatabase.SaveAssets();
         Debug.Log($"ThunderHollow: {index} trees placed");
+    }
+
+    // The exported-manifest join: same tree count, same positions (the manifest is in feet, unmirrored;
+    // trees.json is in metres, document-direct) and the same shape per tree, proven one-to-one and in
+    // order. A mismatch throws rather than silently drawing the wrong tree; no manifest at all is the
+    // documented fallback to the classic shapes.
+    static StudioTreesManifest LoadStudioTreesManifest(TreesJson treesJson)
+    {
+        string path = Path.Combine(StudioTreesDir, "manifest.json");
+        if (!File.Exists(path))
+        {
+            Debug.Log("ThunderHollow: no " + path + "; trees use the classic StudioTreeKit shapes (run Tools/ExportStudioTrees/run-export.cjs for the exact ones)");
+            return null;
+        }
+        var manifest = JsonUtility.FromJson<StudioTreesManifest>(File.ReadAllText(path));
+        if (manifest == null || manifest.protos == null || manifest.trees == null)
+            throw new InvalidOperationException(path + " did not parse as a studio tree manifest");
+        if (manifest.trees.Count != treesJson.trees.Count)
+            throw new InvalidOperationException($"{path} describes {manifest.trees.Count} trees but trees.json has {treesJson.trees.Count}; rerun Tools/ExportStudioTrees/run-export.cjs and gen-unity-data.cjs from the same document");
+        for (int i = 0; i < manifest.trees.Count; i++)
+        {
+            var st = manifest.trees[i];
+            var tr = treesJson.trees[i];
+            if (st.p < 0 || st.p >= manifest.protos.Count)
+                throw new InvalidOperationException($"{path} tree {i} ({st.id}) references missing proto {st.p}");
+            float dx = Mathf.Abs(st.x * FtToM - tr.x);
+            float dz = Mathf.Abs(st.y * FtToM - tr.z);
+            if (dx > 0.02f || dz > 0.02f)
+                throw new InvalidOperationException($"{path} tree {i} ({st.id}) at ({st.x}, {st.y}) ft does not meet trees.json tree {i} at ({tr.x}, {tr.z}) m");
+            string shape = manifest.protos[st.p].shape;
+            bool typeOk = (shape == "conifer" && (tr.type == "conifer" || tr.type == "evergreen"))
+                || (shape == "bush" && tr.type == "bush")
+                || (shape == "broadleaf" && tr.type == "deciduous");
+            if (!typeOk)
+                throw new InvalidOperationException($"{path} tree {i} proto shape {shape} does not match trees.json type {tr.type}");
+        }
+        Debug.Log($"ThunderHollow: trees use Studio's exported meshes ({manifest.protos.Count} protos, {manifest.trees.Count} trees)");
+        return manifest;
+    }
+
+    // One exported OBJ, as written by Tools/ExportStudioTrees/export-trees.html: a single primitive,
+    // per-vertex v/vn/vt, and faces "f a/t/n" where all three share one index. The vt's are already
+    // 1-v flipped and the exported PNGs are drawn flipped, so the two cancel into what three.js shows.
+    static Mesh ParseStudioObjMesh(string path)
+    {
+        var lines = File.ReadAllLines(path);
+        var verts = new List<Vector3>(lines.Length / 4 + 16);
+        var norms = new List<Vector3>();
+        var uvs = new List<Vector2>();
+        var tris = new List<int>(lines.Length);
+        foreach (var raw in lines)
+        {
+            if (raw.Length < 3) continue;
+            if (raw[0] == 'v' && raw[1] == ' ')
+            {
+                var p = raw.Substring(2).Split(' ');
+                verts.Add(new Vector3(
+                    float.Parse(p[0], CultureInfo.InvariantCulture),
+                    float.Parse(p[1], CultureInfo.InvariantCulture),
+                    float.Parse(p[2], CultureInfo.InvariantCulture)));
+            }
+            else if (raw.StartsWith("vn ", StringComparison.Ordinal))
+            {
+                var p = raw.Substring(3).Split(' ');
+                norms.Add(new Vector3(
+                    float.Parse(p[0], CultureInfo.InvariantCulture),
+                    float.Parse(p[1], CultureInfo.InvariantCulture),
+                    float.Parse(p[2], CultureInfo.InvariantCulture)));
+            }
+            else if (raw.StartsWith("vt ", StringComparison.Ordinal))
+            {
+                var p = raw.Substring(3).Split(' ');
+                uvs.Add(new Vector2(float.Parse(p[0], CultureInfo.InvariantCulture), float.Parse(p[1], CultureInfo.InvariantCulture)));
+            }
+            else if (raw.StartsWith("f ", StringComparison.Ordinal))
+            {
+                var f = raw.Substring(2).Split(' ');
+                for (int k = 0; k < f.Length; k++)
+                {
+                    string tok = f[k];
+                    int slash = tok.IndexOf('/');
+                    if (slash >= 0) tok = tok.Substring(0, slash);
+                    tris.Add(int.Parse(tok, CultureInfo.InvariantCulture) - 1);
+                }
+            }
+        }
+        var mesh = new Mesh { name = Path.GetFileNameWithoutExtension(path) };
+        mesh.vertices = verts.ToArray();
+        if (norms.Count == verts.Count) mesh.normals = norms.ToArray();
+        if (uvs.Count == verts.Count) mesh.uv = uvs.ToArray();
+        mesh.triangles = tris.ToArray();
+        // The leaf shader multiplies by the vertex colour and an OBJ carries no colour channel; a
+        // missing attribute must never darken the crowns, so every vertex carries white.
+        var white = new Color[verts.Count];
+        for (int i = 0; i < white.Length; i++) white[i] = Color.white;
+        mesh.colors = white;
+        mesh.RecalculateBounds();
+        return mesh;
+    }
+
+    // An exported texture with the import settings its mesh needs: leaf atlases are cutout (no
+    // mips, alpha from the file - mipmaps would average leaf alpha with the gaps and open holes at
+    // distance), bark normal maps import as normal maps, bark colour keeps Unity's defaults. The
+    // settings live in the .meta, so this only re-imports when something actually changed.
+    static Texture2D StudioTreeTexture(string file, bool cutout, bool isNormal)
+    {
+        string path = StudioTreeTexDir + "/" + file;
+        var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (ti != null)
+        {
+            bool dirty = false;
+            if (isNormal && ti.textureType != TextureImporterType.NormalMap)
+            {
+                ti.textureType = TextureImporterType.NormalMap;
+                dirty = true;
+            }
+            if (cutout && (ti.mipmapEnabled || ti.alphaSource != TextureImporterAlphaSource.FromInput || !ti.alphaIsTransparency))
+            {
+                ti.mipmapEnabled = false;
+                ti.alphaSource = TextureImporterAlphaSource.FromInput;
+                ti.alphaIsTransparency = true;
+                dirty = true;
+            }
+            if (dirty) AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+        }
+        var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        if (tex == null)
+            throw new InvalidOperationException("Missing exported texture " + path + "; run Tools/ExportStudioTrees/run-export.cjs");
+        return tex;
+    }
+
+    static Material StudioBarkMaterial(Dictionary<string, Material> cache, StudioProtoEntry sp)
+    {
+        float repX = sp.barkRepeat != null && sp.barkRepeat.Length > 0 ? sp.barkRepeat[0] : 1f;
+        float repY = sp.barkRepeat != null && sp.barkRepeat.Length > 1 ? sp.barkRepeat[1] : 1f;
+        float offX = sp.barkOffset != null && sp.barkOffset.Length > 0 ? sp.barkOffset[0] : 0f;
+        float offY = sp.barkOffset != null && sp.barkOffset.Length > 1 ? sp.barkOffset[1] : 0f;
+        string key = "studio_" + sp.barkType + "_" + repX + "_" + repY + "_" + offX + "_" + offY + "_" + sp.barkTint;
+        if (cache.TryGetValue(key, out var mat)) return mat;
+        var st = new Vector4(repX, repY, offX, offY);
+        var colorTex = StudioTreeTexture(sp.barkTex, false, false);
+        var normalTex = string.IsNullOrEmpty(sp.barkNormalTex) ? null : StudioTreeTexture(sp.barkNormalTex, false, true);
+        mat = StudioTreeKit.StudioBarkMaterial(key, ParseStudioHex(sp.barkTint), colorTex, st, normalTex, st);
+        cache[key] = mat;
+        return mat;
+    }
+
+    // The manifest's colours are bare six-digit hex (three's Color.getHexString()); ParseColor
+    // wants the '#' form.
+    static Color ParseStudioHex(string hex)
+    {
+        return ParseColor(hex != null && hex.Length == 6 ? "#" + hex : null);
     }
 
     // A leaf-cluster card: one quad under the crown node, turned and scaled in the crown's axes.
