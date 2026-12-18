@@ -22,6 +22,10 @@ if (-not (Test-Path -LiteralPath $buildDll -PathType Leaf)) { throw "Build outpu
 
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('Dgm-CourseStudio-installer-test-' + [Guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $tempRoot) { throw "Refusing to reuse an existing temporary path: $tempRoot" }
+# The course library lives beside the fixture, outside every fake game folder, so a test run never
+# touches this machine's library and every install under test writes its pointer into the fixture.
+$libraryRoot = Join-Path $tempRoot 'CourseLibrary'
+$env:DGM_COURSE_LIBRARY = $libraryRoot
 $packageRoot = Join-Path $tempRoot 'Package'
 $freshGameRoot = Join-Path $tempRoot 'FreshGame'
 $updateGameRoot = Join-Path $tempRoot 'UpdateGame'
@@ -69,7 +73,8 @@ try {
     & (Join-Path $packageRoot 'Install-CourseStudio.ps1') -GameRoot $freshGameRoot -AllowDraft
     $freshPluginRoot = Join-Path $freshGameRoot 'BepInEx\plugins\CustomCourseLoader'
     Assert-True ((Get-Hash (Join-Path $freshPluginRoot 'CustomCourseLoader.dll')) -eq (Get-Hash $buildDll)) 'fresh install did not copy the plugin DLL.'
-    Assert-True ((Get-Hash (Join-Path $freshPluginRoot 'Courses\SampleMeadowNine.json')) -eq (Get-Hash $sampleSource)) 'fresh install did not copy the sample course.'
+    Assert-True (Test-Path -LiteralPath (Join-Path $freshPluginRoot 'course-library.txt') -PathType Leaf) 'fresh install did not write the course library pointer.'
+    Assert-True ((Get-Hash (Join-Path $libraryRoot 'Courses\SampleMeadowNine.json')) -eq (Get-Hash $sampleSource)) 'fresh install did not place the sample course in the course library.'
     Assert-True (Test-Path -LiteralPath (Join-Path $freshPluginRoot 'CourseEditor\catalog.js') -PathType Leaf) 'fresh install did not create the generated-catalog placeholder.'
     Assert-True (Test-Path -LiteralPath (Join-Path $freshPluginRoot 'CourseEditor\assets\maps') -PathType Container) 'fresh install did not create the map-preview folder.'
     Assert-True (Test-Path -LiteralPath (Join-Path $freshPluginRoot 'Maps') -PathType Container) 'fresh install did not create the Maps folder.'
@@ -102,15 +107,33 @@ try {
     [IO.File]::WriteAllText($existingEditorIndex, '<html>old</html>')
     [IO.File]::WriteAllText($existingEditorCore, '/* old editor */')
 
-    $preservedPaths = @($existingSample, $existingCourse, $existingCard, $existingMap, $existingCatalog, $updateMapPreview, $personalBestPath)
-    $preserved = @($preservedPaths | ForEach-Object { Get-Hash $_ })
+    # Course and map content migrates to the library on the update; the editor catalog, the generated
+    # previews and the personal-best file stay where they are. Both locations must keep the bytes.
+    $inPlacePreserved = @($existingCatalog, $updateMapPreview, $personalBestPath)
+    $inPlaceHashes = @($inPlacePreserved | ForEach-Object { Get-Hash $_ })
+    # This phase gets its own library: the fresh install above already filled the first one, and a
+    # second library holding a different file of the same name is the conflict case the installer
+    # must not silently overwrite.
+    $updateLibrary = Join-Path $tempRoot 'UpdateLibrary'
+    $env:DGM_COURSE_LIBRARY = $updateLibrary
+    $movedPreserved = @(
+        @{ Source = $existingSample; Target = (Join-Path $updateLibrary 'Courses\SampleMeadowNine.json') },
+        @{ Source = $existingCourse; Target = (Join-Path $updateLibrary 'Courses\player-course.json') },
+        @{ Source = $existingCard; Target = (Join-Path $updateLibrary 'Courses\player-course-card.png') },
+        @{ Source = $existingMap; Target = (Join-Path $updateLibrary 'Maps\ExistingMap\scene.bundle') }
+    )
+    $movedHashes = @($movedPreserved | ForEach-Object { Get-Hash $_.Source })
     & (Join-Path $packageRoot 'Install-CourseStudio.ps1') -GameRoot $updateGameRoot -AllowDraft
 
     Assert-True ((Get-Hash $oldPlugin) -eq (Get-Hash $buildDll)) 'update did not replace the plugin DLL.'
     Assert-True ((Get-Hash $existingEditorIndex) -eq (Get-Hash (Join-Path $editorSource 'index.html'))) 'update did not refresh the editor page.'
     Assert-True ((Get-Hash $existingEditorCore) -eq (Get-Hash (Join-Path $editorSource 'app-core.js'))) 'update did not refresh the editor scripts.'
-    for ($i = 0; $i -lt $preservedPaths.Count; $i++) {
-        Assert-True ((Get-Hash $preservedPaths[$i]) -eq $preserved[$i]) "update changed player data: $($preservedPaths[$i])"
+    for ($i = 0; $i -lt $inPlacePreserved.Count; $i++) {
+        Assert-True ((Get-Hash $inPlacePreserved[$i]) -eq $inPlaceHashes[$i]) "update changed player data: $($inPlacePreserved[$i])"
+    }
+    for ($i = 0; $i -lt $movedPreserved.Count; $i++) {
+        Assert-True ((Get-Hash $movedPreserved[$i].Target) -eq $movedHashes[$i]) "update changed or lost player data migrated to the library: $($movedPreserved[$i].Source)"
+        Assert-True (-not (Test-Path -LiteralPath $movedPreserved[$i].Source)) "update left migrated player data behind in the plugin folder: $($movedPreserved[$i].Source)"
     }
 
     $releaseGameRoot = Join-Path $tempRoot 'BlockedDraftGame'
@@ -145,6 +168,8 @@ try {
         }
         $archiveDataHashes = @($archiveData | ForEach-Object { Get-Hash $_.Path })
 
+        $archiveLibrary = Join-Path $tempRoot 'ArchiveLibrary'
+        $env:DGM_COURSE_LIBRARY = $archiveLibrary
         $extractedManifest = Get-Content -LiteralPath (Join-Path $extractedPackageRoot 'package-manifest.json') -Raw | ConvertFrom-Json
         $extractedInstaller = Join-Path $extractedPackageRoot 'Install-CourseStudio.ps1'
         if ($extractedManifest.draft) {
@@ -157,9 +182,16 @@ try {
         $archiveInstalledDll = Join-Path $archivePluginRoot 'CustomCourseLoader.dll'
         $archivePackagedDll = Join-Path $extractedPackageRoot 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll'
         Assert-True ((Get-Hash $archiveInstalledDll) -eq (Get-Hash $archivePackagedDll)) 'the archive installer did not copy its packaged plugin DLL.'
-        Assert-True (Test-Path -LiteralPath (Join-Path $archivePluginRoot 'Courses\SampleMeadowNine.json') -PathType Leaf) 'the archive installer did not add the bundled sample course.'
+        Assert-True (Test-Path -LiteralPath (Join-Path $archiveLibrary 'Courses\SampleMeadowNine.json') -PathType Leaf) 'the archive installer did not place the bundled sample course in the course library.'
         for ($i = 0; $i -lt $archiveData.Count; $i++) {
-            Assert-True ((Get-Hash $archiveData[$i].Path) -eq $archiveDataHashes[$i]) "the archive installer changed existing player data: $($archiveData[$i].Path)"
+            $checkPath = $archiveData[$i].Path
+            $archiveRelative = $archiveData[$i].Path.Substring($archivePluginRoot.Length + 1)
+            $archiveTop = $archiveRelative.Split([char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar), [StringSplitOptions]::RemoveEmptyEntries)[0]
+            if ($archiveTop -ieq 'Courses' -or $archiveTop -ieq 'Maps') {
+                $checkPath = Join-Path $archiveLibrary $archiveRelative
+                Assert-True (-not (Test-Path -LiteralPath $archiveData[$i].Path)) "the archive installer left migrated player data behind in the plugin folder: $($archiveData[$i].Path)"
+            }
+            Assert-True ((Get-Hash $checkPath) -eq $archiveDataHashes[$i]) "the archive installer changed existing player data: $($archiveData[$i].Path)"
         }
 
         # The one-click bootstrap launches setup with Windows PowerShell -File.

@@ -14,7 +14,15 @@ Setup installs the loader and editor, uses an existing BepInEx installation wher
 
 The release ZIP is an alternative for manual or advanced use. Extract it outside the game folder and run `Setup-CourseStudio.cmd`; this uses the same setup. The lower-level `Install-CourseStudio.ps1` requires BepInEx 6 IL2CPP to be installed already. The release does not contain the game, BepInEx, or imported map bundles. See the [supported environment](SUPPORTED_ENVIRONMENT.md) for tested versions and limits.
 
-**Using TechDiscMod too:** either mod can be installed first, with either setup, and either one works on its own. Both load through one mod loader: whichever setup runs first brings it, and the setup that runs second finds it and adds only its own plugin - it writes no second BepInEx and no second startup file. The **Disc Golf Masters Mod Manager** shortcut (on the Desktop and in Start Menu → Programs → Disc Golf Masters) opens one window listing every mod installed on this loader: switch either mod off and back on, uninstall either one, or take every mod out so the game starts with no mods at all. Uninstalling Course Studio leaves TechDiscMod installed and loading, and the loader itself goes only with the last mod on it. Your `Courses`, `Maps`, previews and personal-best data are never deleted by an uninstall. Setup prints the active plugin folder; all `Courses` and `Maps` paths in this guide refer to that folder. Existing data in a previous inactive installation is preserved and must be imported/copied into the active folder. Nothing is installed separately for the loader - installing a mod is the whole install.
+**Using TechDiscMod too:** either mod can be installed first, with either setup, and either one works on its own. Both load through one mod loader: whichever setup runs first brings it, and the setup that runs second finds it and adds only its own plugin - it writes no second BepInEx and no second startup file. The **Disc Golf Masters Mod Manager** shortcut (on the Desktop and in Start Menu → Programs → Disc Golf Masters) opens one window listing every mod installed on this loader: switch either mod off and back on, uninstall either one, or take every mod out so the game starts with no mods at all. Uninstalling Course Studio leaves TechDiscMod installed and loading, and the loader itself goes only with the last mod on it. Your `Courses`, `Maps`, previews and personal-best data are never deleted by an uninstall. Setup prints the active plugin folder; all `Courses` and `Maps` paths in this guide refer to the course library described below. Existing data in a previous inactive installation is preserved and must be imported/copied into the active folder. Nothing is installed separately for the loader - installing a mod is the whole install.
+
+### Where your custom courses and maps live
+
+Course Studio keeps player content - the course JSON and card images under `Courses`, and the imported map bundles under `Maps` - in a **course library** folder of its own, outside the game folder and outside the mod folder. Setup creates it (`C:\Games\DiscGolfMasters_Courses`, or `Documents\Disc Golf Masters Courses` when `C:\Games` is not available) and names it in a `course-library.txt` file beside the plugin dll; the game and the editor both read the courses and maps from there.
+
+- To keep your library somewhere else, edit that one line - an absolute path - and restart the game.
+- With no `course-library.txt` present, content stays in the plugin folder beside the dll, exactly as older installs behave.
+- Course files found in the plugin folder (an older install, or a package installed by an older package script) are moved into the library by the next Setup run. Byte-identical duplicates are cleaned up; a conflicting file is left in place and reported. Uninstall never deletes library content.
 
 ## 2. Install a separate course or map package
 
@@ -27,11 +35,13 @@ First install Course Studio as above. A Course Studio course package is a ZIP co
    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-CourseModPackage.ps1 -GameRoot 'C:\Games\Disc Golf Masters'
    ~~~
 
+   When Course Studio loads through a shared mod loader whose plugin folder lives outside the game folder, pass `-PluginRoot <that plugin folder>` instead of `-GameRoot`. With a course library configured (see above), the package's courses and maps are installed into the library, outside the game and mod folders; without one, into the plugin folder.
+
 3. Read the output for errors. Start the game and choose the course in the **offline course selector**. If Course Studio was already open, select **Installed maps → Scan maps** to refresh its list.
 
 The package installer verifies the package, paths and hashes. It refuses existing files by default; `-Overwrite` explicitly permits replacement, subject to shared-file checks. Back up your courses and maps first if replacing anything. Read the package README for its required loader version and any additional instructions. A layout-only package may require the recipient to obtain and convert the source map separately; follow its README and ensure the bundle paths match.
 
-To install files manually, the plugin folder is `<game folder>\BepInEx\plugins\CustomCourseLoader`. Put the course JSON and referenced card/preview images directly in its `Courses` folder. Put scene and dependency bundles at the exact relative paths given in the JSON's `mapScene`, normally under `Maps`. Preserve all folder names; merely placing the original source ZIP in `Maps` does not convert it. Restart the game.
+To install files manually, put them in the course library's `Courses` and `Maps` folders (or the plugin folder's, when no library is configured): the course JSON and referenced card/preview images directly in `Courses`, and scene and dependency bundles at the exact relative paths given in the JSON's `mapScene`, normally under `Maps`. Preserve all folder names; merely placing the original source ZIP in `Maps` does not convert it. Restart the game.
 
 ## 3. Open the editor and make a course
 

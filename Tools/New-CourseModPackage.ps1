@@ -177,13 +177,19 @@ Disc Golf Masters course package **$($course.id) $PackageVersion**.
 Required Course Studio version: $requiredLoaderVersion.
 Author: $Author
 
-Close Disc Golf Masters and extract this archive. Install Course Studio $requiredLoaderVersion or newer first. In PowerShell, run:
+Close Disc Golf Masters and extract this archive. Install Course Studio $requiredLoaderVersion or newer first. In PowerShell, from the extracted folder, run:
 
 ~~~powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-CourseModPackage.ps1 -GameRoot 'C:\Games\Disc Golf Masters'
 ~~~
 
-Back up custom course data before replacing an existing layout. Existing files are kept unless `-Overwrite` is passed.
+or, when Course Studio loads through a shared mod loader whose plugin folder lives outside the game folder:
+
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-CourseModPackage.ps1 -PluginRoot 'C:\Games\DiscGolfMasters_TechDiscMod\BepInEx\plugins\CustomCourseLoader'
+~~~
+
+When Course Studio's course library is configured (a course-library.txt beside the plugin), the course and map files are installed into that library folder, outside the game and mod folders; without a library they install into the plugin folder. Back up custom course data before replacing an existing layout. Existing files are kept unless `-Overwrite` is passed.
 
 Imported map bundles are included only when the package author has recorded a redistribution permission/source reference in the manifest. That reference is an author-provided record, not a legal determination by Course Studio.
 "@

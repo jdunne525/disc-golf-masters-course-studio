@@ -1,8 +1,8 @@
 # Course JSON format
 
-Course definitions are UTF-8 JSON files stored in `BepInEx/plugins/CustomCourseLoader/Courses`. The loader accepts `schemaVersion` 1 and 2; Course Studio exports version 2. A course needs an ID, name, base course, and one to eighteen holes.
+Course definitions are UTF-8 JSON files stored in the `Courses` folder of the player's course library, the folder named by `course-library.txt` beside the plugin dll (see the [player guide](PLAYER_GUIDE.md#where-your-custom-courses-and-maps-live)); with no library pointer they are `BepInEx/plugins/CustomCourseLoader/Courses`, as before the library existed. The loader accepts `schemaVersion` 1 and 2; Course Studio exports version 2. A course needs an ID, name, base course, and one to eighteen holes.
 
-That path is relative to the **active BepInEx installation**, which can live outside the game folder when shared with TechDiscMod. Setup prints the active plugin folder. Version 0.5.118 restores Solo card registration on DGM EA 1.8 without changing course JSON; optional built-in preview/catalog failures no longer stop registration. For example, the minimal course below still appears as a separate Solo card without an authored card image.
+That path is relative to the **course library** when one is configured, and to the **active BepInEx installation** otherwise, which can live outside the game folder when shared with TechDiscMod. Setup prints the content root it resolved. Version 0.5.118 restores Solo card registration on DGM EA 1.8 without changing course JSON; optional built-in preview/catalog failures no longer stop registration. For example, the minimal course below still appears as a separate Solo card without an authored card image.
 
 ## Minimal course
 

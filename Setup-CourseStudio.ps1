@@ -26,6 +26,8 @@ param(
     [string]$Setup = '',
     [string[]]$ShortcutDir = @(),
     [switch]$NoDesktopShortcut,
+    # The course library folder; empty leaves the installer to use the pointer file or its default.
+    [string]$CourseLibrary = '',
     [switch]$AllowDraft,
     [switch]$NoShortcut,
     [string]$BepInExArchive,
@@ -320,7 +322,9 @@ try {
     if (Test-Path -LiteralPath $packageManifest -PathType Leaf) {
         $studioVersion = [string]((Get-Content -LiteralPath $packageManifest -Raw | ConvertFrom-Json).pluginVersion)
     }
-    & (Join-Path $PackageRoot 'Install-CourseStudio.ps1') -GameRoot $GameRoot -BepInExRoot $bepInExRoot -AllowDraft:$AllowDraft
+    $installArgs = @{ GameRoot = $GameRoot; BepInExRoot = $bepInExRoot; AllowDraft = $AllowDraft }
+    if (-not [string]::IsNullOrWhiteSpace($CourseLibrary)) { $installArgs.CourseLibrary = $CourseLibrary }
+    & (Join-Path $PackageRoot 'Install-CourseStudio.ps1') @installArgs
     # This setup put BepInEx into the game folder itself, so this folder is now a loader. The mod
     # loader owns those two game-folder files, and the ini it writes says enabled = true and
     # ignore_disable_switch = true - a DOORSTOP_DISABLE inherited from Steam would otherwise start

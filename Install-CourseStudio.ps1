@@ -5,6 +5,10 @@ param(
 
     [string]$BepInExRoot,
 
+    # The course library folder, overriding the pointer file and the default. The setup program and
+    # the test fixtures pass it; a normal install leaves it empty and uses the pointer or the default.
+    [string]$CourseLibrary = '',
+
     [switch]$AllowDraft
 )
 
@@ -179,6 +183,61 @@ if (-not (Test-Path -LiteralPath $destinationSampleCourse -PathType Leaf)) {
     Copy-Item -LiteralPath $sourceSampleCourse -Destination $destinationSampleCourse
 }
 
+# --- the course library -----------------------------------------------------------
+# Player content - course JSON and card images, imported map bundles - lives outside the game and
+# mod folders, in a library folder named by a course-library.txt pointer beside the plugin dll. The
+# setup creates the library when the pointer is new and moves content that accumulated in the plugin
+# folder (older installs, or packages installed by an older package script) into it, so the plugin
+# folder holds program files and the library is the single source of truth for content.
+$libraryPointer = Resolve-ChildPath $destinationPluginRoot 'course-library.txt' 'Course library pointer'
+$libraryRoot = $null
+if (-not [string]::IsNullOrWhiteSpace($CourseLibrary)) {
+    $libraryRoot = [IO.Path]::GetFullPath($CourseLibrary)
+} elseif (-not [string]::IsNullOrWhiteSpace($env:DGM_COURSE_LIBRARY)) {
+    $libraryRoot = [IO.Path]::GetFullPath($env:DGM_COURSE_LIBRARY)
+}
+if ($libraryRoot) {
+    Set-Content -LiteralPath $libraryPointer -Value $libraryRoot -Encoding ASCII
+    Write-Host "Course library: $libraryRoot (named by course-library.txt beside the plugin)."
+} elseif (Test-Path -LiteralPath $libraryPointer -PathType Leaf) {
+    $libraryRoot = (Get-Content -LiteralPath $libraryPointer -TotalCount 1).Trim()
+    if (-not [IO.Path]::IsPathRooted($libraryRoot)) {
+        throw "The course library pointer does not name an absolute folder: $libraryPointer"
+    }
+    Write-Host "Course library: $libraryRoot (from course-library.txt beside the plugin)."
+} else {
+    $libraryRoot = if (Test-Path -LiteralPath 'C:\Games' -PathType Container) {
+        'C:\Games\DiscGolfMasters_Courses'
+    } else {
+        Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Disc Golf Masters Courses'
+    }
+    Set-Content -LiteralPath $libraryPointer -Value $libraryRoot -Encoding ASCII
+    Write-Host "Course library: $libraryRoot (named by course-library.txt beside the plugin)."
+}
+Assert-NoReparsePoints ([IO.Path]::GetPathRoot($libraryRoot)) (Join-Path $libraryRoot 'Courses')
+Assert-NoReparsePoints ([IO.Path]::GetPathRoot($libraryRoot)) (Join-Path $libraryRoot 'Maps')
+New-Item -ItemType Directory -Force -Path (Join-Path $libraryRoot 'Courses'), (Join-Path $libraryRoot 'Maps') | Out-Null
+
+foreach ($contentFolder in @('Courses', 'Maps')) {
+    $sourceFolder = Join-Path $destinationPluginRoot $contentFolder
+    if (-not (Test-Path -LiteralPath $sourceFolder -PathType Container)) { continue }
+    foreach ($contentFile in (Get-ChildItem -LiteralPath $sourceFolder -File -Recurse)) {
+        $contentRelative = Get-RelativePathUnderRoot $sourceFolder $contentFile.FullName 'Course content'
+        $libraryTarget = Join-Path $libraryRoot (Join-Path $contentFolder $contentRelative)
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $libraryTarget) | Out-Null
+        if (-not (Test-Path -LiteralPath $libraryTarget)) {
+            Move-Item -LiteralPath $contentFile.FullName -Destination $libraryTarget
+            Write-Host "  moved content to the library: $contentFolder\$contentRelative"
+        } elseif ((Get-FileHash -LiteralPath $contentFile.FullName -Algorithm SHA256).Hash -eq
+                  (Get-FileHash -LiteralPath $libraryTarget -Algorithm SHA256).Hash) {
+            # The library already holds the exact same bytes; the plugin-side copy is a duplicate.
+            Remove-Item -LiteralPath $contentFile.FullName
+        } else {
+            Write-Warning "Course content stayed in the plugin folder because the library holds a different '$contentFolder\$contentRelative': $($contentFile.FullName)"
+        }
+    }
+}
+
 # The shared mod loader keeps the record of which files belong to which mod. Register with it when
 # this game folder has a loader, so uninstalling Course Studio later removes only these files and
 # leaves the loader, the other mod, and everything under Courses\ and Maps\ alone.
@@ -196,7 +255,7 @@ if (Test-Path -LiteralPath $loaderModule -PathType Leaf) {
         $installedDll = Resolve-ChildPath $destinationPluginRoot 'CustomCourseLoader.dll' 'Installed plugin DLL'
         Register-DgmMod -GameDir $gameRootFull -LoaderRoot $loaderRoot -ModId 'coursestudio' -Name 'Course Studio' `
             -Version ([string]$manifest.pluginVersion) -PluginPath $installedDll -Files @($installedDll) `
-            -Keep @($destinationCoursesRoot, $destinationMapsRoot, $destinationEditorRoot) `
+            -Keep @((Join-Path $libraryRoot 'Courses'), (Join-Path $libraryRoot 'Maps'), $destinationCoursesRoot, $destinationMapsRoot, $destinationEditorRoot) `
             -Installer 'Install-CourseStudio.ps1' -RecordFile (Join-Path $packageRoot 'game-root.txt') | ForEach-Object {
                 Write-Host "  registered $($_.Mod['id']) v$($_.Mod['version'])"
                 Write-Host "  $($_.Write['Action']) $($_.Write['Path'])"

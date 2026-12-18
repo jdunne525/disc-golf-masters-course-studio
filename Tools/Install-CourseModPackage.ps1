@@ -1,8 +1,14 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)][string]$GameRoot,
+    [string]$GameRoot = '',
+    # The plugin folder directly, for installs that do not live under a game folder's BepInEx (a
+    # shared mod loader's plugin folder, for instance). Exactly one of -GameRoot and -PluginRoot.
+    [string]$PluginRoot = '',
     [switch]$Overwrite
 )
+if ([string]::IsNullOrWhiteSpace($GameRoot) -eq [string]::IsNullOrWhiteSpace($PluginRoot)) {
+    throw 'Pass exactly one of -GameRoot <game folder> or -PluginRoot <Course Studio plugin folder>.'
+}
 
 $ErrorActionPreference = 'Stop'
 $packageRoot = [IO.Path]::GetFullPath($PSScriptRoot)
@@ -11,8 +17,21 @@ $packageRoot = [IO.Path]::GetFullPath($PSScriptRoot)
 $hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 if ($hashShim) { . $hashShim }
-$gameRootFull = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $GameRoot).Path).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
-$pluginRoot = [IO.Path]::GetFullPath((Join-Path $gameRootFull 'BepInEx\plugins\CustomCourseLoader')).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+if (-not [string]::IsNullOrWhiteSpace($GameRoot)) {
+    $gameRootFull = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $GameRoot).Path).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    $pluginRoot = [IO.Path]::GetFullPath((Join-Path $gameRootFull 'BepInEx\plugins\CustomCourseLoader')).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+} else {
+    $pluginRoot = [IO.Path]::GetFullPath($PluginRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+}
+# The content root mirrors the plugin's course-library.txt pointer: when it names an absolute folder
+# the package's Courses and Maps go to that library, outside the game and mod folders; without it the
+# plugin folder holds its own content, as before the library existed.
+$contentRoot = $pluginRoot
+$libraryPointer = Join-Path $pluginRoot 'course-library.txt'
+if (Test-Path -LiteralPath $libraryPointer -PathType Leaf) {
+    $pointerLine = (Get-Content -LiteralPath $libraryPointer -TotalCount 1) | ForEach-Object { $_.Trim() }
+    if ($pointerLine -and [IO.Path]::IsPathRooted($pointerLine)) { $contentRoot = [IO.Path]::GetFullPath($pointerLine) }
+}
 $manifestPath = Join-Path $packageRoot 'manifest.json'
 $payloadRoot = Join-Path $packageRoot 'Payload'
 if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf) -or -not (Test-Path -LiteralPath $payloadRoot -PathType Container)) {
@@ -21,18 +40,20 @@ if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf) -or -not (Test-Pa
 if (-not (Test-Path -LiteralPath $pluginRoot -PathType Container)) {
     throw 'Course Studio is not installed in this game folder. Install Course Studio before installing a course package.'
 }
-foreach ($managedRoot in @(
-    (Join-Path $gameRootFull 'BepInEx'),
-    (Join-Path $gameRootFull 'BepInEx\plugins'),
-    $pluginRoot
-)) {
+$managedRoots = @($pluginRoot, $contentRoot)
+if (-not [string]::IsNullOrWhiteSpace($GameRoot)) {
+    $managedRoots = @((Join-Path $gameRootFull 'BepInEx'), (Join-Path $gameRootFull 'BepInEx\plugins')) + $managedRoots
+}
+foreach ($managedRoot in $managedRoots) {
     if ((Test-Path -LiteralPath $managedRoot) -and ((Get-Item -LiteralPath $managedRoot -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw "Refusing to install through a linked game-data directory: $managedRoot"
     }
 }
-foreach ($dependency in @('BepInEx\core\BepInEx.Core.dll', 'BepInEx\core\BepInEx.Unity.IL2CPP.dll')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $gameRootFull $dependency) -PathType Leaf)) {
-        throw "BepInEx 6 IL2CPP is missing from the game folder: $dependency"
+if (-not [string]::IsNullOrWhiteSpace($GameRoot)) {
+    foreach ($dependency in @('BepInEx\core\BepInEx.Core.dll', 'BepInEx\core\BepInEx.Unity.IL2CPP.dll')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $gameRootFull $dependency) -PathType Leaf)) {
+            throw "BepInEx 6 IL2CPP is missing from the game folder: $dependency"
+        }
     }
 }
 if (@(Get-Process -Name 'Disc Golf Masters' -ErrorAction SilentlyContinue).Count -gt 0) {
@@ -132,7 +153,7 @@ try {
         }
     }
 
-    $existingCourseFiles = Get-ChildItem -LiteralPath (Join-Path $pluginRoot 'Courses') -Filter '*.json' -File -ErrorAction SilentlyContinue
+    $existingCourseFiles = Get-ChildItem -LiteralPath (Join-Path $contentRoot 'Courses') -Filter '*.json' -File -ErrorAction SilentlyContinue
     $otherCourseReferences = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($existingCourseFile in $existingCourseFiles) {
         if ([string]::Equals($existingCourseFile.Name, [IO.Path]::GetFileName($courseJsonPaths[0]), [StringComparison]::OrdinalIgnoreCase)) { continue }
@@ -157,9 +178,9 @@ try {
 
     $targets = [System.Collections.Generic.List[object]]::new()
     foreach ($relative in ($manifestFiles.Keys | Sort-Object)) {
-        $target = [IO.Path]::GetFullPath((Join-Path $pluginRoot ($relative.Replace('/', [IO.Path]::DirectorySeparatorChar))))
-        $pluginPrefix = $pluginRoot + [IO.Path]::DirectorySeparatorChar
-        if (-not $target.StartsWith($pluginPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "Install path escapes the plugin folder: $relative" }
+        $target = [IO.Path]::GetFullPath((Join-Path $contentRoot ($relative.Replace('/', [IO.Path]::DirectorySeparatorChar))))
+        $contentPrefix = $contentRoot + [IO.Path]::DirectorySeparatorChar
+        if (-not $target.StartsWith($contentPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "Install path escapes the content folder: $relative" }
         if ((Test-Path -LiteralPath $target) -and -not $Overwrite) { throw "File already exists; nothing was installed: $target (pass -Overwrite to replace package files)." }
         if ((Test-Path -LiteralPath $target) -and $Overwrite -and $otherCourseReferences.Contains($relative)) {
             $existingHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
@@ -172,8 +193,8 @@ try {
     }
 
     foreach ($targetInfo in $targets) {
-        $current = $pluginRoot
-        $relativeTarget = $targetInfo.Target.Substring($pluginRoot.Length).TrimStart([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+        $current = $contentRoot
+        $relativeTarget = $targetInfo.Target.Substring($contentRoot.Length).TrimStart([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
         foreach ($part in $relativeTarget.Split([char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar), [StringSplitOptions]::RemoveEmptyEntries)) {
             $current = Join-Path $current $part
             if (Test-Path -LiteralPath $current) {
@@ -196,7 +217,7 @@ try {
         $installedTargets.Add($targetInfo.Target)
         Copy-Item -LiteralPath $targetInfo.Staged -Destination $targetInfo.Target -Force
     }
-    Write-Host "Installed '$($manifest.name)' ($($manifest.id) $($manifest.version)) into $pluginRoot."
+    Write-Host "Installed '$($manifest.name)' ($($manifest.id) $($manifest.version)) into $contentRoot."
     Write-Host "Required Course Studio version: $($manifest.minimumCourseStudioVersion). Imported map files included: $($manifest.importedMap)."
 }
 catch {

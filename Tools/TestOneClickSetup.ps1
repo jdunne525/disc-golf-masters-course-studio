@@ -19,6 +19,8 @@ if ($archiveShim) { . $archiveShim }
 $root = Join-Path ([IO.Path]::GetTempPath()) ('DgmOneClickTest-' + [Guid]::NewGuid().ToString('N'))
 $game = Join-Path $root 'Game'
 $package = Join-Path $root 'Package'
+# The course library lives beside the fixture so the fixture run never touches the machine's library.
+$env:DGM_COURSE_LIBRARY = Join-Path $root 'CourseLibrary'
 function Assert-Test([bool]$condition, [string]$message) { if (-not $condition) { throw "One-click setup test failed: $message" } }
 try {
     New-Item -ItemType Directory -Path $game -Force | Out-Null
@@ -49,8 +51,14 @@ try {
     $oldConfig = (Get-FileHash -LiteralPath $doorstop).Hash
     $oldCore = (Get-FileHash -LiteralPath (Join-Path $game 'BepInEx\core\BepInEx.Core.dll')).Hash
     & $setup -GameRoot $game -PackageRoot $package -AllowDraft -NoShortcut
-    Assert-Test ((Get-Content -LiteralPath $course -Raw) -eq 'preserve-course') 'player course was changed'
-    Assert-Test ((Get-Content -LiteralPath $map -Raw) -eq 'preserve-map') 'player map was changed'
+    # The update moved the plugin folder's course and map content into the course library; the bytes
+    # must survive the move, and the plugin folder must not keep a second copy.
+    $libraryCourse = Join-Path $env:DGM_COURSE_LIBRARY 'Courses\player-course.json'
+    $libraryMap = Join-Path $env:DGM_COURSE_LIBRARY 'Maps\keep\scene.bundle'
+    Assert-Test ((Get-Content -LiteralPath $libraryCourse -Raw) -eq 'preserve-course') 'player course was changed or lost in the move to the course library'
+    Assert-Test ((Get-Content -LiteralPath $libraryMap -Raw) -eq 'preserve-map') 'player map was changed or lost in the move to the course library'
+    Assert-Test (-not (Test-Path -LiteralPath $course)) 'player course was left behind in the plugin folder after the move to the course library'
+    Assert-Test (-not (Test-Path -LiteralPath $map)) 'player map was left behind in the plugin folder after the move to the course library'
     Assert-Test ((Get-FileHash -LiteralPath (Join-Path $game 'BepInEx\core\BepInEx.Core.dll')).Hash -eq $oldCore) 'existing BepInEx was changed'
     Assert-Test ((Get-FileHash -LiteralPath $doorstop).Hash -eq $oldConfig) 'existing Doorstop configuration was changed'
     Assert-Test ((Get-Content -LiteralPath $otherPlugin -Raw) -eq 'preserve-other-plugin') 'other plugin was changed'
@@ -94,13 +102,21 @@ try {
     $externalConfig = "# TechDiscInput doorstop config`r`n[General]`r`nenabled = true`r`ntarget_assembly=$externalTarget`r`n[Il2Cpp]`r`ncoreclr_path=$externalDeploy\dotnet\coreclr.dll`r`ncorlib_dir=$externalDeploy\dotnet`r`n"
     [IO.File]::WriteAllText((Join-Path $externalGame 'doorstop_config.ini'), $externalConfig)
     $externalCoreHash = (Get-FileHash -LiteralPath $externalTarget).Hash
+    # This phase gets its own library, and an existing course in the external plugin folder: the
+    # install must move that content into the library instead of leaving it behind the active host.
+    $externalLibrary = Join-Path $root 'ExternalLibrary'
+    $env:DGM_COURSE_LIBRARY = $externalLibrary
+    $externalCourseDir = Join-Path $externalBep 'plugins\CustomCourseLoader\Courses'
+    New-Item -ItemType Directory -Force -Path $externalCourseDir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $externalCourseDir 'player-course.json'), 'preserve-course')
     & $setup -GameRoot $externalGame -PackageRoot $package -AllowDraft -NoShortcut
     Assert-Test (Test-Path -LiteralPath (Join-Path $externalBep 'plugins\CustomCourseLoader\CustomCourseLoader.dll')) 'external active host did not receive Course Studio'
     Assert-Test (-not (Test-Path -LiteralPath (Join-Path $externalGame 'BepInEx'))) 'a second inactive BepInEx was created in the game'
     Assert-Test ((Get-Content -LiteralPath (Join-Path $externalGame 'doorstop_config.ini') -Raw) -eq $externalConfig) 'TechDiscMod configuration was changed'
     Assert-Test ((Get-FileHash -LiteralPath $externalTarget).Hash -eq $externalCoreHash) 'external core was changed'
     Assert-Test ((Get-Content -LiteralPath (Join-Path $externalBep 'plugins\OtherMod\OtherMod.dll') -Raw) -eq 'preserve-other-plugin') 'external other plugin was changed'
-    Assert-Test ((Get-Content -LiteralPath (Join-Path $externalBep 'plugins\CustomCourseLoader\Courses\player-course.json') -Raw) -eq 'preserve-course') 'external course was changed'
+    Assert-Test ((Get-Content -LiteralPath (Join-Path $externalLibrary 'Courses\player-course.json') -Raw) -eq 'preserve-course') 'external course was changed or lost in the move to the course library'
+    Assert-Test (-not (Test-Path -LiteralPath (Join-Path $externalCourseDir 'player-course.json'))) 'external course was left behind in the plugin folder after the move to the course library'
 
     foreach ($case in @('ForeignTarget', 'Disabled', 'DuplicateTarget', 'ForeignTargetWithCore', 'MissingHook')) {
         $conflictGame = Join-Path $root $case

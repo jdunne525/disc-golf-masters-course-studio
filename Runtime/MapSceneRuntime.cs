@@ -325,13 +325,13 @@ internal static class MapSceneRuntime
 
     private static string ResolvePackagePath(string relativePath)
     {
-        var root = Path.GetFullPath(Path.Combine(Paths.PluginPath, "CustomCourseLoader"));
+        var root = ContentRoots.LibraryFolder;
         var candidate = Path.GetFullPath(Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar)));
         var rootWithSeparator = root.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
             ? root
             : root + Path.DirectorySeparatorChar;
         if (!candidate.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Map package path escapes the CustomCourseLoader folder.");
+            throw new InvalidDataException("Map package path escapes the Course Studio content folder.");
         return candidate;
     }
 

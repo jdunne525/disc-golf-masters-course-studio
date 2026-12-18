@@ -23,7 +23,8 @@ public sealed class Plugin : BasePlugin
         LogSource = Log;
         PersonalBests = new CustomPersonalBests(Path.Combine(Paths.ConfigPath, "CustomCourseLoader.personal-bests.json"), message => LogSource.LogWarning(message));
         Log.LogInfo("Initializing the custom course loader.");
-        var courseFolder = Path.Combine(Paths.PluginPath, "CustomCourseLoader", "Courses");
+        var courseFolder = ContentRoots.CoursesFolder;
+        Log.LogInfo($"Course content root: {ContentRoots.LibraryFolder}{(ContentRoots.UsesLibraryPointer ? " (course-library.txt)" : " (plugin folder)")}.");
         Registry = new CourseRegistry(courseFolder, LogSource);
         Registry.LoadDefinitions();
         Log.LogInfo($"Parsed {Registry.Definitions.Count} custom course definition(s).");

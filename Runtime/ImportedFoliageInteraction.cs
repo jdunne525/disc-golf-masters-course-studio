@@ -119,7 +119,7 @@ internal static class ImportedFoliageInteraction
     {
         try
         {
-            var path = System.IO.Path.Combine(BepInEx.Paths.PluginPath, "CustomCourseLoader", "Maps", "thunder-hollow-map", "trees-manifest.json");
+            var path = System.IO.Path.Combine(ContentRoots.MapsFolder, "thunder-hollow-map", "trees-manifest.json");
             if (!System.IO.File.Exists(path))
             {
                 Plugin.LogSource.LogWarning($"Imported foliage interaction: no tree manifest at '{path}'.");

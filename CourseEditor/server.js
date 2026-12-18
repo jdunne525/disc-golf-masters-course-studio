@@ -15,8 +15,17 @@ if (configuredPluginRoot && (!fs.existsSync(pluginRoot) || !fs.statSync(pluginRo
   throw new Error("DGM_COURSE_EDITOR_PLUGIN_DIR must point to an existing plugin data folder.");
 }
 const pluginEditorRoot = path.resolve(pluginRoot, "CourseEditor");
-const courseFiles = path.resolve(pluginRoot, "Courses");
-const mapsRoot = path.resolve(pluginRoot, "Maps");
+// The content root mirrors the plugin's course-library.txt pointer: when it names an absolute
+// folder the player's courses and maps live there, outside the game and mod folders; without it the
+// plugin folder holds its own content, as every install made before the library existed does.
+const libraryPointer = path.resolve(pluginRoot, "course-library.txt");
+let contentRoot = pluginRoot;
+if (fs.existsSync(libraryPointer)) {
+  const pointerLine = fs.readFileSync(libraryPointer, "utf8").split("\n")[0].trim();
+  if (pointerLine && path.isAbsolute(pointerLine)) contentRoot = path.resolve(pointerLine);
+}
+const courseFiles = path.resolve(contentRoot, "Courses");
+const mapsRoot = path.resolve(contentRoot, "Maps");
 const port = Number(process.env.DGM_COURSE_EDITOR_PORT) || 4170;
 const readOnly = process.env.DGM_COURSE_EDITOR_READ_ONLY === "1";
 const contentTypes = {
@@ -57,8 +66,8 @@ const server = http.createServer(function (request, response) {
       return;
     }
 
-    const destination = path.resolve(pluginRoot, relative);
-    if (destination !== pluginRoot && !destination.startsWith(pluginRoot + path.sep)) {
+    const destination = path.resolve(contentRoot, relative);
+    if (destination !== contentRoot && !destination.startsWith(contentRoot + path.sep)) {
       response.writeHead(403).end("Forbidden");
       return;
     }
@@ -108,7 +117,7 @@ const server = http.createServer(function (request, response) {
           .end(JSON.stringify({ error: "The map deletion request must contain valid JSON." }));
         return;
       }
-      deleteInstalledMap({ pluginRoot: pluginRoot, courseFiles: courseFiles, mapsRoot: mapsRoot, editorRoot: pluginEditorRoot }, selection)
+      deleteInstalledMap({ pluginRoot: contentRoot, courseFiles: courseFiles, mapsRoot: mapsRoot, editorRoot: pluginEditorRoot }, selection)
         .then(function (result) {
           response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
           response.end(JSON.stringify(result));
@@ -178,7 +187,7 @@ const server = http.createServer(function (request, response) {
   }
 
   if (request.method === "GET" && pathname === "/api/maps") {
-    listInstalledMaps({ pluginRoot: pluginRoot, courseFiles: courseFiles, mapsRoot: mapsRoot, editorRoot: pluginEditorRoot }).then(function (maps) {
+    listInstalledMaps({ pluginRoot: contentRoot, courseFiles: courseFiles, mapsRoot: mapsRoot, editorRoot: pluginEditorRoot }).then(function (maps) {
       response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
       response.end(JSON.stringify(maps));
     }).catch(function (error) {
