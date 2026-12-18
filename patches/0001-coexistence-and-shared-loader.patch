@@ -1,7 +1,7 @@
 From 1ee6b82957b0ea824962736232ae8daec92cbce1 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 14:49:42 -0600
-Subject: [PATCH 01/75] Take the plugin out of the game's disc and throw
+Subject: [PATCH 01/78] Take the plugin out of the game's disc and throw
  lifecycle, and build against this build's interop
 
 Both mods loaded through one BepInEx and a thrown disc never landed: ImportedMapWaterCheckPatch was
@@ -2387,7 +2387,7 @@ index 0000000..97676bd
 From af08137dbdc70ce1e89580b62ccf902a7b114265 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 14:50:22 -0600
-Subject: [PATCH 02/75] Load through the shared Disc Golf Masters mod loader,
+Subject: [PATCH 02/78] Load through the shared Disc Golf Masters mod loader,
  and register what is installed on it
 
 The loader is its own repo (DiscGolfMasters_ModLoader) and owns the game folder's doorstop_config.ini
@@ -4842,7 +4842,7 @@ index 0000000..16598ca
 From 3db37856bfbc2f64926c781d07024aa196c4d96e Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 15:30:52 -0600
-Subject: [PATCH 03/75] Re-pin the loader copy: its plugin dlls now carry a
+Subject: [PATCH 03/78] Re-pin the loader copy: its plugin dlls now carry a
  name and a version
 
 Tools\Loader.ps1 prints the plugin dlls on the loader with $_.Name and $_.Version, and the pinned
@@ -4975,7 +4975,7 @@ index 16598ca..c2396fb 100644
 From 0121b36fea51715f86ea051d863bd230218a42d6 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 23:37:53 -0600
-Subject: [PATCH 04/75] Register an imported course whose layout list arrives
+Subject: [PATCH 04/78] Register an imported course whose layout list arrives
  while the selector is set up
 
 The offline selector holds a loading gate: Awake opens it, the list's height has to
@@ -5063,7 +5063,7 @@ index 8580b9c..dfa4c9c 100644
 From 9d68ac7242a29c9f4cc3f2e64af799c9f4dc73ed Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 00:08:53 -0600
-Subject: [PATCH 05/75] X0.(main).31 Hash the built plugin with the algorithm
+Subject: [PATCH 05/78] X0.(main).31 Hash the built plugin with the algorithm
  type's own Create
 
 build.ps1 carries a Get-FileHash shim for a Windows PowerShell without Get-FileHash,
@@ -5105,7 +5105,7 @@ index 17012a6..76e9073 100644
 From d9481e5970588795d81de2450a0573027d0b26ba Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 00:09:40 -0600
-Subject: [PATCH 06/75] X0.(main).32 Re-pin the loader copy, and say what a
+Subject: [PATCH 06/78] X0.(main).32 Re-pin the loader copy, and say what a
  loader holds after an uninstall
 
 The loader library gained the last-mod removal: the last mod off a loader takes the
@@ -5297,7 +5297,7 @@ index c2396fb..230c265 100644
 From 7f106f1083a950e5723307d52c4ded21d4cbbf40 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 01:06:55 -0600
-Subject: [PATCH 07/75] X0.(main).34 Install onto a loader that exists hands
+Subject: [PATCH 07/78] X0.(main).34 Install onto a loader that exists hands
  over no loader package
 
 Tools/Loader.ps1 defaulted -SourceDir to this repo's folder and passed it to the
@@ -5372,7 +5372,7 @@ index 86a6532..31f2972 100644
 From 142108a0d8b37a137d367b9658c0f1ddfd15ea35 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 03:15:27 -0600
-Subject: [PATCH 08/75] X0.(main).36 Name the hash shim's algorithm object so
+Subject: [PATCH 08/78] X0.(main).36 Name the hash shim's algorithm object so
  it is not the parameter
 
 The first fix to this shim named its algorithm object $algorithm, and PowerShell names are
@@ -5507,7 +5507,7 @@ index 230c265..063ba58 100644
 From e981f8598cd6507767a6d4af27c976363861ab36 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 05:05:28 -0600
-Subject: [PATCH 09/75] X0.(main).37 one dll per mod, and the loader's answer
+Subject: [PATCH 09/78] X0.(main).37 one dll per mod, and the loader's answer
  said as lines
 
 An install over a Course Studio that is switched off copied the dll to its live name while the
@@ -5769,7 +5769,7 @@ index 063ba58..55fa83a 100644
 From f39a662164630279280d76ccf46b14891eccf5b8 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 06:16:20 -0600
-Subject: [PATCH 10/75] X0.(main).39 A build records what it installed, on the
+Subject: [PATCH 10/78] X0.(main).39 A build records what it installed, on the
  loader it installed into
 
 build.ps1 copies the plugin straight into the plugin folder, which left the
@@ -6004,7 +6004,7 @@ index 55fa83a..81c7168 100644
 From 8e692076dbd16bc5b3340ce707af84b6fb2ca38f Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 11:26:54 -0600
-Subject: [PATCH 11/75] X0.(main).41 Install brings the loader from the loader
+Subject: [PATCH 11/78] X0.(main).41 Install brings the loader from the loader
  repo's package, and a build in a folder of its own registers on the loader
 
 _Branch:main
@@ -6351,7 +6351,7 @@ index 81c7168..c5ca54d 100644
 From c242829d30e6ae60c3eb2ee953407fbcc5795e2e Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 11:27:10 -0600
-Subject: [PATCH 12/75] X0.(main).42 One Get-FileHash for the tools that need
+Subject: [PATCH 12/78] X0.(main).42 One Get-FileHash for the tools that need
  it, and setup hands the BepInEx it brings to the mod loader
 
 _Branch:main
@@ -6680,7 +6680,7 @@ index 82e6850..6575ffb 100644
 From 309ecf007268f6a3d25d9cf5b1d6791a0ac38e10 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 14:03:25 -0600
-Subject: [PATCH 13/75] X0.(main).44 The version the loader records is this
+Subject: [PATCH 13/78] X0.(main).44 The version the loader records is this
  plugin's release version, from Plugin.cs, on both install paths
 
 _Branch:main
@@ -6838,7 +6838,7 @@ index c5ca54d..5f8b33c 100644
 From c83de6df4ce8cf30ea0f82f79ca9d53cd0ce86cc Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 14:35:33 -0600
-Subject: [PATCH 14/75] X0.(main).46 The pinned mod loader is checked before a
+Subject: [PATCH 14/78] X0.(main).46 The pinned mod loader is checked before a
  build and before a verb that changes what loads
 
 _Branch:main
@@ -6910,7 +6910,7 @@ index 6819ab7..073abf8 100644
 From 0bf409329f88367144140617555067efee30304b Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sun, 13 Dec 2026 08:49:50 -0600
-Subject: [PATCH 15/75] X0.(main).48 The setup program installs Course Studio
+Subject: [PATCH 15/78] X0.(main).48 The setup program installs Course Studio
  onto the mod loader and brings the loader's manager with it
 
 _Branch:main
@@ -11288,7 +11288,7 @@ index 5f8b33c..4027180 100644
 From 1f2fb7655499dc3b0691ce0a5fc7d8addcb9704b Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sun, 13 Dec 2026 08:50:05 -0600
-Subject: [PATCH 16/75] X0.(main).49 Scratch folders stay out of the plugin
+Subject: [PATCH 16/78] X0.(main).49 Scratch folders stay out of the plugin
  build and the release archive, and the release carries the pinned loader
 
 _Branch:main
@@ -11687,7 +11687,7 @@ index 2208145..9a4e4e5 100644
 From 5196b96cf9803326c9ee5d87be70b19b65ed0447 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sun, 13 Dec 2026 12:37:17 -0600
-Subject: [PATCH 17/75] X0.(main).50 The pinned manager arrives with the files
+Subject: [PATCH 17/78] X0.(main).50 The pinned manager arrives with the files
  that make it a window
 
 ModLoaderGui.exe is a launcher: it runs ModLoaderGui.dll beside it and reads that
@@ -12403,7 +12403,7 @@ index 4027180..9cab745 100644
 From 336e017205607b38e9983a661cb337b70d20b7c4 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sun, 13 Dec 2026 12:37:19 -0600
-Subject: [PATCH 18/75] X0.(main).51 The player-facing pages say what one
+Subject: [PATCH 18/78] X0.(main).51 The player-facing pages say what one
  install now gives: one loader, one manager
 
 Either mod can be installed first with either setup, and whichever ran first brings
@@ -12491,7 +12491,7 @@ index 8a69728..35a1d95 100644
 From d465bfecf71cedd6216623325677977ffc5c6ec7 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 01:29:39 -0600
-Subject: [PATCH 19/75] X0.(main).52 Pin the loader repo's current library,
+Subject: [PATCH 19/78] X0.(main).52 Pin the loader repo's current library,
  command line and Mod Manager files
 
 The loader's window is DiscGolfMastersModManager - launcher, dll, deps and runtime
@@ -14707,7 +14707,7 @@ index 9cab745..4cc2b64 100644
 From 9a4a4cdae08cb2446893bb7246ef08c0a04518c3 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 01:30:02 -0600
-Subject: [PATCH 20/75] X0.(main).53 Course Studio names its editor to the
+Subject: [PATCH 20/78] X0.(main).53 Course Studio names its editor to the
  manager and leaves a copy to install from
 
 The setup records this mod's control panel - CourseStudioEditor.cmd, the editor
@@ -15233,7 +15233,7 @@ index d316182..e8d48df 100644
 From 24dd8d362c80e1b5a2546353627309d46a1df314 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 03:12:25 -0600
-Subject: [PATCH 21/75] X0.(main).55 The pinned loader keeps scratch shortcuts
+Subject: [PATCH 21/78] X0.(main).55 The pinned loader keeps scratch shortcuts
  out of a player's menu
 
 vendor/mod-loader carries the loader repo's 1.2.1 library. A loader home under
@@ -15449,7 +15449,7 @@ index 4cc2b64..c0169f8 100644
 From 051347c73e212ad1f672e57d394900e0d758bfa1 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 05:02:26 -0600
-Subject: [PATCH 22/75] X0.(main).56 The pinned loader retires a dead shortcut
+Subject: [PATCH 22/78] X0.(main).56 The pinned loader retires a dead shortcut
  of the manager's earlier name
 
 _Branch:main
@@ -15536,7 +15536,7 @@ index c0169f8..9f060fe 100644
 From f11fa26031c83f1f02da75c8213843246787cfd9 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 13:36:07 -0600
-Subject: [PATCH 23/75] X0.(main).58 Course Studio converts a GlideLine Studio
+Subject: [PATCH 23/78] X0.(main).58 Course Studio converts a GlideLine Studio
  course document and lays its holes on the base course's tee frame
 
 _Branch:main
@@ -17282,7 +17282,7 @@ index 22a8569..1eddc94 100644
 From a3e3381895107f154167713eb8f2ac1002a2876b Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 16:31:39 -0600
-Subject: [PATCH 24/75] X0.(main).59 Course Studio ports a GlideLine course
+Subject: [PATCH 24/78] X0.(main).59 Course Studio ports a GlideLine course
  onto a Unity-built scene and grounds discs on it
 
 ConvertGlideLineCourse gains -CoordinateSpace unityWorld: with -ScenePath and
@@ -17642,7 +17642,7 @@ index 1eddc94..d0f8108 100644
 From 9ad2de2185a97d37753d87c1f231bc614bc8465c Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 17:08:07 -0600
-Subject: [PATCH 25/75] X0.(main).60 Ground an imported GlideLine scene with an
+Subject: [PATCH 25/78] X0.(main).60 Ground an imported GlideLine scene with an
  explicit mesh collider once Unity refused the terrain collider
 
 _Branch:main
@@ -18392,7 +18392,7 @@ index d0f8108..30941b1 100644
 From a65c844603b99e0a72fb0c4889f934560fcb0741 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 18:42:19 -0600
-Subject: [PATCH 26/75] X0.(main).61 Anchor the imported terrain at the world
+Subject: [PATCH 26/78] X0.(main).61 Anchor the imported terrain at the world
  origin and validate every hole against the GlideLine document
 
 _Branch:main
@@ -18768,7 +18768,7 @@ index 30941b1..20d54fc 100644
 From e4da865b399c2526b9a9caabedea81156ea12d4e Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 19:01:27 -0600
-Subject: [PATCH 27/75] X0.(main).62 Name the course card sprite after its
+Subject: [PATCH 27/78] X0.(main).62 Name the course card sprite after its
  course id so a run inside the game can find its card
 
 _Branch:main
@@ -18798,7 +18798,7 @@ index 11e89b8..cdbfdcb 100644
 From cad70922014c514aeba5f955a5b9449a3f5d4dc8 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 19:01:29 -0600
-Subject: [PATCH 28/75] X0.(main).63 Give imported trees canopy colliders so a
+Subject: [PATCH 28/78] X0.(main).63 Give imported trees canopy colliders so a
  thrown disc meets crowns instead of passing through
 
 _Branch:main
@@ -18841,7 +18841,7 @@ index bed66a6..76447bc 100644
 From 19c4a07161b194f906dbb551a5b8037c410f439b Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 20:40:02 -0600
-Subject: [PATCH 29/75] X0.(main).64 Plan the visual port: pull GlideLine
+Subject: [PATCH 29/78] X0.(main).64 Plan the visual port: pull GlideLine
  Studio's ground, foliage and scenery assets instead of procedural stand-ins
 
 _Branch:main
@@ -18964,7 +18964,7 @@ index 0000000..4401a93
 From c461f4e9592f7ab472c25b62104669d00255b61c Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 21:09:38 -0600
-Subject: [PATCH 30/75] X0.(main).65 Port Thunder Hollow's visuals toward the
+Subject: [PATCH 30/78] X0.(main).65 Port Thunder Hollow's visuals toward the
  GlideLine Studio look: bake the document's site photo, area fills, path/road
  ribbons and hillshade into the terrain albedo, lift tree colours the way
  Studio tints them, place the document's structures and amenity marks as
@@ -20346,7 +20346,7 @@ index 4401a93..e9bedc9 100644
 From 26748f9a3bdc0908231143003e90d7f489984ffc Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 22:56:23 -0600
-Subject: [PATCH 31/75] X0.(main).66 Plan the resume path for in-game
+Subject: [PATCH 31/78] X0.(main).66 Plan the resume path for in-game
  verification of the Thunder Hollow port once Unity services recover
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -20453,7 +20453,7 @@ index 0000000..868a771
 From fe5d0d2086176c75418678a0c8ecfa76bd69ea0c Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 23:12:51 -0600
-Subject: [PATCH 32/75] X0.(main).67 Record the post-incident resume attempt:
+Subject: [PATCH 32/78] X0.(main).67 Record the post-incident resume attempt:
  vanilla boots, modded boot loses the race while Unity auth degrades; add a
  boot-stability gate to the resume plan
 
@@ -20513,7 +20513,7 @@ index 868a771..db0a2ad 100644
 From 7a7117b78bac4f3afd11629cc577fb4182ea2bee Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 00:25:54 -0600
-Subject: [PATCH 33/75] X0.(main).68 Bring the ported Thunder Hollow in-game
+Subject: [PATCH 33/78] X0.(main).68 Bring the ported Thunder Hollow in-game
  look onto Studio's own 3D palette: ground bake follows the painted-map
  recipe, crowns take look3d's autumn mix, trunk hue and sun retuned, cached
  materials refresh on rebuild; add the in-game verification runbook
@@ -20779,7 +20779,7 @@ index db0a2ad..41cb955 100644
 From f58da255c15775a2648706dfc32f77b11b7291cf Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 08:31:53 -0600
-Subject: [PATCH 34/75] X0.(main).69 Push the ported map toward GlideLine's
+Subject: [PATCH 34/78] X0.(main).69 Push the ported map toward GlideLine's
  look renders: matte mottled ground, clustered three-tint crowns blended
  toward the forest green, compacted crown scale, richer area fills
 
@@ -20940,7 +20940,7 @@ index 47bdcf6..7d6a624 100644
 From d9f6f7d838beafb103ccd28f7626da2925b33068 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 09:11:45 -0600
-Subject: [PATCH 35/75] X0.(main).70 Use Studio's own assets in the Thunder
+Subject: [PATCH 35/78] X0.(main).70 Use Studio's own assets in the Thunder
  Hollow bake: ground scan sheet over the painted albedo, per-tint leaf atlases
  on the crowns, bark noise on trunks
 
@@ -21187,7 +21187,7 @@ index 34f9b77..35f646f 100644
 From c4677b6a626144f7019e716c17166ebd9f985837 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 10:00:24 -0600
-Subject: [PATCH 36/75] X0.(main).71 Crown form: clustered clumps with a tiled
+Subject: [PATCH 36/78] X0.(main).71 Crown form: clustered clumps with a tiled
  leaf atlas and a greener blend; tapered trunk; leaf-quad and alpha-card
  routes dropped after the bundle layer proved unreliable
 
@@ -21333,7 +21333,7 @@ index 7d6a624..a9a79e7 100644
 From 7998db7c156618d425290a8bdf32b5efea5c0a3b Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 10:31:02 -0600
-Subject: [PATCH 37/75] X0.(main).72 Port GlideLine Studio's tree construction
+Subject: [PATCH 37/78] X0.(main).72 Port GlideLine Studio's tree construction
  exactly: bark-tube skeleton, leaf-cluster cards from the drawn atlas,
  per-card crown lighting and per-tree tint; custom cutout shader
 
@@ -22236,7 +22236,7 @@ index 37e6a59..46a1fb3 100644
 From 82d51bfac8c6868809c0e11c58cfb88286c23a48 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 11:02:37 -0600
-Subject: [PATCH 38/75] X0.(main).73 Studio's ground detail recipe baked (scan
+Subject: [PATCH 38/78] X0.(main).73 Studio's ground detail recipe baked (scan
  grain, patches, mown fairways, path dirt, grading, normal bumps) plus Studio
  siding/roof/sign textures on structures and amenities
 
@@ -22721,7 +22721,7 @@ index 46a1fb3..5311a74 100644
 From 10e90e0d7180c8a7ad0f6d2fb9efd8d113c9a0e7 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 11:46:10 -0600
-Subject: [PATCH 39/75] X0.(main).74 Ground off the Terrain component: static
+Subject: [PATCH 39/78] X0.(main).74 Ground off the Terrain component: static
  mesh with MeshCollider and a specular-free matte shader; Studio scan grain
  and normals baked at 2048 so the detail lands on texels
 
@@ -22879,7 +22879,7 @@ index 5311a74..531a210 100644
 From 979df75ed76f5e55c70d039e91450e853ed12488 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 12:26:23 -0600
-Subject: [PATCH 40/75] X0.(main).75 Face the basket at spawn on imported maps;
+Subject: [PATCH 40/78] X0.(main).75 Face the basket at spawn on imported maps;
  ground on URP Lit matte with darker grade; darker Studio leaf atlas; baked
  soft tree-shadow pools for grounding
 
@@ -23147,7 +23147,7 @@ index ade7b4f..4a4b2b7 100644
 From 65b6d9dd02e56c1dcebb8c03d9a54a54c7e0f5d6 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 12:53:50 -0600
-Subject: [PATCH 41/75] X0.(main).76 Import tool copies Studio's public assets
+Subject: [PATCH 41/78] X0.(main).76 Import tool copies Studio's public assets
  as-is; trees take the document's own autumn mix (no green blend); walls use
  Studio's lap scan painted with the document colour; tee pads and HOLE signs
  at every tee
@@ -23404,7 +23404,7 @@ index a9a79e7..3508017 100644
 From 762390ca343d8090401e59577dc2c1cb3bda37b6 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 13:18:36 -0600
-Subject: [PATCH 42/75] X0.(main).77 Thin near-detail leaf crowns so branch
+Subject: [PATCH 42/78] X0.(main).77 Thin near-detail leaf crowns so branch
  structure shows, desaturate the ground grade toward Studio's pale mown turf
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -23463,7 +23463,7 @@ index 3004c97..ca02cfd 100644
 From abcd60a602945b5d520b60a4ebc6f86870636e84 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 13:52:56 -0600
-Subject: [PATCH 43/75] X0.(main).78 Force leaf-atlas alpha through texture
+Subject: [PATCH 43/78] X0.(main).78 Force leaf-atlas alpha through texture
  import; glb-to-obj tool brings Studio's ez grass card and flowers into the
  scene as tufts
 
@@ -23889,7 +23889,7 @@ index ca02cfd..5cd731e 100644
 From cbd9592565cf04c1f0bacb4861c0a65bcc25733e Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 13:58:29 -0600
-Subject: [PATCH 44/75] X0.(main).79 Trees take ez-tree's as-is species leaf
+Subject: [PATCH 44/78] X0.(main).79 Trees take ez-tree's as-is species leaf
  atlases and photographed bark; leaf transparency fixed end to end
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24008,7 +24008,7 @@ index 5cd731e..1bbd0e0 100644
 From 5d0387a7a03d3edfe5e84939e53e3f70412dc937 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 14:59:57 -0600
-Subject: [PATCH 45/75] X0.(main).80 Denser leaf cards; ez sprig sprites
+Subject: [PATCH 45/78] X0.(main).80 Denser leaf cards; ez sprig sprites
  cropped to their bounding box so leaf mass fills the card
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24049,7 +24049,7 @@ index ba8964e..6423d7f 100644
 From e3a02b0365d6027e0edcea0daee4f0aa9735509a Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 15:12:56 -0600
-Subject: [PATCH 46/75] X0.(main).81 Mipmaps off on cutout atlases so leaves
+Subject: [PATCH 46/78] X0.(main).81 Mipmaps off on cutout atlases so leaves
  stay opaque at distance; larger leaf cards; tufts tinted green; flowers split
  by colour
 
@@ -24158,7 +24158,7 @@ index 1bbd0e0..93406b2 100644
 From aed8242d2fee61569643d608e5256bbbb9ea973d Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 16:22:06 -0600
-Subject: [PATCH 47/75] X0.(main).82 Denser larger leaf cards for solid autumn
+Subject: [PATCH 47/78] X0.(main).82 Denser larger leaf cards for solid autumn
  crowns; brighter leaf lighting floor; canopy mass renderer dropped after
  in-game diagnostic
 
@@ -24358,7 +24358,7 @@ index 93406b2..2c1f609 100644
 From 75f5e01a62c44fcf3bd49d9db14aad8d5cfcd8ea Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 16:52:21 -0600
-Subject: [PATCH 48/75] X0.(main).83 Opaque crown cores via _ClipOn: crowns no
+Subject: [PATCH 48/78] X0.(main).83 Opaque crown cores via _ClipOn: crowns no
  longer see through to branches
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24450,7 +24450,7 @@ index 2c1f609..109dd09 100644
 From 4cff8f1780938025d1265b0c6f155a325aa4eeaa Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 18:05:25 -0600
-Subject: [PATCH 49/75] X0.(main).84 Studio drawn leaf-cluster atlas with
+Subject: [PATCH 49/78] X0.(main).84 Studio drawn leaf-cluster atlas with
  matched 2x2 card grid: shine panels gone, crowns solid and matte
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24581,7 +24581,7 @@ index 133b1b5..d0a390b 100644
 From 27864db6aa41159e7f7798e0a10edbb536099b77 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 20:03:21 -0600
-Subject: [PATCH 50/75] X0.(main).85 Unified oak foliage family with aligned
+Subject: [PATCH 50/78] X0.(main).85 Unified oak foliage family with aligned
  species-sprite cards: crowns de-accentuated, shine panels gone
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24682,7 +24682,7 @@ index d0a390b..07be28d 100644
 From 6290a492955fdfa5d9bcb44d0f20c351bfd02a63 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 20:15:43 -0600
-Subject: [PATCH 51/75] X0.(main).86 Restore species rotation; matte every Lit
+Subject: [PATCH 51/78] X0.(main).86 Restore species rotation; matte every Lit
  material and flatten the leaf sun term so no polygon reflects the sun
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24776,7 +24776,7 @@ index 109dd09..a396a3e 100644
 From 3fc667aa5c914fb96bbcaee24c269fba0d027578 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 20:37:03 -0600
-Subject: [PATCH 52/75] X0.(main).87 Tee pads and signs follow document hole
+Subject: [PATCH 52/78] X0.(main).87 Tee pads and signs follow document hole
  order: pads were paired by items order, putting every pad on the wrong hole
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24822,7 +24822,7 @@ index 3508017..9637d1d 100644
 From 154e10105b23fde6dd49edb60fbbbe2f2a1a9eb5 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 21:09:52 -0600
-Subject: [PATCH 53/75] X0.(main).88 Move every pin and tee variant of each
+Subject: [PATCH 53/78] X0.(main).88 Move every pin and tee variant of each
  hole to its map position; log hole-1 actual transforms as placement proof
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24889,7 +24889,7 @@ index bedc580..e23d502 100644
 From 72a07ebd9685c153b3cd886ebc382832a0b69b36 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 21:33:10 -0600
-Subject: [PATCH 54/75] X0.(main).89 Spawn the player on the start hole's tee
+Subject: [PATCH 54/78] X0.(main).89 Spawn the player on the start hole's tee
  facing its basket on imported maps; the old spawn path never ran for imported
  courses
 
@@ -24959,7 +24959,7 @@ index e23d502..1d69f8a 100644
 From 128f0746cf18982ffb4da7d210c024fdd46177e4 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 22:29:51 -0600
-Subject: [PATCH 55/75] X0.(main).90 Log basket/tee/player at throw time as
+Subject: [PATCH 55/78] X0.(main).90 Log basket/tee/player at throw time as
  mid-play placement proof; drop the IL2CPP-hostile BasketProbe MonoBehaviour
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24993,7 +24993,7 @@ index 1d69f8a..8fe0ccb 100644
 From b464ac5737ea0db8dbc642c855569866795d1e4c Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 22:48:16 -0600
-Subject: [PATCH 56/75] X0.(main).91 Log every BasketBehaviour in the scene at
+Subject: [PATCH 56/78] X0.(main).91 Log every BasketBehaviour in the scene at
  throw time: one active basket, at the document position
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -25035,7 +25035,7 @@ index 8fe0ccb..8bf00fd 100644
 From 67c483a9b7feb26882fc1d0cf7d6f0a658dd2758 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 22:52:09 -0600
-Subject: [PATCH 57/75] X0.(main).92 Release audit permits the pinned
+Subject: [PATCH 57/78] X0.(main).92 Release audit permits the pinned
  vendor/mod-loader DLLs; the single-DLL allowlist predates the pin
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -25068,7 +25068,7 @@ index d07ca34..1db1cc4 100644
 From f9f6e8a6a4ecae57ee1d81150b5545033fd6bac6 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 23:08:27 -0600
-Subject: [PATCH 58/75] X0.(main).93 Mirror scene content and hole placement
+Subject: [PATCH 58/78] X0.(main).93 Mirror scene content and hole placement
  about X so Thunder Hollow reads with Studio's handedness
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -25229,7 +25229,7 @@ index 9637d1d..bfd6395 100644
 From 5b75414839512d562fe7a6b1303902b0ba055139 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 23:13:15 -0600
-Subject: [PATCH 59/75] X0.(main).94 Keep trees.json document-direct for the
+Subject: [PATCH 59/78] X0.(main).94 Keep trees.json document-direct for the
  validator; mirror tree instances in the builder instead
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -25296,7 +25296,7 @@ index bfd6395..bd1b93b 100644
 From 47377dc8306d2da31923481f8dc4a9f27e831505 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 23:26:28 -0600
-Subject: [PATCH 60/75] X0.(main).95 Add VerifyWorldMapping.cjs: port Studio's
+Subject: [PATCH 60/78] X0.(main).95 Add VerifyWorldMapping.cjs: port Studio's
  three.js and Unity view models, solve the scene mirror over all 844
  landmarks, check data files and bundle tree dump
 
@@ -25551,7 +25551,7 @@ index 0000000..6e4a9b9
 From 053af311a909b1b854a822240c83ec37f7a19869 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 07:21:51 -0600
-Subject: [PATCH 61/75] X0.(main).96 Stop un-mirroring the tee/basket direction
+Subject: [PATCH 61/78] X0.(main).96 Stop un-mirroring the tee/basket direction
  after the scene mirror; re-aim the player at the next basket on hole change
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -25611,7 +25611,7 @@ index e4aede7..1b05f36 100644
 From 72d22eb18caaa185997d929c50343bed7253cd37 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 07:22:05 -0600
-Subject: [PATCH 62/75] X0.(main).97 Document the game self-update interop
+Subject: [PATCH 62/78] X0.(main).97 Document the game self-update interop
  failure and its recovery order in the verification runbook
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -25661,7 +25661,7 @@ index 87f1c70..440efaa 100644
 From c9a69eb091e77119969f1bd204374eee12370587 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 08:44:38 -0600
-Subject: [PATCH 63/75] X0.(main).98 Record the metadata-108 tooling gap in the
+Subject: [PATCH 63/78] X0.(main).98 Record the metadata-108 tooling gap in the
  verification runbook
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -25703,7 +25703,7 @@ index 440efaa..f547155 100644
 From 40ef7df68a7d70d3fb25402da219d73424c839b1 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 14:53:10 -0600
-Subject: [PATCH 64/75] X0.(main).99 run the loader on the 2026-12-16 game
+Subject: [PATCH 64/78] X0.(main).99 run the loader on the 2026-12-16 game
  build and start a Thunder Hollow round
 
 Co-Authored-By: Claude <noreply@anthropic.com>
@@ -26563,7 +26563,7 @@ index f547155..bd777d5 100644
 From e631b1bdb53c04c038ff9730c1239b78c770b2ab Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 16:10:34 -0600
-Subject: [PATCH 65/75] X0.(main).100 face the basket from the tee and gate a
+Subject: [PATCH 65/78] X0.(main).100 face the basket from the tee and gate a
  deterministic round start
 
 Co-Authored-By: Claude <noreply@anthropic.com>
@@ -26786,7 +26786,7 @@ index 7241d9d..5727411 100644
 From 415b0afaa240b83f78d49ceb606aa71aaf0d0886 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 16:40:49 -0600
-Subject: [PATCH 66/75] X0.(main).101 swap the requested layout on the game's
+Subject: [PATCH 66/78] X0.(main).101 swap the requested layout on the game's
  own round start so no card focus is trusted
 
 Co-Authored-By: Claude <noreply@anthropic.com>
@@ -26918,7 +26918,7 @@ index 437d816..9ea95b8 100644
 From b5dab5ec39594c9a917df9f6c2cc407473b17574 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 18:18:36 -0600
-Subject: [PATCH 67/75] X0.(main).102 trigger canopy colliders; vanilla foliage
+Subject: [PATCH 67/78] X0.(main).102 trigger canopy colliders; vanilla foliage
  cloning proven unreachable on this build
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -27396,7 +27396,7 @@ index 5727411..507aa9e 100644
 From 71377f65a63754af849d19bb745bbcdbca42acda Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 18:19:03 -0600
-Subject: [PATCH 68/75] X0.(main).103 runbook: autostart gate route,
+Subject: [PATCH 68/78] X0.(main).103 runbook: autostart gate route,
  mod-detection modal pattern, bundle rebuild pitfalls
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -27451,7 +27451,7 @@ index bd777d5..6e684ed 100644
 From a4bfc4903adff4cf3293af819e9eb9421bc0cb26 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 18:43:25 -0600
-Subject: [PATCH 69/75] X0.(main).104 restyle foliage to the game's green
+Subject: [PATCH 69/78] X0.(main).104 restyle foliage to the game's green
  daylight look; bundle-name enumeration proven unreachable
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -27838,7 +27838,7 @@ index 507aa9e..c186697 100644
 From 96146350b1425c15f43bf7ad7b536266fad31acb Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 20:48:26 -0600
-Subject: [PATCH 70/75] X0.(main).105 foliage slowdown from the tree manifest
+Subject: [PATCH 70/78] X0.(main).105 foliage slowdown from the tree manifest
  so discs decelerate through leaves
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -27956,7 +27956,7 @@ index 5fc10c2..59cb4fb 100644
 From 5c6e75b72a1009833a46a328f1b0d12a0d17bd06 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 20:58:14 -0600
-Subject: [PATCH 71/75] X0.(main).106 document the GlideLine Studio import
+Subject: [PATCH 71/78] X0.(main).106 document the GlideLine Studio import
  process and what a second course needs
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -28205,7 +28205,7 @@ index 0000000..5cbff2e
 From be31e81796a74512ba110a851089be7563f4d530 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 20:58:54 -0600
-Subject: [PATCH 72/75] X0.(main).107 ignore the hook-generated xscm.scm
+Subject: [PATCH 72/78] X0.(main).107 ignore the hook-generated xscm.scm
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
 
@@ -28234,7 +28234,7 @@ index f5e9263..b0b1561 100644
 From 0259bede80d468d8b179dd858c8d2072e8dd5e98 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Thu, 17 Dec 2026 07:41:45 -0600
-Subject: [PATCH 73/75] X0.(main).108 raise the Thunder Hollow ground bake to
+Subject: [PATCH 73/78] X0.(main).108 raise the Thunder Hollow ground bake to
  4096 with antialiased, worn path ribbons and the normal sheet on the ground
  material
 
@@ -28530,7 +28530,7 @@ index e9bedc9..0a6356e 100644
 From 1d48ed7362b578c4de3586000607b4bd4d0c45ff Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Thu, 17 Dec 2026 22:44:03 -0600
-Subject: [PATCH 74/75] X0.(main).109 remove the dead foliage-swap path and the
+Subject: [PATCH 74/78] X0.(main).109 remove the dead foliage-swap path and the
  verification-era diagnostics; zero-warning build again
 
 _Branch:main
@@ -29138,7 +29138,7 @@ index 5cbff2e..8b602c2 100644
 From 7239eb6c89c87764ec6e2043be634497ed04ecf1 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Thu, 17 Dec 2026 23:09:33 -0600
-Subject: [PATCH 75/75] X0.(main).111 the manager's Desktop shortcut is always
+Subject: [PATCH 75/78] X0.(main).111 the manager's Desktop shortcut is always
  placed, as the Tech Disc mod's setup now does, and a -DRAFT setup program
  compiles again
 
@@ -29318,6 +29318,746 @@ index e8d48df..903a47f 100644
 +Masters. It lists every mod on this loader and lets you switch each one
  off and back on, and uninstall each one, on its own. Uninstalling everything takes the loader too, and
  the game starts exactly as Steam installed it.
+ 
+-- 
+2.55.0.windows.3
+
+
+From fe913511307791151f1bdc6cc1c91bc9243af2ed Mon Sep 17 00:00:00 2001
+From: jdunne <jdunne525@hotmail.com>
+Date: Thu, 17 Dec 2026 23:31:07 -0600
+Subject: [PATCH 76/78] X0.(main).113 the owner lifted the do-not-launch-DGM
+ rule: the assistant may drive the game for verification when directed
+
+_Branch:main
+---
+ docs/AI_PROJECT_GUIDE.md  | 2 +-
+ docs/RELEASE_CHECKLIST.md | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/docs/AI_PROJECT_GUIDE.md b/docs/AI_PROJECT_GUIDE.md
+index 183592b..3452e13 100644
+--- a/docs/AI_PROJECT_GUIDE.md
++++ b/docs/AI_PROJECT_GUIDE.md
+@@ -155,7 +155,7 @@ try { node .\CourseEditor\server.js } finally {
+ - `Runtime/Patches/ImportedMapRendering.cs` is the rendering half of partial `CourseScenePatcher`; it repairs imported-scene lights, materials, terrain, tree LODs, and terrain details. Runtime snapshots and temporary Unity resource ownership remain in `CourseScenePatch.cs`, where restore/cleanup is centralized. Coordinate changes to materials, meshes, and lights with that cleanup path; never write rendering changes into installed source bundles.
+ - Version 0.5.60 extends imported-throw diagnosis to keep a bounded sequence of repeat contacts when the disc moves or changes velocity, plus nearby colliders and downward ground hits across loaded scenes at changed resting positions and completion. The 0.5.59 711 trace captured a Building5_B side impact and a later Y=30 m grounded completion, but the final surface was not captured; the prior logger only recorded the first contact per collider.
+ - Version 0.5.61 additionally reports the active lightmap-data count and up to ten renderer paths with out-of-range baked/realtime indices. This is intended to distinguish invalid lightmap references from other causes of 711's flickering/missing buildings while preserving source materials/lightmaps.
+-- Version 0.5.62 captures up to four nearby-collider and downward-ground snapshots during prolonged throws that remain unresolved, even if DGM marks the disc grounded. Version 0.5.63 adds a bounded imported-scene TextMeshPro reference inventory after the last 711 session produced thousands of repeated TextMeshPro null-reference errors. It compiled with zero warnings/errors and is installed as SHA-256 `782E867D8A65E64B63A1236720239C83C7D1D41148920BDBB4FA370BAD02631A`, backed up 0.5.62 under `.tools/recovery/tmpro-scan-0.5.63-20261105/`; it has not been loaded in game. Do not launch or control DGM on the user's behalf.
++- Version 0.5.62 captures up to four nearby-collider and downward-ground snapshots during prolonged throws that remain unresolved, even if DGM marks the disc grounded. Version 0.5.63 adds a bounded imported-scene TextMeshPro reference inventory after the last 711 session produced thousands of repeated TextMeshPro null-reference errors. It compiled with zero warnings/errors and is installed as SHA-256 `782E867D8A65E64B63A1236720239C83C7D1D41148920BDBB4FA370BAD02631A`, backed up 0.5.62 under `.tools/recovery/tmpro-scan-0.5.63-20261105/`; it has not been loaded in game. The owner lifted the old "do not launch or control DGM" prohibition on 2026-12-17: launching and driving DGM for verification is allowed when the owner directs it, and the run's evidence goes into the log and the release record.
+ - Version 0.5.64 expands a static imported renderer's local bounds to include its assigned mesh when the existing bounds omit geometry; it snapshots and restores the original value during scene cleanup. This targets the 711 combined-city-mesh flicker lead and does not change colliders or disc physics. The Release source compiled with zero warnings/errors (SHA-256 `B74EB334AA256302127D609260A32C71648363253B603C01D3537CA40697F548`); it is not installed or runtime-checked. Save all player-visible checks for the user's return.
+ - Version 0.5.65 carries forward the renderer-bounds repair but excludes water renderers from it; water bounds determine fallback water height. When a water mesh can be sampled, hazard checks and shallow-ground trimming now interpolate the local water surface height from the mesh triangle at each X/Z point. The Release source compiled with zero warnings/errors (SHA-256 `94E43A6BE7088924987A27A176F722E1FD37715BF33B7F128FA64DAB23C1F77E`); it is not installed or runtime-checked. Save all player-visible checks for the user's return.
+ - The Teeny Tiny Isle city on Hole 2 now has working collisions, but one wall impact was followed by a round hardlock. Version 0.5.53 continues the imported-disc trace after `IsThrown` clears and logs the player's `OnThrowComplete` callback with the active course, hole, and throw count. Version 0.5.54 adds the native flight/stationary timers, reset height, OBArea, and current throw's completion/collision/penalty fields. Version 0.5.57 resets the trace origin and logs the first contact with each collider on every throw, so a repeated city-wall collision is retained. These diagnostics do not change physics, scoring, or throw completion. The 0.5.58 startup is confirmed, but it has not loaded an imported map; reproduce the wall impact to capture the trace.
+diff --git a/docs/RELEASE_CHECKLIST.md b/docs/RELEASE_CHECKLIST.md
+index b4986ac..5aaca63 100644
+--- a/docs/RELEASE_CHECKLIST.md
++++ b/docs/RELEASE_CHECKLIST.md
+@@ -131,7 +131,7 @@ The 0.5.25 source candidate adds a separate local custom-course best-score store
+ - [x] Start installed 0.5.26 and load the custom Tree Land round. The log confirms plugin initialization, four definitions, map dependencies and scene loading, all nine hole placements, chain rigs, foliage-volume setup, and realtime base-course shadows; the HUD reached Hole 1. This confirms startup and round-scene setup, not full-course reachability or completed-round scoring. Player.log also records a texture-dimension error and an OBArea.Start NullReferenceException while the game continues to the HUD.
+ - [x] Inspect the installed Course Studio read-only. Its three original course cards show previews; Canon Park and Tree Land nine-hole overviews render and zoom from 100% to 122%, with Fit returning to 100%. The installed-map explorer reports 2/2 packages ready; searching narrows to Tree Land, Ready and Missing files filters update correctly, and rescan restores the same 2/2 result. Tee/basket controls, OB polygon authoring, and the per-hole card panel are present. This does not verify edits, export, or in-game card visibility.
+ - [x] Verify through 0.5.22 logs that the selector layout sizing completed and all nine Tree Land hole positions were applied; the user also confirmed the shadows look good.
+-- [ ] After the exact 0.5.102 DRAFT candidate passes offline checks, complete one user-controlled acceptance pass on a clean supported DGM/BepInEx installation: verify startup and original-course discovery, then exercise Course Studio create/edit/save/reopen/export and the imported-map matrix below. Record the exact archive version and results here. Do not launch or control DGM on the user's behalf.
++- [ ] After the exact 0.5.102 DRAFT candidate passes offline checks, complete one acceptance pass on a clean supported DGM/BepInEx installation: verify startup and original-course discovery, then exercise Course Studio create/edit/save/reopen/export and the imported-map matrix below. Record the exact archive version and results here. The owner may direct the assistant to run this pass on their behalf (the old "do not launch or control DGM" rule was lifted 2026-12-17); a pass the assistant drives is recorded as such, with its log evidence.
+ 
+ | Area | Acceptance checks in the single pass | Known concern to resolve | Result |
+ | --- | --- | --- | --- |
+-- 
+2.55.0.windows.3
+
+
+From 2ee232f1634b4e204ffe28d020d9dacd51f41ec4 Mon Sep 17 00:00:00 2001
+From: jdunne <jdunne525@hotmail.com>
+Date: Fri, 18 Dec 2026 00:06:51 -0600
+Subject: [PATCH 77/78] X0.(main).114 record the owner-directed standalone
+ in-game verification of the 0.5.118 DRAFT
+
+_Branch:main
+---
+ docs/RELEASE_CHECKLIST.md | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/docs/RELEASE_CHECKLIST.md b/docs/RELEASE_CHECKLIST.md
+index 5aaca63..07610b9 100644
+--- a/docs/RELEASE_CHECKLIST.md
++++ b/docs/RELEASE_CHECKLIST.md
+@@ -246,6 +246,7 @@ The per-map items in this table are part of the single user-controlled acceptanc
+ ## Current release gates
+ 
+ - **Offline checks and candidate archive:** The exact v19 DRAFT passes the expanded local suite and full release preflight on the legacy .NET 6 SDK, including archive audit and exact-archive fresh/update installer fixtures. GitHub Actions run 42338054542 passed on .NET 10 for commit `b88ef99`; the subsequent candidate changes are documentation-only. The plugin continues to target net6.0 for the observed game host. Local 711 bounds/collider settings are player data and are not in the release archive. No game was launched.
++- **In-game standalone verification (2026-12-17, owner-directed):** The owner lifted the old do-not-launch rule and directed an in-game pass of the 0.5.118 DRAFT setup on the shared-loader machine (TechDiscMod 0.1.98 as loader owner). The silent `DiscGolfMasters-CourseStudio-Setup-0.5.118-DRAFT.exe` run registered coursestudio 0.5.118 beside techdiscmod in the loader registry with the plugin, sample course, refreshed manager and both manager shortcuts in place. TechDiscMod was then disabled with the loader's own verb and the game launched with Course Studio alone: the plugin loaded (37 patches applied, the 2 known 2026-12-16 interop skips covered by their working fallback hooks), 'Sample Meadow Nine' registered and appeared in the selector, the round ran `layout=custom_sample-meadow-nine` (not Canon's default layout), applied to 9 holes with moved baskets, and the selector preview capture was cached. The owner threw a disc with the game's own controls and no input mod; Course Studio's `OnThrowComplete` hook fired (`course='Sample Meadow Nine', hole=1, throwCount=1`) with no exceptions in either log. The machine was restored afterwards (TechDiscMod re-enabled, its config untouched otherwise). This was an update install onto an existing loader, not the clean-install acceptance below, and the imported-map matrix stays open.
+ - **Clean installation and Course Studio acceptance:** Pending on the exact 0.5.102 DRAFT. On a clean supported DGM/BepInEx installation, verify startup and discovery, then create, edit, save, reopen, and export a test layout. Continue with the imported-map runtime matrix below in the same user-controlled pass.
+ - **Imported-map acceptance:** Pending for 711 rendering, Southside lighting, Tiny Isle water and city throws, Milsim appearance/foliage/audio, tee and basket grounding, all-hole reachability, and cleanup when returning to an original course. The 0.5.95 city-top snap fix is user-confirmed; it does not establish these other behaviors.
+ - **Qualified distribution review:** Open. A qualified reviewer must record the conclusion and any required changes for the exact LGPL-linked BepInEx and Il2CppInterop builds and the intended GitHub source, versioned plugin/tool ZIP, and separate course-sharing channels.
+-- 
+2.55.0.windows.3
+
+
+From 344ed11805b674293d82a6eca9497d9c071b0525 Mon Sep 17 00:00:00 2001
+From: jdunne <jdunne525@hotmail.com>
+Date: Fri, 18 Dec 2026 00:53:48 -0600
+Subject: [PATCH 78/78] X0.(main).115 the course library: content lives outside
+ the game and mod folders, named by a pointer the runtime, editor, package
+ installer and setup all follow
+
+_Branch:main
+---
+ CHANGELOG.md                          |  1 +
+ CourseEditor/server.js                | 21 ++++++---
+ Install-CourseStudio.ps1              | 61 +++++++++++++++++++++++++-
+ Plugin.cs                             |  3 +-
+ README.md                             |  2 +-
+ Runtime/ContentRoots.cs               | 62 +++++++++++++++++++++++++++
+ Runtime/ImportedFoliageInteraction.cs |  2 +-
+ Runtime/MapSceneRuntime.cs            |  4 +-
+ Setup-CourseStudio.ps1                |  6 ++-
+ Tools/Install-CourseModPackage.ps1    | 57 ++++++++++++++++--------
+ Tools/New-CourseModPackage.ps1        | 10 ++++-
+ Tools/TestCourseStudioInstaller.ps1   | 46 +++++++++++++++++---
+ Tools/TestOneClickSetup.ps1           | 22 ++++++++--
+ docs/COURSE_FORMAT.md                 |  4 +-
+ docs/PLAYER_GUIDE.md                  | 14 +++++-
+ 15 files changed, 268 insertions(+), 47 deletions(-)
+ create mode 100644 Runtime/ContentRoots.cs
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 86cec00..e3e214e 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,6 +1,7 @@
+ # Changelog
+ 
+ ## 0.5.118 candidate
++- Course library: player content (course JSON/cards and imported map bundles) now lives in a library folder outside the game and mod folders, named by a `course-library.txt` pointer beside the plugin dll; the runtime, the editor server, the package installer and the setup all resolve through it, and with no pointer everything falls back to the plugin folder as before. Setup creates the library (`C:\Games\DiscGolfMasters_Courses`, or Documents when `C:\Games` is unavailable) and moves stray plugin-folder content into it on every run; `Install-CourseModPackage.ps1` takes `-PluginRoot` for loader installs and puts packages into the library when one is configured. See the player guide's "Where your custom courses and maps live".
+ - Align the setup program with the Tech Disc mod's newest installer infrastructure: the mod manager's Desktop shortcut is always placed (Start Menu and Desktop), so the setup's Desktop box chooses only the editor's shortcut, and a silent install no longer leaves the Desktop with no way into the mods. Fix the setup build for -Draft/-Prerelease: the suffixed version broke Inno's VersionInfoVersion, so DRAFT and BETA setup programs could not compile at all; the build script now passes the bare numeric version.
+ - Remove the abandoned in-game foliage swap path and the Thunder Hollow verification-era diagnostics that outlived their check: the per-throw basket scan and throw-time transform logs, the one-shot base-course foliage survey, the autostart surface probe, and the never-called scene polling and bundle helpers. Imported-map placement, spawn facing, and the manifest foliage slowdown are unchanged, and the build is back to zero warnings.
+ - Restore custom Solo course cards after DGM EA 1.8 changed `GetCoursePreviewImage` to accept an optional environment profile. Resolve either preview signature at runtime and keep optional catalog-export failures from interrupting course registration.
+diff --git a/CourseEditor/server.js b/CourseEditor/server.js
+index b9c6f28..caad247 100644
+--- a/CourseEditor/server.js
++++ b/CourseEditor/server.js
+@@ -15,8 +15,17 @@ if (configuredPluginRoot && (!fs.existsSync(pluginRoot) || !fs.statSync(pluginRo
+   throw new Error("DGM_COURSE_EDITOR_PLUGIN_DIR must point to an existing plugin data folder.");
+ }
+ const pluginEditorRoot = path.resolve(pluginRoot, "CourseEditor");
+-const courseFiles = path.resolve(pluginRoot, "Courses");
+-const mapsRoot = path.resolve(pluginRoot, "Maps");
++// The content root mirrors the plugin's course-library.txt pointer: when it names an absolute
++// folder the player's courses and maps live there, outside the game and mod folders; without it the
++// plugin folder holds its own content, as every install made before the library existed does.
++const libraryPointer = path.resolve(pluginRoot, "course-library.txt");
++let contentRoot = pluginRoot;
++if (fs.existsSync(libraryPointer)) {
++  const pointerLine = fs.readFileSync(libraryPointer, "utf8").split("\n")[0].trim();
++  if (pointerLine && path.isAbsolute(pointerLine)) contentRoot = path.resolve(pointerLine);
++}
++const courseFiles = path.resolve(contentRoot, "Courses");
++const mapsRoot = path.resolve(contentRoot, "Maps");
+ const port = Number(process.env.DGM_COURSE_EDITOR_PORT) || 4170;
+ const readOnly = process.env.DGM_COURSE_EDITOR_READ_ONLY === "1";
+ const contentTypes = {
+@@ -57,8 +66,8 @@ const server = http.createServer(function (request, response) {
+       return;
+     }
+ 
+-    const destination = path.resolve(pluginRoot, relative);
+-    if (destination !== pluginRoot && !destination.startsWith(pluginRoot + path.sep)) {
++    const destination = path.resolve(contentRoot, relative);
++    if (destination !== contentRoot && !destination.startsWith(contentRoot + path.sep)) {
+       response.writeHead(403).end("Forbidden");
+       return;
+     }
+@@ -108,7 +117,7 @@ const server = http.createServer(function (request, response) {
+           .end(JSON.stringify({ error: "The map deletion request must contain valid JSON." }));
+         return;
+       }
+-      deleteInstalledMap({ pluginRoot: pluginRoot, courseFiles: courseFiles, mapsRoot: mapsRoot, editorRoot: pluginEditorRoot }, selection)
++      deleteInstalledMap({ pluginRoot: contentRoot, courseFiles: courseFiles, mapsRoot: mapsRoot, editorRoot: pluginEditorRoot }, selection)
+         .then(function (result) {
+           response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+           response.end(JSON.stringify(result));
+@@ -178,7 +187,7 @@ const server = http.createServer(function (request, response) {
+   }
+ 
+   if (request.method === "GET" && pathname === "/api/maps") {
+-    listInstalledMaps({ pluginRoot: pluginRoot, courseFiles: courseFiles, mapsRoot: mapsRoot, editorRoot: pluginEditorRoot }).then(function (maps) {
++    listInstalledMaps({ pluginRoot: contentRoot, courseFiles: courseFiles, mapsRoot: mapsRoot, editorRoot: pluginEditorRoot }).then(function (maps) {
+       response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+       response.end(JSON.stringify(maps));
+     }).catch(function (error) {
+diff --git a/Install-CourseStudio.ps1 b/Install-CourseStudio.ps1
+index 22956c2..0f5e6b1 100644
+--- a/Install-CourseStudio.ps1
++++ b/Install-CourseStudio.ps1
+@@ -5,6 +5,10 @@ param(
+ 
+     [string]$BepInExRoot,
+ 
++    # The course library folder, overriding the pointer file and the default. The setup program and
++    # the test fixtures pass it; a normal install leaves it empty and uses the pointer or the default.
++    [string]$CourseLibrary = '',
++
+     [switch]$AllowDraft
+ )
+ 
+@@ -179,6 +183,61 @@ if (-not (Test-Path -LiteralPath $destinationSampleCourse -PathType Leaf)) {
+     Copy-Item -LiteralPath $sourceSampleCourse -Destination $destinationSampleCourse
+ }
+ 
++# --- the course library -----------------------------------------------------------
++# Player content - course JSON and card images, imported map bundles - lives outside the game and
++# mod folders, in a library folder named by a course-library.txt pointer beside the plugin dll. The
++# setup creates the library when the pointer is new and moves content that accumulated in the plugin
++# folder (older installs, or packages installed by an older package script) into it, so the plugin
++# folder holds program files and the library is the single source of truth for content.
++$libraryPointer = Resolve-ChildPath $destinationPluginRoot 'course-library.txt' 'Course library pointer'
++$libraryRoot = $null
++if (-not [string]::IsNullOrWhiteSpace($CourseLibrary)) {
++    $libraryRoot = [IO.Path]::GetFullPath($CourseLibrary)
++} elseif (-not [string]::IsNullOrWhiteSpace($env:DGM_COURSE_LIBRARY)) {
++    $libraryRoot = [IO.Path]::GetFullPath($env:DGM_COURSE_LIBRARY)
++}
++if ($libraryRoot) {
++    Set-Content -LiteralPath $libraryPointer -Value $libraryRoot -Encoding ASCII
++    Write-Host "Course library: $libraryRoot (named by course-library.txt beside the plugin)."
++} elseif (Test-Path -LiteralPath $libraryPointer -PathType Leaf) {
++    $libraryRoot = (Get-Content -LiteralPath $libraryPointer -TotalCount 1).Trim()
++    if (-not [IO.Path]::IsPathRooted($libraryRoot)) {
++        throw "The course library pointer does not name an absolute folder: $libraryPointer"
++    }
++    Write-Host "Course library: $libraryRoot (from course-library.txt beside the plugin)."
++} else {
++    $libraryRoot = if (Test-Path -LiteralPath 'C:\Games' -PathType Container) {
++        'C:\Games\DiscGolfMasters_Courses'
++    } else {
++        Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Disc Golf Masters Courses'
++    }
++    Set-Content -LiteralPath $libraryPointer -Value $libraryRoot -Encoding ASCII
++    Write-Host "Course library: $libraryRoot (named by course-library.txt beside the plugin)."
++}
++Assert-NoReparsePoints ([IO.Path]::GetPathRoot($libraryRoot)) (Join-Path $libraryRoot 'Courses')
++Assert-NoReparsePoints ([IO.Path]::GetPathRoot($libraryRoot)) (Join-Path $libraryRoot 'Maps')
++New-Item -ItemType Directory -Force -Path (Join-Path $libraryRoot 'Courses'), (Join-Path $libraryRoot 'Maps') | Out-Null
++
++foreach ($contentFolder in @('Courses', 'Maps')) {
++    $sourceFolder = Join-Path $destinationPluginRoot $contentFolder
++    if (-not (Test-Path -LiteralPath $sourceFolder -PathType Container)) { continue }
++    foreach ($contentFile in (Get-ChildItem -LiteralPath $sourceFolder -File -Recurse)) {
++        $contentRelative = Get-RelativePathUnderRoot $sourceFolder $contentFile.FullName 'Course content'
++        $libraryTarget = Join-Path $libraryRoot (Join-Path $contentFolder $contentRelative)
++        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $libraryTarget) | Out-Null
++        if (-not (Test-Path -LiteralPath $libraryTarget)) {
++            Move-Item -LiteralPath $contentFile.FullName -Destination $libraryTarget
++            Write-Host "  moved content to the library: $contentFolder\$contentRelative"
++        } elseif ((Get-FileHash -LiteralPath $contentFile.FullName -Algorithm SHA256).Hash -eq
++                  (Get-FileHash -LiteralPath $libraryTarget -Algorithm SHA256).Hash) {
++            # The library already holds the exact same bytes; the plugin-side copy is a duplicate.
++            Remove-Item -LiteralPath $contentFile.FullName
++        } else {
++            Write-Warning "Course content stayed in the plugin folder because the library holds a different '$contentFolder\$contentRelative': $($contentFile.FullName)"
++        }
++    }
++}
++
+ # The shared mod loader keeps the record of which files belong to which mod. Register with it when
+ # this game folder has a loader, so uninstalling Course Studio later removes only these files and
+ # leaves the loader, the other mod, and everything under Courses\ and Maps\ alone.
+@@ -196,7 +255,7 @@ if (Test-Path -LiteralPath $loaderModule -PathType Leaf) {
+         $installedDll = Resolve-ChildPath $destinationPluginRoot 'CustomCourseLoader.dll' 'Installed plugin DLL'
+         Register-DgmMod -GameDir $gameRootFull -LoaderRoot $loaderRoot -ModId 'coursestudio' -Name 'Course Studio' `
+             -Version ([string]$manifest.pluginVersion) -PluginPath $installedDll -Files @($installedDll) `
+-            -Keep @($destinationCoursesRoot, $destinationMapsRoot, $destinationEditorRoot) `
++            -Keep @((Join-Path $libraryRoot 'Courses'), (Join-Path $libraryRoot 'Maps'), $destinationCoursesRoot, $destinationMapsRoot, $destinationEditorRoot) `
+             -Installer 'Install-CourseStudio.ps1' -RecordFile (Join-Path $packageRoot 'game-root.txt') | ForEach-Object {
+                 Write-Host "  registered $($_.Mod['id']) v$($_.Mod['version'])"
+                 Write-Host "  $($_.Write['Action']) $($_.Write['Path'])"
+diff --git a/Plugin.cs b/Plugin.cs
+index e593b53..8f5dbec 100644
+--- a/Plugin.cs
++++ b/Plugin.cs
+@@ -23,7 +23,8 @@ public sealed class Plugin : BasePlugin
+         LogSource = Log;
+         PersonalBests = new CustomPersonalBests(Path.Combine(Paths.ConfigPath, "CustomCourseLoader.personal-bests.json"), message => LogSource.LogWarning(message));
+         Log.LogInfo("Initializing the custom course loader.");
+-        var courseFolder = Path.Combine(Paths.PluginPath, "CustomCourseLoader", "Courses");
++        var courseFolder = ContentRoots.CoursesFolder;
++        Log.LogInfo($"Course content root: {ContentRoots.LibraryFolder}{(ContentRoots.UsesLibraryPointer ? " (course-library.txt)" : " (plugin folder)")}.");
+         Registry = new CourseRegistry(courseFolder, LogSource);
+         Registry.LoadDefinitions();
+         Log.LogInfo($"Parsed {Registry.Definitions.Count} custom course definition(s).");
+diff --git a/README.md b/README.md
+index 15a2917..3b215fd 100644
+--- a/README.md
++++ b/README.md
+@@ -49,7 +49,7 @@ $gameRoot = 'C:\Games\Disc Golf Masters'
+ dotnet build .\CustomCourseLoader.csproj -c Release "-p:GameRoot=$gameRoot" "-p:CheckEolTargetFramework=false"
+ ~~~
+ 
+-Run the command from the source project folder and replace `$gameRoot` with your Disc Golf Masters installation. A release archive stores source under `Source/CustomCourseLoader`, separate from the game folder, so pass the actual game path explicitly. Players can use the one-click setup or the archive-root `Install-CourseStudio.ps1`; both preserve player courses, maps, generated catalogs/previews, and personal-best data. Both ask the shared mod loader for the game's startup files and the plugin folder (see [the loader page](docs/MOD_LOADER.md)): on a game that already loads TechDiscMod, Course Studio adds only its own plugin, and either mod's setup installs the loader's manager window and its shortcut. Contributors may use `.\build.ps1 -GameRoot $gameRoot` to build and install from source. Use `.\New-ReleasePackage.ps1 -Draft -GameRoot $gameRoot` for a local review archive or `-Prerelease` for an explicitly experimental beta. Stable packaging remains gated on the open checks in the [release checklist](docs/RELEASE_CHECKLIST.md).
++Run the command from the source project folder and replace `$gameRoot` with your Disc Golf Masters installation. A release archive stores source under `Source/CustomCourseLoader`, separate from the game folder, so pass the actual game path explicitly. Players can use the one-click setup or the archive-root `Install-CourseStudio.ps1`; both preserve player courses, maps, generated catalogs/previews, and personal-best data. Both ask the shared mod loader for the game's startup files and the plugin folder (see [the loader page](docs/MOD_LOADER.md)): on a game that already loads TechDiscMod, Course Studio adds only its own plugin, and either mod's setup installs the loader's manager window and its shortcut. Contributors may use `.\build.ps1 -GameRoot $gameRoot` to build and install from source. Player content (course JSON/cards and imported map bundles) lives in a course library folder outside the game and mod folders, named by `course-library.txt` beside the plugin dll; with no pointer it stays in the plugin folder, and Setup moves stray plugin-folder content into the library on the next run (see [the player guide](docs/PLAYER_GUIDE.md#where-your-custom-courses-and-maps-live)). Use `.\New-ReleasePackage.ps1 -Draft -GameRoot $gameRoot` for a local review archive or `-Prerelease` for an explicitly experimental beta. Stable packaging remains gated on the open checks in the [release checklist](docs/RELEASE_CHECKLIST.md).
+ 
+ ## Release status
+ 
+diff --git a/Runtime/ContentRoots.cs b/Runtime/ContentRoots.cs
+new file mode 100644
+index 0000000..5114408
+--- /dev/null
++++ b/Runtime/ContentRoots.cs
+@@ -0,0 +1,62 @@
++using System;
++using System.IO;
++using BepInEx;
++
++namespace DgmCustomCourses
++{
++    /// <summary>
++    /// The folder player content lives in: the course JSON and card images under Courses\ and the
++    /// imported map bundles under Maps\. By default that is the plugin folder beside the dll, which
++    /// is where every install made before the library existed keeps its content. A player, or the
++    /// setup program, can instead put content in a library folder outside the game and mod folders
++    /// and name it in a course-library.txt pointer file beside the dll: one line holding an absolute
++    /// path. With the pointer present and readable the library is the single source of truth and the
++    /// plugin folder holds program files only; with the pointer absent, empty, or unreadable every
++    /// root falls back to the plugin folder, so nothing about an older install changes. The pointer
++    /// is read once, when the plugin loads; moving it is a game restart.
++    /// </summary>
++    internal static class ContentRoots
++    {
++        internal const string PointerFileName = "course-library.txt";
++
++        /// <summary>The plugin's own folder: program files, the pointer file, and the fallback content root.</summary>
++        internal static readonly string PluginFolder;
++
++        /// <summary>The content root: the library folder when the pointer names one, else the plugin folder.</summary>
++        internal static readonly string LibraryFolder;
++
++        /// <summary>True when the content root comes from the pointer file rather than the plugin folder.</summary>
++        internal static readonly bool UsesLibraryPointer;
++
++        internal static string CoursesFolder => Path.Combine(LibraryFolder, "Courses");
++        internal static string MapsFolder => Path.Combine(LibraryFolder, "Maps");
++
++        static ContentRoots()
++        {
++            PluginFolder = Path.GetFullPath(Path.Combine(Paths.PluginPath, "CustomCourseLoader"));
++            var pointer = Path.Combine(PluginFolder, PointerFileName);
++            string line = null;
++            if (File.Exists(pointer))
++            {
++                try
++                {
++                    line = (File.ReadAllText(pointer) ?? "").Split('\n')[0].Trim();
++                }
++                catch (Exception ex)
++                {
++                    Plugin.LogSource?.LogWarning($"Course library pointer '{pointer}' could not be read ({ex.Message}); using the plugin folder for content.");
++                }
++            }
++
++            if (!string.IsNullOrEmpty(line) && Path.IsPathRooted(line))
++            {
++                LibraryFolder = Path.GetFullPath(line);
++                UsesLibraryPointer = true;
++            }
++            else
++            {
++                LibraryFolder = PluginFolder;
++            }
++        }
++    }
++}
+\ No newline at end of file
+diff --git a/Runtime/ImportedFoliageInteraction.cs b/Runtime/ImportedFoliageInteraction.cs
+index e566cd1..0034934 100644
+--- a/Runtime/ImportedFoliageInteraction.cs
++++ b/Runtime/ImportedFoliageInteraction.cs
+@@ -119,7 +119,7 @@ internal static class ImportedFoliageInteraction
+     {
+         try
+         {
+-            var path = System.IO.Path.Combine(BepInEx.Paths.PluginPath, "CustomCourseLoader", "Maps", "thunder-hollow-map", "trees-manifest.json");
++            var path = System.IO.Path.Combine(ContentRoots.MapsFolder, "thunder-hollow-map", "trees-manifest.json");
+             if (!System.IO.File.Exists(path))
+             {
+                 Plugin.LogSource.LogWarning($"Imported foliage interaction: no tree manifest at '{path}'.");
+diff --git a/Runtime/MapSceneRuntime.cs b/Runtime/MapSceneRuntime.cs
+index 1159300..1bdbc5b 100644
+--- a/Runtime/MapSceneRuntime.cs
++++ b/Runtime/MapSceneRuntime.cs
+@@ -325,13 +325,13 @@ internal static class MapSceneRuntime
+ 
+     private static string ResolvePackagePath(string relativePath)
+     {
+-        var root = Path.GetFullPath(Path.Combine(Paths.PluginPath, "CustomCourseLoader"));
++        var root = ContentRoots.LibraryFolder;
+         var candidate = Path.GetFullPath(Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar)));
+         var rootWithSeparator = root.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
+             ? root
+             : root + Path.DirectorySeparatorChar;
+         if (!candidate.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase))
+-            throw new InvalidDataException("Map package path escapes the CustomCourseLoader folder.");
++            throw new InvalidDataException("Map package path escapes the Course Studio content folder.");
+         return candidate;
+     }
+ 
+diff --git a/Setup-CourseStudio.ps1 b/Setup-CourseStudio.ps1
+index da6656c..a7b35a7 100644
+--- a/Setup-CourseStudio.ps1
++++ b/Setup-CourseStudio.ps1
+@@ -26,6 +26,8 @@ param(
+     [string]$Setup = '',
+     [string[]]$ShortcutDir = @(),
+     [switch]$NoDesktopShortcut,
++    # The course library folder; empty leaves the installer to use the pointer file or its default.
++    [string]$CourseLibrary = '',
+     [switch]$AllowDraft,
+     [switch]$NoShortcut,
+     [string]$BepInExArchive,
+@@ -320,7 +322,9 @@ try {
+     if (Test-Path -LiteralPath $packageManifest -PathType Leaf) {
+         $studioVersion = [string]((Get-Content -LiteralPath $packageManifest -Raw | ConvertFrom-Json).pluginVersion)
+     }
+-    & (Join-Path $PackageRoot 'Install-CourseStudio.ps1') -GameRoot $GameRoot -BepInExRoot $bepInExRoot -AllowDraft:$AllowDraft
++    $installArgs = @{ GameRoot = $GameRoot; BepInExRoot = $bepInExRoot; AllowDraft = $AllowDraft }
++    if (-not [string]::IsNullOrWhiteSpace($CourseLibrary)) { $installArgs.CourseLibrary = $CourseLibrary }
++    & (Join-Path $PackageRoot 'Install-CourseStudio.ps1') @installArgs
+     # This setup put BepInEx into the game folder itself, so this folder is now a loader. The mod
+     # loader owns those two game-folder files, and the ini it writes says enabled = true and
+     # ignore_disable_switch = true - a DOORSTOP_DISABLE inherited from Steam would otherwise start
+diff --git a/Tools/Install-CourseModPackage.ps1 b/Tools/Install-CourseModPackage.ps1
+index 438aab6..7ac77b7 100644
+--- a/Tools/Install-CourseModPackage.ps1
++++ b/Tools/Install-CourseModPackage.ps1
+@@ -1,8 +1,14 @@
+ [CmdletBinding()]
+ param(
+-    [Parameter(Mandatory = $true)][string]$GameRoot,
++    [string]$GameRoot = '',
++    # The plugin folder directly, for installs that do not live under a game folder's BepInEx (a
++    # shared mod loader's plugin folder, for instance). Exactly one of -GameRoot and -PluginRoot.
++    [string]$PluginRoot = '',
+     [switch]$Overwrite
+ )
++if ([string]::IsNullOrWhiteSpace($GameRoot) -eq [string]::IsNullOrWhiteSpace($PluginRoot)) {
++    throw 'Pass exactly one of -GameRoot <game folder> or -PluginRoot <Course Studio plugin folder>.'
++}
+ 
+ $ErrorActionPreference = 'Stop'
+ $packageRoot = [IO.Path]::GetFullPath($PSScriptRoot)
+@@ -11,8 +17,21 @@ $packageRoot = [IO.Path]::GetFullPath($PSScriptRoot)
+ $hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScriptRoot 'Tools\FileHashShim.ps1')) |
+     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+ if ($hashShim) { . $hashShim }
+-$gameRootFull = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $GameRoot).Path).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+-$pluginRoot = [IO.Path]::GetFullPath((Join-Path $gameRootFull 'BepInEx\plugins\CustomCourseLoader')).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
++if (-not [string]::IsNullOrWhiteSpace($GameRoot)) {
++    $gameRootFull = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $GameRoot).Path).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
++    $pluginRoot = [IO.Path]::GetFullPath((Join-Path $gameRootFull 'BepInEx\plugins\CustomCourseLoader')).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
++} else {
++    $pluginRoot = [IO.Path]::GetFullPath($PluginRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
++}
++# The content root mirrors the plugin's course-library.txt pointer: when it names an absolute folder
++# the package's Courses and Maps go to that library, outside the game and mod folders; without it the
++# plugin folder holds its own content, as before the library existed.
++$contentRoot = $pluginRoot
++$libraryPointer = Join-Path $pluginRoot 'course-library.txt'
++if (Test-Path -LiteralPath $libraryPointer -PathType Leaf) {
++    $pointerLine = (Get-Content -LiteralPath $libraryPointer -TotalCount 1) | ForEach-Object { $_.Trim() }
++    if ($pointerLine -and [IO.Path]::IsPathRooted($pointerLine)) { $contentRoot = [IO.Path]::GetFullPath($pointerLine) }
++}
+ $manifestPath = Join-Path $packageRoot 'manifest.json'
+ $payloadRoot = Join-Path $packageRoot 'Payload'
+ if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf) -or -not (Test-Path -LiteralPath $payloadRoot -PathType Container)) {
+@@ -21,18 +40,20 @@ if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf) -or -not (Test-Pa
+ if (-not (Test-Path -LiteralPath $pluginRoot -PathType Container)) {
+     throw 'Course Studio is not installed in this game folder. Install Course Studio before installing a course package.'
+ }
+-foreach ($managedRoot in @(
+-    (Join-Path $gameRootFull 'BepInEx'),
+-    (Join-Path $gameRootFull 'BepInEx\plugins'),
+-    $pluginRoot
+-)) {
++$managedRoots = @($pluginRoot, $contentRoot)
++if (-not [string]::IsNullOrWhiteSpace($GameRoot)) {
++    $managedRoots = @((Join-Path $gameRootFull 'BepInEx'), (Join-Path $gameRootFull 'BepInEx\plugins')) + $managedRoots
++}
++foreach ($managedRoot in $managedRoots) {
+     if ((Test-Path -LiteralPath $managedRoot) -and ((Get-Item -LiteralPath $managedRoot -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+         throw "Refusing to install through a linked game-data directory: $managedRoot"
+     }
+ }
+-foreach ($dependency in @('BepInEx\core\BepInEx.Core.dll', 'BepInEx\core\BepInEx.Unity.IL2CPP.dll')) {
+-    if (-not (Test-Path -LiteralPath (Join-Path $gameRootFull $dependency) -PathType Leaf)) {
+-        throw "BepInEx 6 IL2CPP is missing from the game folder: $dependency"
++if (-not [string]::IsNullOrWhiteSpace($GameRoot)) {
++    foreach ($dependency in @('BepInEx\core\BepInEx.Core.dll', 'BepInEx\core\BepInEx.Unity.IL2CPP.dll')) {
++        if (-not (Test-Path -LiteralPath (Join-Path $gameRootFull $dependency) -PathType Leaf)) {
++            throw "BepInEx 6 IL2CPP is missing from the game folder: $dependency"
++        }
+     }
+ }
+ if (@(Get-Process -Name 'Disc Golf Masters' -ErrorAction SilentlyContinue).Count -gt 0) {
+@@ -132,7 +153,7 @@ try {
+         }
+     }
+ 
+-    $existingCourseFiles = Get-ChildItem -LiteralPath (Join-Path $pluginRoot 'Courses') -Filter '*.json' -File -ErrorAction SilentlyContinue
++    $existingCourseFiles = Get-ChildItem -LiteralPath (Join-Path $contentRoot 'Courses') -Filter '*.json' -File -ErrorAction SilentlyContinue
+     $otherCourseReferences = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+     foreach ($existingCourseFile in $existingCourseFiles) {
+         if ([string]::Equals($existingCourseFile.Name, [IO.Path]::GetFileName($courseJsonPaths[0]), [StringComparison]::OrdinalIgnoreCase)) { continue }
+@@ -157,9 +178,9 @@ try {
+ 
+     $targets = [System.Collections.Generic.List[object]]::new()
+     foreach ($relative in ($manifestFiles.Keys | Sort-Object)) {
+-        $target = [IO.Path]::GetFullPath((Join-Path $pluginRoot ($relative.Replace('/', [IO.Path]::DirectorySeparatorChar))))
+-        $pluginPrefix = $pluginRoot + [IO.Path]::DirectorySeparatorChar
+-        if (-not $target.StartsWith($pluginPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "Install path escapes the plugin folder: $relative" }
++        $target = [IO.Path]::GetFullPath((Join-Path $contentRoot ($relative.Replace('/', [IO.Path]::DirectorySeparatorChar))))
++        $contentPrefix = $contentRoot + [IO.Path]::DirectorySeparatorChar
++        if (-not $target.StartsWith($contentPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "Install path escapes the content folder: $relative" }
+         if ((Test-Path -LiteralPath $target) -and -not $Overwrite) { throw "File already exists; nothing was installed: $target (pass -Overwrite to replace package files)." }
+         if ((Test-Path -LiteralPath $target) -and $Overwrite -and $otherCourseReferences.Contains($relative)) {
+             $existingHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+@@ -172,8 +193,8 @@ try {
+     }
+ 
+     foreach ($targetInfo in $targets) {
+-        $current = $pluginRoot
+-        $relativeTarget = $targetInfo.Target.Substring($pluginRoot.Length).TrimStart([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
++        $current = $contentRoot
++        $relativeTarget = $targetInfo.Target.Substring($contentRoot.Length).TrimStart([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+         foreach ($part in $relativeTarget.Split([char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar), [StringSplitOptions]::RemoveEmptyEntries)) {
+             $current = Join-Path $current $part
+             if (Test-Path -LiteralPath $current) {
+@@ -196,7 +217,7 @@ try {
+         $installedTargets.Add($targetInfo.Target)
+         Copy-Item -LiteralPath $targetInfo.Staged -Destination $targetInfo.Target -Force
+     }
+-    Write-Host "Installed '$($manifest.name)' ($($manifest.id) $($manifest.version)) into $pluginRoot."
++    Write-Host "Installed '$($manifest.name)' ($($manifest.id) $($manifest.version)) into $contentRoot."
+     Write-Host "Required Course Studio version: $($manifest.minimumCourseStudioVersion). Imported map files included: $($manifest.importedMap)."
+ }
+ catch {
+diff --git a/Tools/New-CourseModPackage.ps1 b/Tools/New-CourseModPackage.ps1
+index c1a6726..e589abe 100644
+--- a/Tools/New-CourseModPackage.ps1
++++ b/Tools/New-CourseModPackage.ps1
+@@ -177,13 +177,19 @@ Disc Golf Masters course package **$($course.id) $PackageVersion**.
+ Required Course Studio version: $requiredLoaderVersion.
+ Author: $Author
+ 
+-Close Disc Golf Masters and extract this archive. Install Course Studio $requiredLoaderVersion or newer first. In PowerShell, run:
++Close Disc Golf Masters and extract this archive. Install Course Studio $requiredLoaderVersion or newer first. In PowerShell, from the extracted folder, run:
+ 
+ ~~~powershell
+ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-CourseModPackage.ps1 -GameRoot 'C:\Games\Disc Golf Masters'
+ ~~~
+ 
+-Back up custom course data before replacing an existing layout. Existing files are kept unless `-Overwrite` is passed.
++or, when Course Studio loads through a shared mod loader whose plugin folder lives outside the game folder:
++
++~~~powershell
++powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-CourseModPackage.ps1 -PluginRoot 'C:\Games\DiscGolfMasters_TechDiscMod\BepInEx\plugins\CustomCourseLoader'
++~~~
++
++When Course Studio's course library is configured (a course-library.txt beside the plugin), the course and map files are installed into that library folder, outside the game and mod folders; without a library they install into the plugin folder. Back up custom course data before replacing an existing layout. Existing files are kept unless `-Overwrite` is passed.
+ 
+ Imported map bundles are included only when the package author has recorded a redistribution permission/source reference in the manifest. That reference is an author-provided record, not a legal determination by Course Studio.
+ "@
+diff --git a/Tools/TestCourseStudioInstaller.ps1 b/Tools/TestCourseStudioInstaller.ps1
+index b22d958..6b18e72 100644
+--- a/Tools/TestCourseStudioInstaller.ps1
++++ b/Tools/TestCourseStudioInstaller.ps1
+@@ -22,6 +22,10 @@ if (-not (Test-Path -LiteralPath $buildDll -PathType Leaf)) { throw "Build outpu
+ 
+ $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('Dgm-CourseStudio-installer-test-' + [Guid]::NewGuid().ToString('N'))
+ if (Test-Path -LiteralPath $tempRoot) { throw "Refusing to reuse an existing temporary path: $tempRoot" }
++# The course library lives beside the fixture, outside every fake game folder, so a test run never
++# touches this machine's library and every install under test writes its pointer into the fixture.
++$libraryRoot = Join-Path $tempRoot 'CourseLibrary'
++$env:DGM_COURSE_LIBRARY = $libraryRoot
+ $packageRoot = Join-Path $tempRoot 'Package'
+ $freshGameRoot = Join-Path $tempRoot 'FreshGame'
+ $updateGameRoot = Join-Path $tempRoot 'UpdateGame'
+@@ -69,7 +73,8 @@ try {
+     & (Join-Path $packageRoot 'Install-CourseStudio.ps1') -GameRoot $freshGameRoot -AllowDraft
+     $freshPluginRoot = Join-Path $freshGameRoot 'BepInEx\plugins\CustomCourseLoader'
+     Assert-True ((Get-Hash (Join-Path $freshPluginRoot 'CustomCourseLoader.dll')) -eq (Get-Hash $buildDll)) 'fresh install did not copy the plugin DLL.'
+-    Assert-True ((Get-Hash (Join-Path $freshPluginRoot 'Courses\SampleMeadowNine.json')) -eq (Get-Hash $sampleSource)) 'fresh install did not copy the sample course.'
++    Assert-True (Test-Path -LiteralPath (Join-Path $freshPluginRoot 'course-library.txt') -PathType Leaf) 'fresh install did not write the course library pointer.'
++    Assert-True ((Get-Hash (Join-Path $libraryRoot 'Courses\SampleMeadowNine.json')) -eq (Get-Hash $sampleSource)) 'fresh install did not place the sample course in the course library.'
+     Assert-True (Test-Path -LiteralPath (Join-Path $freshPluginRoot 'CourseEditor\catalog.js') -PathType Leaf) 'fresh install did not create the generated-catalog placeholder.'
+     Assert-True (Test-Path -LiteralPath (Join-Path $freshPluginRoot 'CourseEditor\assets\maps') -PathType Container) 'fresh install did not create the map-preview folder.'
+     Assert-True (Test-Path -LiteralPath (Join-Path $freshPluginRoot 'Maps') -PathType Container) 'fresh install did not create the Maps folder.'
+@@ -102,15 +107,33 @@ try {
+     [IO.File]::WriteAllText($existingEditorIndex, '<html>old</html>')
+     [IO.File]::WriteAllText($existingEditorCore, '/* old editor */')
+ 
+-    $preservedPaths = @($existingSample, $existingCourse, $existingCard, $existingMap, $existingCatalog, $updateMapPreview, $personalBestPath)
+-    $preserved = @($preservedPaths | ForEach-Object { Get-Hash $_ })
++    # Course and map content migrates to the library on the update; the editor catalog, the generated
++    # previews and the personal-best file stay where they are. Both locations must keep the bytes.
++    $inPlacePreserved = @($existingCatalog, $updateMapPreview, $personalBestPath)
++    $inPlaceHashes = @($inPlacePreserved | ForEach-Object { Get-Hash $_ })
++    # This phase gets its own library: the fresh install above already filled the first one, and a
++    # second library holding a different file of the same name is the conflict case the installer
++    # must not silently overwrite.
++    $updateLibrary = Join-Path $tempRoot 'UpdateLibrary'
++    $env:DGM_COURSE_LIBRARY = $updateLibrary
++    $movedPreserved = @(
++        @{ Source = $existingSample; Target = (Join-Path $updateLibrary 'Courses\SampleMeadowNine.json') },
++        @{ Source = $existingCourse; Target = (Join-Path $updateLibrary 'Courses\player-course.json') },
++        @{ Source = $existingCard; Target = (Join-Path $updateLibrary 'Courses\player-course-card.png') },
++        @{ Source = $existingMap; Target = (Join-Path $updateLibrary 'Maps\ExistingMap\scene.bundle') }
++    )
++    $movedHashes = @($movedPreserved | ForEach-Object { Get-Hash $_.Source })
+     & (Join-Path $packageRoot 'Install-CourseStudio.ps1') -GameRoot $updateGameRoot -AllowDraft
+ 
+     Assert-True ((Get-Hash $oldPlugin) -eq (Get-Hash $buildDll)) 'update did not replace the plugin DLL.'
+     Assert-True ((Get-Hash $existingEditorIndex) -eq (Get-Hash (Join-Path $editorSource 'index.html'))) 'update did not refresh the editor page.'
+     Assert-True ((Get-Hash $existingEditorCore) -eq (Get-Hash (Join-Path $editorSource 'app-core.js'))) 'update did not refresh the editor scripts.'
+-    for ($i = 0; $i -lt $preservedPaths.Count; $i++) {
+-        Assert-True ((Get-Hash $preservedPaths[$i]) -eq $preserved[$i]) "update changed player data: $($preservedPaths[$i])"
++    for ($i = 0; $i -lt $inPlacePreserved.Count; $i++) {
++        Assert-True ((Get-Hash $inPlacePreserved[$i]) -eq $inPlaceHashes[$i]) "update changed player data: $($inPlacePreserved[$i])"
++    }
++    for ($i = 0; $i -lt $movedPreserved.Count; $i++) {
++        Assert-True ((Get-Hash $movedPreserved[$i].Target) -eq $movedHashes[$i]) "update changed or lost player data migrated to the library: $($movedPreserved[$i].Source)"
++        Assert-True (-not (Test-Path -LiteralPath $movedPreserved[$i].Source)) "update left migrated player data behind in the plugin folder: $($movedPreserved[$i].Source)"
+     }
+ 
+     $releaseGameRoot = Join-Path $tempRoot 'BlockedDraftGame'
+@@ -145,6 +168,8 @@ try {
+         }
+         $archiveDataHashes = @($archiveData | ForEach-Object { Get-Hash $_.Path })
+ 
++        $archiveLibrary = Join-Path $tempRoot 'ArchiveLibrary'
++        $env:DGM_COURSE_LIBRARY = $archiveLibrary
+         $extractedManifest = Get-Content -LiteralPath (Join-Path $extractedPackageRoot 'package-manifest.json') -Raw | ConvertFrom-Json
+         $extractedInstaller = Join-Path $extractedPackageRoot 'Install-CourseStudio.ps1'
+         if ($extractedManifest.draft) {
+@@ -157,9 +182,16 @@ try {
+         $archiveInstalledDll = Join-Path $archivePluginRoot 'CustomCourseLoader.dll'
+         $archivePackagedDll = Join-Path $extractedPackageRoot 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll'
+         Assert-True ((Get-Hash $archiveInstalledDll) -eq (Get-Hash $archivePackagedDll)) 'the archive installer did not copy its packaged plugin DLL.'
+-        Assert-True (Test-Path -LiteralPath (Join-Path $archivePluginRoot 'Courses\SampleMeadowNine.json') -PathType Leaf) 'the archive installer did not add the bundled sample course.'
++        Assert-True (Test-Path -LiteralPath (Join-Path $archiveLibrary 'Courses\SampleMeadowNine.json') -PathType Leaf) 'the archive installer did not place the bundled sample course in the course library.'
+         for ($i = 0; $i -lt $archiveData.Count; $i++) {
+-            Assert-True ((Get-Hash $archiveData[$i].Path) -eq $archiveDataHashes[$i]) "the archive installer changed existing player data: $($archiveData[$i].Path)"
++            $checkPath = $archiveData[$i].Path
++            $archiveRelative = $archiveData[$i].Path.Substring($archivePluginRoot.Length + 1)
++            $archiveTop = $archiveRelative.Split([char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar), [StringSplitOptions]::RemoveEmptyEntries)[0]
++            if ($archiveTop -ieq 'Courses' -or $archiveTop -ieq 'Maps') {
++                $checkPath = Join-Path $archiveLibrary $archiveRelative
++                Assert-True (-not (Test-Path -LiteralPath $archiveData[$i].Path)) "the archive installer left migrated player data behind in the plugin folder: $($archiveData[$i].Path)"
++            }
++            Assert-True ((Get-Hash $checkPath) -eq $archiveDataHashes[$i]) "the archive installer changed existing player data: $($archiveData[$i].Path)"
+         }
+ 
+         # The one-click bootstrap launches setup with Windows PowerShell -File.
+diff --git a/Tools/TestOneClickSetup.ps1 b/Tools/TestOneClickSetup.ps1
+index 9a4e4e5..b1f2a1f 100644
+--- a/Tools/TestOneClickSetup.ps1
++++ b/Tools/TestOneClickSetup.ps1
+@@ -19,6 +19,8 @@ if ($archiveShim) { . $archiveShim }
+ $root = Join-Path ([IO.Path]::GetTempPath()) ('DgmOneClickTest-' + [Guid]::NewGuid().ToString('N'))
+ $game = Join-Path $root 'Game'
+ $package = Join-Path $root 'Package'
++# The course library lives beside the fixture so the fixture run never touches the machine's library.
++$env:DGM_COURSE_LIBRARY = Join-Path $root 'CourseLibrary'
+ function Assert-Test([bool]$condition, [string]$message) { if (-not $condition) { throw "One-click setup test failed: $message" } }
+ try {
+     New-Item -ItemType Directory -Path $game -Force | Out-Null
+@@ -49,8 +51,14 @@ try {
+     $oldConfig = (Get-FileHash -LiteralPath $doorstop).Hash
+     $oldCore = (Get-FileHash -LiteralPath (Join-Path $game 'BepInEx\core\BepInEx.Core.dll')).Hash
+     & $setup -GameRoot $game -PackageRoot $package -AllowDraft -NoShortcut
+-    Assert-Test ((Get-Content -LiteralPath $course -Raw) -eq 'preserve-course') 'player course was changed'
+-    Assert-Test ((Get-Content -LiteralPath $map -Raw) -eq 'preserve-map') 'player map was changed'
++    # The update moved the plugin folder's course and map content into the course library; the bytes
++    # must survive the move, and the plugin folder must not keep a second copy.
++    $libraryCourse = Join-Path $env:DGM_COURSE_LIBRARY 'Courses\player-course.json'
++    $libraryMap = Join-Path $env:DGM_COURSE_LIBRARY 'Maps\keep\scene.bundle'
++    Assert-Test ((Get-Content -LiteralPath $libraryCourse -Raw) -eq 'preserve-course') 'player course was changed or lost in the move to the course library'
++    Assert-Test ((Get-Content -LiteralPath $libraryMap -Raw) -eq 'preserve-map') 'player map was changed or lost in the move to the course library'
++    Assert-Test (-not (Test-Path -LiteralPath $course)) 'player course was left behind in the plugin folder after the move to the course library'
++    Assert-Test (-not (Test-Path -LiteralPath $map)) 'player map was left behind in the plugin folder after the move to the course library'
+     Assert-Test ((Get-FileHash -LiteralPath (Join-Path $game 'BepInEx\core\BepInEx.Core.dll')).Hash -eq $oldCore) 'existing BepInEx was changed'
+     Assert-Test ((Get-FileHash -LiteralPath $doorstop).Hash -eq $oldConfig) 'existing Doorstop configuration was changed'
+     Assert-Test ((Get-Content -LiteralPath $otherPlugin -Raw) -eq 'preserve-other-plugin') 'other plugin was changed'
+@@ -94,13 +102,21 @@ try {
+     $externalConfig = "# TechDiscInput doorstop config`r`n[General]`r`nenabled = true`r`ntarget_assembly=$externalTarget`r`n[Il2Cpp]`r`ncoreclr_path=$externalDeploy\dotnet\coreclr.dll`r`ncorlib_dir=$externalDeploy\dotnet`r`n"
+     [IO.File]::WriteAllText((Join-Path $externalGame 'doorstop_config.ini'), $externalConfig)
+     $externalCoreHash = (Get-FileHash -LiteralPath $externalTarget).Hash
++    # This phase gets its own library, and an existing course in the external plugin folder: the
++    # install must move that content into the library instead of leaving it behind the active host.
++    $externalLibrary = Join-Path $root 'ExternalLibrary'
++    $env:DGM_COURSE_LIBRARY = $externalLibrary
++    $externalCourseDir = Join-Path $externalBep 'plugins\CustomCourseLoader\Courses'
++    New-Item -ItemType Directory -Force -Path $externalCourseDir | Out-Null
++    [IO.File]::WriteAllText((Join-Path $externalCourseDir 'player-course.json'), 'preserve-course')
+     & $setup -GameRoot $externalGame -PackageRoot $package -AllowDraft -NoShortcut
+     Assert-Test (Test-Path -LiteralPath (Join-Path $externalBep 'plugins\CustomCourseLoader\CustomCourseLoader.dll')) 'external active host did not receive Course Studio'
+     Assert-Test (-not (Test-Path -LiteralPath (Join-Path $externalGame 'BepInEx'))) 'a second inactive BepInEx was created in the game'
+     Assert-Test ((Get-Content -LiteralPath (Join-Path $externalGame 'doorstop_config.ini') -Raw) -eq $externalConfig) 'TechDiscMod configuration was changed'
+     Assert-Test ((Get-FileHash -LiteralPath $externalTarget).Hash -eq $externalCoreHash) 'external core was changed'
+     Assert-Test ((Get-Content -LiteralPath (Join-Path $externalBep 'plugins\OtherMod\OtherMod.dll') -Raw) -eq 'preserve-other-plugin') 'external other plugin was changed'
+-    Assert-Test ((Get-Content -LiteralPath (Join-Path $externalBep 'plugins\CustomCourseLoader\Courses\player-course.json') -Raw) -eq 'preserve-course') 'external course was changed'
++    Assert-Test ((Get-Content -LiteralPath (Join-Path $externalLibrary 'Courses\player-course.json') -Raw) -eq 'preserve-course') 'external course was changed or lost in the move to the course library'
++    Assert-Test (-not (Test-Path -LiteralPath (Join-Path $externalCourseDir 'player-course.json'))) 'external course was left behind in the plugin folder after the move to the course library'
+ 
+     foreach ($case in @('ForeignTarget', 'Disabled', 'DuplicateTarget', 'ForeignTargetWithCore', 'MissingHook')) {
+         $conflictGame = Join-Path $root $case
+diff --git a/docs/COURSE_FORMAT.md b/docs/COURSE_FORMAT.md
+index b080419..0f54679 100644
+--- a/docs/COURSE_FORMAT.md
++++ b/docs/COURSE_FORMAT.md
+@@ -1,8 +1,8 @@
+ # Course JSON format
+ 
+-Course definitions are UTF-8 JSON files stored in `BepInEx/plugins/CustomCourseLoader/Courses`. The loader accepts `schemaVersion` 1 and 2; Course Studio exports version 2. A course needs an ID, name, base course, and one to eighteen holes.
++Course definitions are UTF-8 JSON files stored in the `Courses` folder of the player's course library, the folder named by `course-library.txt` beside the plugin dll (see the [player guide](PLAYER_GUIDE.md#where-your-custom-courses-and-maps-live)); with no library pointer they are `BepInEx/plugins/CustomCourseLoader/Courses`, as before the library existed. The loader accepts `schemaVersion` 1 and 2; Course Studio exports version 2. A course needs an ID, name, base course, and one to eighteen holes.
+ 
+-That path is relative to the **active BepInEx installation**, which can live outside the game folder when shared with TechDiscMod. Setup prints the active plugin folder. Version 0.5.118 restores Solo card registration on DGM EA 1.8 without changing course JSON; optional built-in preview/catalog failures no longer stop registration. For example, the minimal course below still appears as a separate Solo card without an authored card image.
++That path is relative to the **course library** when one is configured, and to the **active BepInEx installation** otherwise, which can live outside the game folder when shared with TechDiscMod. Setup prints the content root it resolved. Version 0.5.118 restores Solo card registration on DGM EA 1.8 without changing course JSON; optional built-in preview/catalog failures no longer stop registration. For example, the minimal course below still appears as a separate Solo card without an authored card image.
+ 
+ ## Minimal course
+ 
+diff --git a/docs/PLAYER_GUIDE.md b/docs/PLAYER_GUIDE.md
+index 0fecef4..14d7775 100644
+--- a/docs/PLAYER_GUIDE.md
++++ b/docs/PLAYER_GUIDE.md
+@@ -14,7 +14,15 @@ Setup installs the loader and editor, uses an existing BepInEx installation wher
+ 
+ The release ZIP is an alternative for manual or advanced use. Extract it outside the game folder and run `Setup-CourseStudio.cmd`; this uses the same setup. The lower-level `Install-CourseStudio.ps1` requires BepInEx 6 IL2CPP to be installed already. The release does not contain the game, BepInEx, or imported map bundles. See the [supported environment](SUPPORTED_ENVIRONMENT.md) for tested versions and limits.
+ 
+-**Using TechDiscMod too:** either mod can be installed first, with either setup, and either one works on its own. Both load through one mod loader: whichever setup runs first brings it, and the setup that runs second finds it and adds only its own plugin - it writes no second BepInEx and no second startup file. The **Disc Golf Masters Mod Manager** shortcut (on the Desktop and in Start Menu → Programs → Disc Golf Masters) opens one window listing every mod installed on this loader: switch either mod off and back on, uninstall either one, or take every mod out so the game starts with no mods at all. Uninstalling Course Studio leaves TechDiscMod installed and loading, and the loader itself goes only with the last mod on it. Your `Courses`, `Maps`, previews and personal-best data are never deleted by an uninstall. Setup prints the active plugin folder; all `Courses` and `Maps` paths in this guide refer to that folder. Existing data in a previous inactive installation is preserved and must be imported/copied into the active folder. Nothing is installed separately for the loader - installing a mod is the whole install.
++**Using TechDiscMod too:** either mod can be installed first, with either setup, and either one works on its own. Both load through one mod loader: whichever setup runs first brings it, and the setup that runs second finds it and adds only its own plugin - it writes no second BepInEx and no second startup file. The **Disc Golf Masters Mod Manager** shortcut (on the Desktop and in Start Menu → Programs → Disc Golf Masters) opens one window listing every mod installed on this loader: switch either mod off and back on, uninstall either one, or take every mod out so the game starts with no mods at all. Uninstalling Course Studio leaves TechDiscMod installed and loading, and the loader itself goes only with the last mod on it. Your `Courses`, `Maps`, previews and personal-best data are never deleted by an uninstall. Setup prints the active plugin folder; all `Courses` and `Maps` paths in this guide refer to the course library described below. Existing data in a previous inactive installation is preserved and must be imported/copied into the active folder. Nothing is installed separately for the loader - installing a mod is the whole install.
++
++### Where your custom courses and maps live
++
++Course Studio keeps player content - the course JSON and card images under `Courses`, and the imported map bundles under `Maps` - in a **course library** folder of its own, outside the game folder and outside the mod folder. Setup creates it (`C:\Games\DiscGolfMasters_Courses`, or `Documents\Disc Golf Masters Courses` when `C:\Games` is not available) and names it in a `course-library.txt` file beside the plugin dll; the game and the editor both read the courses and maps from there.
++
++- To keep your library somewhere else, edit that one line - an absolute path - and restart the game.
++- With no `course-library.txt` present, content stays in the plugin folder beside the dll, exactly as older installs behave.
++- Course files found in the plugin folder (an older install, or a package installed by an older package script) are moved into the library by the next Setup run. Byte-identical duplicates are cleaned up; a conflicting file is left in place and reported. Uninstall never deletes library content.
+ 
+ ## 2. Install a separate course or map package
+ 
+@@ -27,11 +35,13 @@ First install Course Studio as above. A Course Studio course package is a ZIP co
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-CourseModPackage.ps1 -GameRoot 'C:\Games\Disc Golf Masters'
+    ~~~
+ 
++   When Course Studio loads through a shared mod loader whose plugin folder lives outside the game folder, pass `-PluginRoot <that plugin folder>` instead of `-GameRoot`. With a course library configured (see above), the package's courses and maps are installed into the library, outside the game and mod folders; without one, into the plugin folder.
++
+ 3. Read the output for errors. Start the game and choose the course in the **offline course selector**. If Course Studio was already open, select **Installed maps → Scan maps** to refresh its list.
+ 
+ The package installer verifies the package, paths and hashes. It refuses existing files by default; `-Overwrite` explicitly permits replacement, subject to shared-file checks. Back up your courses and maps first if replacing anything. Read the package README for its required loader version and any additional instructions. A layout-only package may require the recipient to obtain and convert the source map separately; follow its README and ensure the bundle paths match.
+ 
+-To install files manually, the plugin folder is `<game folder>\BepInEx\plugins\CustomCourseLoader`. Put the course JSON and referenced card/preview images directly in its `Courses` folder. Put scene and dependency bundles at the exact relative paths given in the JSON's `mapScene`, normally under `Maps`. Preserve all folder names; merely placing the original source ZIP in `Maps` does not convert it. Restart the game.
++To install files manually, put them in the course library's `Courses` and `Maps` folders (or the plugin folder's, when no library is configured): the course JSON and referenced card/preview images directly in `Courses`, and scene and dependency bundles at the exact relative paths given in the JSON's `mapScene`, normally under `Maps`. Preserve all folder names; merely placing the original source ZIP in `Maps` does not convert it. Restart the game.
+ 
+ ## 3. Open the editor and make a course
  
 -- 
 2.55.0.windows.3
