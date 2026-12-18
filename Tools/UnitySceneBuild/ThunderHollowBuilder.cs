@@ -1199,13 +1199,23 @@ public static class ThunderHollowBuilder
             float drift = Noise2(x * 0.035f, z * 0.035f);
             if (drift < 0.35f) continue;
             bool rough = kind == "rough";
-            float s = rough ? 1.2f + (float)rnd.NextDouble() * 0.8f : 0.7f + (float)rnd.NextDouble() * 0.5f;
+            // Studio's own sizes, in feet (tufts.ts): the grass clump's uSize is 1.6 and the
+            // wildflower's 1.3, each with the shader's (0.65 + 0.7·r1) per-instance jitter and a
+            // mix(0.8, 1.6) boost where the grass grows tall. The raw OBJ meshes are not unit
+            // height (the flower model is ~86 units tall), so MergeInstances normalizes them the
+            // way tufts.ts's loadModels does before these scales apply - instantiating the raw
+            // model grew 26-43 m "flowers" beside the tees.
+            float jitter = 0.65f + 0.7f * (float)rnd.NextDouble();
+            float tallBoost = rough ? 1.6f : 1.0f;
+            float s = 1.6f * jitter * tallBoost * ft;
             float yaw = (float)(rnd.NextDouble() * 6.2832f);
             var pos = new Vector3(x, SampleTerrainMeters(t, x, z) - 0.05f, z);
             grassSpots.Add((pos, yaw, s));
             if (rough && flowerSpots.Count < 200 && rnd.NextDouble() < 0.5)
             {
-                flowerSpots.Add((new Vector3(x, SampleTerrainMeters(t, x, z), z), yaw, 0.3f + (float)rnd.NextDouble() * 0.2f));
+                // Wildflowers only stand in long grass, so they take the tall end of the boost.
+                float fs = 1.3f * jitter * 1.4f * ft;
+                flowerSpots.Add((new Vector3(x, SampleTerrainMeters(t, x, z), z), yaw, fs));
             }
         }
 
@@ -1261,7 +1271,20 @@ public static class ThunderHollowBuilder
 
     static Mesh MergeInstances(Mesh src, List<(Vector3 pos, float yaw, float scale)> spots)
     {
-        var sv = src.vertices;
+        // tufts.ts loads its grass and flower models at unit height (base at y=0, scaled by
+        // 1/height) and instances them at their real size in feet; do the same normalization
+        // here so the spot scales are Studio's feet sizes, not raw model units.
+        var raw = src.vertices;
+        float minY = float.MaxValue, maxY = float.MinValue;
+        for (int i = 0; i < raw.Length; i++)
+        {
+            if (raw[i].y < minY) minY = raw[i].y;
+            if (raw[i].y > maxY) maxY = raw[i].y;
+        }
+        float unit = 1f / Math.Max(1e-3f, maxY - minY);
+        var sv = new Vector3[raw.Length];
+        for (int i = 0; i < raw.Length; i++)
+            sv[i] = new Vector3(raw[i].x * unit, (raw[i].y - minY) * unit, raw[i].z * unit);
         var st = src.triangles;
         var uv0 = new List<Vector2>(new Vector2[src.vertexCount]);
         src.GetUVs(0, uv0);
