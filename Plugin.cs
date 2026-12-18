@@ -67,55 +67,6 @@ public sealed class Plugin : BasePlugin
         }
         Log.LogInfo($"Installed custom course patches: {applied} applied, {skipped} skipped.");
 
-        // The 2026-12-16 update broke injected mouse input and the TechDisc UI driver, so the menu
-        // cannot be driven from outside. When autostart-probe.txt sits in the plugin folder, dump the
-        // game's own solo-start surface from the loaded interop instead of guessing at it.
-        if (File.Exists(Path.Combine(Paths.PluginPath, "CustomCourseLoader", "autostart-probe.txt")))
-            ProbeSoloStartSurface();
-
         Log.LogInfo($"Loaded {Registry.Definitions.Count} custom course definition(s). Open the Offline course selector to play them.");
-    }
-
-    private static void ProbeSoloStartSurface()
-    {
-        string[] wanted = { "SoloRoundManager", "SoloModeViewController", "SoloConfiguration", "CourseManager", "RoundManager", "GameManager", "CourseSelectionViewController" };
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            Type[] types;
-            try
-            {
-                types = assembly.GetTypes();
-            }
-            catch (ReflectionTypeLoadException partial)
-            {
-                types = partial.Types.Where(t => t != null).ToArray();
-            }
-            catch
-            {
-                continue;
-            }
-
-            foreach (var type in types)
-            {
-                if (Array.IndexOf(wanted, type.Name) < 0) continue;
-                LogSource.LogInfo($"AUTOSTART {assembly.GetName().Name}::{type.FullName} static={type.IsAbstract && type.IsSealed}");
-                MethodInfo[] methods;
-                try
-                {
-                    methods = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly);
-                }
-                catch (Exception ex)
-                {
-                    LogSource.LogWarning($"AUTOSTART cannot list methods of {type.FullName}: {ex.Message}");
-                    continue;
-                }
-
-                foreach (var method in methods)
-                {
-                    if (method.IsPrivate) continue;
-                    LogSource.LogInfo($"AUTOSTART M {method.Name}({string.Join(", ", method.GetParameters().Select(p => p.ParameterType.Name))}) static={method.IsStatic}");
-                }
-            }
-        }
     }
 }

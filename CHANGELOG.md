@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.118 candidate
+- Remove the abandoned in-game foliage swap path and the Thunder Hollow verification-era diagnostics that outlived their check: the per-throw basket scan and throw-time transform logs, the one-shot base-course foliage survey, the autostart surface probe, and the never-called scene polling and bundle helpers. Imported-map placement, spawn facing, and the manifest foliage slowdown are unchanged, and the build is back to zero warnings.
 - Restore custom Solo course cards after DGM EA 1.8 changed `GetCoursePreviewImage` to accept an optional environment profile. Resolve either preview signature at runtime and keep optional catalog-export failures from interrupting course registration.
 - Reuse the active BepInEx 6 IL2CPP installation named by Doorstop, including TechDiscMod's external deployment. Preserve the existing startup files, configuration, other plugins and player data; accept compatible shared bootstrap files rather than refusing every existing file.
 - Add installer regression coverage for external loader paths, shared files, other-plugin preservation and incompatible/disabled startup configurations. The player confirmed the game fix on build 4771; TechDiscMod installation layout was tested in disposable fixtures, without Tech Disc hardware.

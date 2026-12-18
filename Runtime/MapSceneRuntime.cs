@@ -24,11 +24,6 @@ internal static class MapSceneRuntime
     private static LoadFromFileLegacyDelegate _loadFromFileLegacy;
     private static readonly List<AssetBundle> LoadedBundles = new();
 
-    // The most recently loaded bundle: the foliage swap reads its tree manifest from here.
-    public static AssetBundle GetLoadedBundle() => LoadedBundles.Count > 0 ? LoadedBundles[LoadedBundles.Count - 1] : null;
-
-    // Loads a bundle the game owns (its Addressables asset bundles carry the vanilla foliage).
-    public static AssetBundle LoadExternalBundle(string path) => LoadBundleFromFile(path);
     private static bool _initialized;
     private static UnityAction<Scene, LoadSceneMode> _sceneLoadedCallback;
     private static UnityAction<Scene> _sceneUnloadedCallback;
@@ -43,7 +38,6 @@ internal static class MapSceneRuntime
     private static bool _hasLoadedScene;
     private static bool _applied;
     private static bool _applyAttempted;
-    private static AsyncOperation _loadOperation;
     private static bool _preloadPending;
     private static int _preloadFrame;
 
@@ -62,38 +56,13 @@ internal static class MapSceneRuntime
         catch (Exception ex)
         {
             // The 2026-12-16 build's native metadata rejects registering delegate types, so the
-            // scene change events cannot be subscribed. Poll the active scene from the round hooks
-            // instead: the bundle scene load and the return to the menu are still observable.
-            _sceneEventsUnavailable = true;
-            Plugin.LogSource.LogWarning($"Scene change events unavailable on this build ({ex.Message}); polling the active scene instead.");
+            // scene change events cannot be subscribed. The bundle load completes synchronously
+            // and reports through its own path, so a failed subscription only means the menu
+            // return is not observed here.
+            Plugin.LogSource.LogWarning($"Scene change events unavailable on this build ({ex.Message}).");
         }
 
         _initialized = true;
-    }
-
-    private static bool _sceneEventsUnavailable;
-
-    public static void PollSceneChanges()
-    {
-        if (!_sceneEventsUnavailable || !_initialized)
-            return;
-
-        var active = SceneManager.GetActiveScene();
-        if (!active.isLoaded || string.IsNullOrEmpty(active.name))
-            return;
-
-        if (!_hasLoadedScene && !string.IsNullOrWhiteSpace(_sceneName) &&
-            string.Equals(active.name, _sceneName, StringComparison.OrdinalIgnoreCase))
-        {
-            OnSceneLoaded(active, LoadSceneMode.Single);
-            return;
-        }
-
-        if (_hasLoadedScene && _loadedScene.isLoaded &&
-            !string.Equals(active.name, _sceneName, StringComparison.OrdinalIgnoreCase))
-        {
-            OnSceneUnloaded(active);
-        }
     }
 
     public static void BeginPreload(CustomCourseRecord custom)
@@ -225,7 +194,6 @@ internal static class MapSceneRuntime
         _scenePath = "";
         _sceneName = "";
         _baseSceneName = "";
-        _loadOperation = null;
         _preloadPending = false;
     }
 
@@ -270,7 +238,6 @@ internal static class MapSceneRuntime
         _hasLoadedScene = false;
         _applied = false;
         _applyAttempted = false;
-        _loadOperation = null;
         _preloadPending = false;
     }
 
@@ -281,7 +248,6 @@ internal static class MapSceneRuntime
 
         _loadedScene = scene;
         _hasLoadedScene = true;
-        _loadOperation = null;
         TryApplyToRound();
     }
 

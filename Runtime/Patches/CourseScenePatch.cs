@@ -195,23 +195,6 @@ internal static class ShotLimitPatch
                     }
                 }
             }
-            var abT = currentHole.ActiveBasket != null ? currentHole.ActiveBasket.transform.position : Vector3.zero;
-            var atT = currentHole.ActiveTeepad != null ? currentHole.ActiveTeepad.transform.position : Vector3.zero;
-            var plT = __instance.transform.position;
-            Plugin.LogSource.LogInfo($"Throw-time hole {currentHole.HoleNr}: basket=({abT.x:F2},{abT.y:F2},{abT.z:F2}) tee=({atT.x:F2},{atT.y:F2},{atT.z:F2}) player=({plT.x:F2},{plT.y:F2},{plT.z:F2}) fwd=({__instance.transform.forward.x:F2},{__instance.transform.forward.z:F2})");
-            try
-            {
-                foreach (var bb in UnityEngine.Object.FindObjectsOfType<BasketBehaviour>())
-                {
-                    var p = bb.transform.position;
-                    Plugin.LogSource.LogInfo($"BasketBehaviour scene scan: name='{bb.name}' go='{bb.gameObject.name}' pos=({p.x:F2},{p.y:F2},{p.z:F2}) active={bb.gameObject.activeInHierarchy} enabled={bb.enabled}");
-                }
-            }
-            catch (Exception ex)
-            {
-                Plugin.LogSource.LogWarning($"BasketBehaviour scan failed: {ex.Message}");
-            }
-
             if (custom.Definition.MapScene != null && custom.Definition.MapLighting?.RealtimeMapShadows == true)
                 ImportedShadowDiagnostics.LogAfterRenderOnce();
 
@@ -357,12 +340,6 @@ internal static partial class CourseScenePatcher
             holeSettings.activePinVariant = pinVariant;
             holeSettings.activeTeeVariant = teeVariant;
             basket.par = holeDefinition.Par;
-            if (i == 0)
-            {
-                var ab = holeSettings.ActiveBasket == null ? Vector3.zero : holeSettings.ActiveBasket.transform.position;
-                var at = holeSettings.ActiveTeepad == null ? Vector3.zero : holeSettings.ActiveTeepad.transform.position;
-                Plugin.LogSource.LogInfo($"Hole 1 actual transforms: teeObj=({tee.transform.position.x:F2},{tee.transform.position.y:F2},{tee.transform.position.z:F2}), basketObj=({basket.transform.position.x:F2},{basket.transform.position.y:F2},{basket.transform.position.z:F2}), activeTee=({at.x:F2},{at.y:F2},{at.z:F2}), activeBasket=({ab.x:F2},{ab.y:F2},{ab.z:F2}).");
-            }
 
             AddObZones(holeSettings, teeStart, holeDefinition.ObZones);
             if (holeDefinition.CardEnabled && !string.IsNullOrWhiteSpace(holeDefinition.CardImage))
@@ -668,12 +645,6 @@ internal static partial class CourseScenePatcher
             Plugin.LogSource.LogWarning($"Could not make imported scene '{mapScene.name}' active: {ex.Message}");
         }
 
-        LogBaseFoliageSurvey(custom.Layout?.sceneName);
-
-        // The round's foliage is the game's own: clone its Addressables foliage prefabs at the
-        // Studio document positions so look, colliders and disc behaviour all match vanilla maps.
-        ImportedGameFoliage.ReplaceStudioFoliage(custom.Definition.Name);
-
         LogImportedCameraOcclusionContext(mapScene, custom.Definition.Name);
         ApplyImportedCameraOcclusionSetting(mapLighting, custom.Definition.Name);
         if (mapLighting.UseBaseSkybox)
@@ -867,12 +838,6 @@ internal static partial class CourseScenePatcher
                 spawnTeePos = teePosition;
                 spawnBasketPos = basketPosition;
                 haveSpawn = true;
-            }
-            if (i == 0)
-            {
-                var ab2 = holeSettings.ActiveBasket == null ? Vector3.zero : holeSettings.ActiveBasket.transform.position;
-                var at2 = holeSettings.ActiveTeepad == null ? Vector3.zero : holeSettings.ActiveTeepad.transform.position;
-                Plugin.LogSource.LogInfo($"Hole 1 actual transforms: teeObj=({tee.transform.position.x:F2},{tee.transform.position.y:F2},{tee.transform.position.z:F2}), basketObj=({basket.transform.position.x:F2},{basket.transform.position.y:F2},{basket.transform.position.z:F2}), activeTee=({at2.x:F2},{at2.y:F2},{at2.z:F2}), activeBasket=({ab2.x:F2},{ab2.y:F2},{ab2.z:F2}).");
             }
             holeSettings.activeTeeVariant = teeVariant;
             basket.par = holeDefinition.Par;
@@ -1085,106 +1050,6 @@ internal static partial class CourseScenePatcher
     }
 
     private static float GetPlayableBoundaryMargin(Bounds bounds) => Mathf.Clamp(Mathf.Max(bounds.size.x, bounds.size.z) * 0.05f, 10f, 40f);
-
-    private static readonly System.Collections.Generic.HashSet<string> _foliageSurveyed = new();
-
-    // One-shot look at the base course scene's own foliage so the runtime can clone the game's
-    // trees and bushes (their colliders and disc behaviour) instead of Studio's baked geometry.
-    private static void LogBaseFoliageSurvey(string sceneName)
-    {
-        if (string.IsNullOrWhiteSpace(sceneName) || !_foliageSurveyed.Add(sceneName))
-            return;
-
-        var scene = SceneManager.GetSceneByName(sceneName);
-        if (!scene.IsValid())
-        {
-            Plugin.LogSource.LogWarning($"Foliage survey: base scene '{sceneName}' is not available.");
-            return;
-        }
-
-        var sb = new System.Text.StringBuilder();
-        var sceneCount = SceneManager.sceneCount;
-        sb.AppendLine($"loaded scenes={sceneCount}");
-        for (var s = 0; s < sceneCount; s++)
-        {
-            var other = SceneManager.GetSceneAt(s);
-            sb.AppendLine($"  scene '{other.name}' isValid={other.IsValid()}");
-
-            if (other.name == "ThunderHollow")
-            {
-                var mapRoots = other.GetRootGameObjects();
-                var rootCount = mapRoots == null ? -1 : mapRoots.Length;
-                sb.AppendLine($"    roots={rootCount}");
-                if (mapRoots != null)
-                {
-                    for (var r = 0; r < mapRoots.Length && r < 12; r++)
-                        sb.AppendLine($"    root '{mapRoots[r].name}' children={mapRoots[r].transform.childCount}");
-                }
-            }
-        }
-
-        var roots = 0;
-        var lines = 0;
-        foreach (var root in scene.GetRootGameObjects())
-        {
-            if (roots++ >= 80 || lines >= 140)
-                break;
-
-            var lower = root.name.ToLowerInvariant();
-            var foliageRoot = lower.Contains("tree") || lower.Contains("bush") || lower.Contains("veg") ||
-                              lower.Contains("foliage") || lower.Contains("forest") || lower.Contains("plant") ||
-                              lower.Contains("nature") || lower.Contains("scenery");
-
-            sb.AppendLine($"root '{root.name}' children={root.transform.childCount}{(foliageRoot ? " [foliage]" : "")}");
-
-            var sample = root.transform.childCount < 2 ? root.transform.childCount : 2;
-            if (foliageRoot && sample < 3)
-                sample = 3;
-            if (lower == "environment")
-                sample = root.transform.childCount < 12 ? root.transform.childCount : 12;
-            if (lower == "render")
-                sample = root.transform.childCount < 3 ? root.transform.childCount : 3;
-            for (var c = 0; c < sample; c++)
-            {
-                var child = root.transform.GetChild(c);
-                var mesh = child.GetComponent<MeshFilter>();
-                var renderer = child.GetComponent<Renderer>();
-                var colliders = child.GetComponents<Collider>();
-                var height = renderer != null ? renderer.bounds.size.y : 0f;
-                var colliderType = colliders.Length > 0 ? colliders[0].GetType().Name : "none";
-                sb.AppendLine($"  '{child.name}' children={child.childCount} mesh={(mesh != null)} renderer={(renderer != null)} colliders={colliders.Length} ({colliderType}) height={height:F2}");
-            }
-        }
-
-        // Foliage template diagnostic: every Environment child name plus every child of any
-        // forest-named container with its renderer height, so species can be chosen by data.
-        foreach (var root in scene.GetRootGameObjects())
-        {
-            if (!root.name.ToLowerInvariant().Contains("environment"))
-                continue;
-
-            var names = new System.Text.StringBuilder();
-            for (var c = 0; c < root.transform.childCount; c++)
-                names.Append(root.transform.GetChild(c).name).Append(" | ");
-            sb.AppendLine("environment children: " + names);
-
-            for (var c = 0; c < root.transform.childCount; c++)
-            {
-                var child = root.transform.GetChild(c);
-                if (!child.name.ToLowerInvariant().Contains("forest"))
-                    continue;
-
-                for (var g = 0; g < child.childCount && g < 60; g++)
-                {
-                    var leaf = child.GetChild(g);
-                    var renderer = leaf.GetComponentInChildren<Renderer>();
-                    sb.AppendLine($"  forest '{leaf.name}' renderer={(renderer != null)} height={(renderer != null ? renderer.bounds.size.y : 0f):F2}");
-                }
-            }
-        }
-
-        Plugin.LogSource.LogInfo("Base course foliage survey:\n" + sb.ToString());
-    }
 
     private static Transform _teeFurnitureRoot;
 

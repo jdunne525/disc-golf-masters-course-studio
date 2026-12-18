@@ -139,8 +139,8 @@ The loader runtime is mostly generic, but a few literals are Thunder Hollow:
 
 | Hardcoded item | Where | Effect on a second course |
 | --- | --- | --- |
-| Tree manifest path `Maps/thunder-hollow-map/trees-manifest.json` | `ImportedFoliageInteraction.AddFromManifest`, `ImportedGameFoliage` | Foliage slowdown reads the wrong/missing file |
-| Scene-name checks `"ThunderHollow"`, `"ThunderHollowTeeFurniture"` | `CourseScenePatch.cs` | Survey / tee-furniture logic misses the new scene |
+| Tree manifest path `Maps/thunder-hollow-map/trees-manifest.json` | `ImportedFoliageInteraction.AddFromManifest` | Foliage slowdown reads the wrong/missing file |
+| Scene-name checks `"ThunderHollowTeeFurniture"` | `CourseScenePatch.cs` | Tee-furniture rotation misses the new scene |
 | Autostart gate `autostart-thunder.txt` and id match `"thunder-hollow"` | `Services/CourseRegistry.Selection.cs` (3 places) | Gate/swap only targets Thunder Hollow |
 
 The foliage slowdown itself (`.105`) is **data-driven and reusable**: `AddFromManifest()` builds
