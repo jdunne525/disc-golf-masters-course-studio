@@ -526,12 +526,17 @@ public static class ThunderHollowBuilder
 
                 var sBark = new GameObject("bark");
                 sBark.transform.parent = node.transform;
+                // Parenting preserves the world transform, so a child created at the origin keeps a
+                // world-inverted local position; under the node's yaw this stacks every tree's meshes
+                // at the world origin instead of under its collider. Pin both children to the node.
+                sBark.transform.localPosition = Vector3.zero;
                 sBark.AddComponent<MeshFilter>().sharedMesh = studioBarkMeshes[studioTree.p];
                 sBark.AddComponent<MeshRenderer>().sharedMaterial = StudioBarkMaterial(studioBarkMats, sp);
                 sBark.transform.localScale = studioScale;
 
                 var sLeaves = new GameObject("leaves");
                 sLeaves.transform.parent = node.transform;
+                sLeaves.transform.localPosition = Vector3.zero;
                 sLeaves.AddComponent<MeshFilter>().sharedMesh = studioLeafMeshes[studioTree.p];
                 string leafKey = studioTree.tint + "|" + sp.leafTex;
                 if (!studioLeafMats.TryGetValue(leafKey, out var sLeafMat))
