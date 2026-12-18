@@ -1,7 +1,7 @@
 From 1ee6b82957b0ea824962736232ae8daec92cbce1 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 14:49:42 -0600
-Subject: [PATCH 01/78] Take the plugin out of the game's disc and throw
+Subject: [PATCH 01/79] Take the plugin out of the game's disc and throw
  lifecycle, and build against this build's interop
 
 Both mods loaded through one BepInEx and a thrown disc never landed: ImportedMapWaterCheckPatch was
@@ -2387,7 +2387,7 @@ index 0000000..97676bd
 From af08137dbdc70ce1e89580b62ccf902a7b114265 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 14:50:22 -0600
-Subject: [PATCH 02/78] Load through the shared Disc Golf Masters mod loader,
+Subject: [PATCH 02/79] Load through the shared Disc Golf Masters mod loader,
  and register what is installed on it
 
 The loader is its own repo (DiscGolfMasters_ModLoader) and owns the game folder's doorstop_config.ini
@@ -4842,7 +4842,7 @@ index 0000000..16598ca
 From 3db37856bfbc2f64926c781d07024aa196c4d96e Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 15:30:52 -0600
-Subject: [PATCH 03/78] Re-pin the loader copy: its plugin dlls now carry a
+Subject: [PATCH 03/79] Re-pin the loader copy: its plugin dlls now carry a
  name and a version
 
 Tools\Loader.ps1 prints the plugin dlls on the loader with $_.Name and $_.Version, and the pinned
@@ -4975,7 +4975,7 @@ index 16598ca..c2396fb 100644
 From 0121b36fea51715f86ea051d863bd230218a42d6 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 11 Dec 2026 23:37:53 -0600
-Subject: [PATCH 04/78] Register an imported course whose layout list arrives
+Subject: [PATCH 04/79] Register an imported course whose layout list arrives
  while the selector is set up
 
 The offline selector holds a loading gate: Awake opens it, the list's height has to
@@ -5063,7 +5063,7 @@ index 8580b9c..dfa4c9c 100644
 From 9d68ac7242a29c9f4cc3f2e64af799c9f4dc73ed Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 00:08:53 -0600
-Subject: [PATCH 05/78] X0.(main).31 Hash the built plugin with the algorithm
+Subject: [PATCH 05/79] X0.(main).31 Hash the built plugin with the algorithm
  type's own Create
 
 build.ps1 carries a Get-FileHash shim for a Windows PowerShell without Get-FileHash,
@@ -5105,7 +5105,7 @@ index 17012a6..76e9073 100644
 From d9481e5970588795d81de2450a0573027d0b26ba Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 00:09:40 -0600
-Subject: [PATCH 06/78] X0.(main).32 Re-pin the loader copy, and say what a
+Subject: [PATCH 06/79] X0.(main).32 Re-pin the loader copy, and say what a
  loader holds after an uninstall
 
 The loader library gained the last-mod removal: the last mod off a loader takes the
@@ -5297,7 +5297,7 @@ index c2396fb..230c265 100644
 From 7f106f1083a950e5723307d52c4ded21d4cbbf40 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 01:06:55 -0600
-Subject: [PATCH 07/78] X0.(main).34 Install onto a loader that exists hands
+Subject: [PATCH 07/79] X0.(main).34 Install onto a loader that exists hands
  over no loader package
 
 Tools/Loader.ps1 defaulted -SourceDir to this repo's folder and passed it to the
@@ -5372,7 +5372,7 @@ index 86a6532..31f2972 100644
 From 142108a0d8b37a137d367b9658c0f1ddfd15ea35 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 03:15:27 -0600
-Subject: [PATCH 08/78] X0.(main).36 Name the hash shim's algorithm object so
+Subject: [PATCH 08/79] X0.(main).36 Name the hash shim's algorithm object so
  it is not the parameter
 
 The first fix to this shim named its algorithm object $algorithm, and PowerShell names are
@@ -5507,7 +5507,7 @@ index 230c265..063ba58 100644
 From e981f8598cd6507767a6d4af27c976363861ab36 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 05:05:28 -0600
-Subject: [PATCH 09/78] X0.(main).37 one dll per mod, and the loader's answer
+Subject: [PATCH 09/79] X0.(main).37 one dll per mod, and the loader's answer
  said as lines
 
 An install over a Course Studio that is switched off copied the dll to its live name while the
@@ -5769,7 +5769,7 @@ index 063ba58..55fa83a 100644
 From f39a662164630279280d76ccf46b14891eccf5b8 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 06:16:20 -0600
-Subject: [PATCH 10/78] X0.(main).39 A build records what it installed, on the
+Subject: [PATCH 10/79] X0.(main).39 A build records what it installed, on the
  loader it installed into
 
 build.ps1 copies the plugin straight into the plugin folder, which left the
@@ -6004,7 +6004,7 @@ index 55fa83a..81c7168 100644
 From 8e692076dbd16bc5b3340ce707af84b6fb2ca38f Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 11:26:54 -0600
-Subject: [PATCH 11/78] X0.(main).41 Install brings the loader from the loader
+Subject: [PATCH 11/79] X0.(main).41 Install brings the loader from the loader
  repo's package, and a build in a folder of its own registers on the loader
 
 _Branch:main
@@ -6351,7 +6351,7 @@ index 81c7168..c5ca54d 100644
 From c242829d30e6ae60c3eb2ee953407fbcc5795e2e Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 11:27:10 -0600
-Subject: [PATCH 12/78] X0.(main).42 One Get-FileHash for the tools that need
+Subject: [PATCH 12/79] X0.(main).42 One Get-FileHash for the tools that need
  it, and setup hands the BepInEx it brings to the mod loader
 
 _Branch:main
@@ -6680,7 +6680,7 @@ index 82e6850..6575ffb 100644
 From 309ecf007268f6a3d25d9cf5b1d6791a0ac38e10 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 14:03:25 -0600
-Subject: [PATCH 13/78] X0.(main).44 The version the loader records is this
+Subject: [PATCH 13/79] X0.(main).44 The version the loader records is this
  plugin's release version, from Plugin.cs, on both install paths
 
 _Branch:main
@@ -6838,7 +6838,7 @@ index c5ca54d..5f8b33c 100644
 From c83de6df4ce8cf30ea0f82f79ca9d53cd0ce86cc Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sat, 12 Dec 2026 14:35:33 -0600
-Subject: [PATCH 14/78] X0.(main).46 The pinned mod loader is checked before a
+Subject: [PATCH 14/79] X0.(main).46 The pinned mod loader is checked before a
  build and before a verb that changes what loads
 
 _Branch:main
@@ -6910,7 +6910,7 @@ index 6819ab7..073abf8 100644
 From 0bf409329f88367144140617555067efee30304b Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sun, 13 Dec 2026 08:49:50 -0600
-Subject: [PATCH 15/78] X0.(main).48 The setup program installs Course Studio
+Subject: [PATCH 15/79] X0.(main).48 The setup program installs Course Studio
  onto the mod loader and brings the loader's manager with it
 
 _Branch:main
@@ -11288,7 +11288,7 @@ index 5f8b33c..4027180 100644
 From 1f2fb7655499dc3b0691ce0a5fc7d8addcb9704b Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sun, 13 Dec 2026 08:50:05 -0600
-Subject: [PATCH 16/78] X0.(main).49 Scratch folders stay out of the plugin
+Subject: [PATCH 16/79] X0.(main).49 Scratch folders stay out of the plugin
  build and the release archive, and the release carries the pinned loader
 
 _Branch:main
@@ -11687,7 +11687,7 @@ index 2208145..9a4e4e5 100644
 From 5196b96cf9803326c9ee5d87be70b19b65ed0447 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sun, 13 Dec 2026 12:37:17 -0600
-Subject: [PATCH 17/78] X0.(main).50 The pinned manager arrives with the files
+Subject: [PATCH 17/79] X0.(main).50 The pinned manager arrives with the files
  that make it a window
 
 ModLoaderGui.exe is a launcher: it runs ModLoaderGui.dll beside it and reads that
@@ -12403,7 +12403,7 @@ index 4027180..9cab745 100644
 From 336e017205607b38e9983a661cb337b70d20b7c4 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Sun, 13 Dec 2026 12:37:19 -0600
-Subject: [PATCH 18/78] X0.(main).51 The player-facing pages say what one
+Subject: [PATCH 18/79] X0.(main).51 The player-facing pages say what one
  install now gives: one loader, one manager
 
 Either mod can be installed first with either setup, and whichever ran first brings
@@ -12491,7 +12491,7 @@ index 8a69728..35a1d95 100644
 From d465bfecf71cedd6216623325677977ffc5c6ec7 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 01:29:39 -0600
-Subject: [PATCH 19/78] X0.(main).52 Pin the loader repo's current library,
+Subject: [PATCH 19/79] X0.(main).52 Pin the loader repo's current library,
  command line and Mod Manager files
 
 The loader's window is DiscGolfMastersModManager - launcher, dll, deps and runtime
@@ -14707,7 +14707,7 @@ index 9cab745..4cc2b64 100644
 From 9a4a4cdae08cb2446893bb7246ef08c0a04518c3 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 01:30:02 -0600
-Subject: [PATCH 20/78] X0.(main).53 Course Studio names its editor to the
+Subject: [PATCH 20/79] X0.(main).53 Course Studio names its editor to the
  manager and leaves a copy to install from
 
 The setup records this mod's control panel - CourseStudioEditor.cmd, the editor
@@ -15233,7 +15233,7 @@ index d316182..e8d48df 100644
 From 24dd8d362c80e1b5a2546353627309d46a1df314 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 03:12:25 -0600
-Subject: [PATCH 21/78] X0.(main).55 The pinned loader keeps scratch shortcuts
+Subject: [PATCH 21/79] X0.(main).55 The pinned loader keeps scratch shortcuts
  out of a player's menu
 
 vendor/mod-loader carries the loader repo's 1.2.1 library. A loader home under
@@ -15449,7 +15449,7 @@ index 4cc2b64..c0169f8 100644
 From 051347c73e212ad1f672e57d394900e0d758bfa1 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 05:02:26 -0600
-Subject: [PATCH 22/78] X0.(main).56 The pinned loader retires a dead shortcut
+Subject: [PATCH 22/79] X0.(main).56 The pinned loader retires a dead shortcut
  of the manager's earlier name
 
 _Branch:main
@@ -15536,7 +15536,7 @@ index c0169f8..9f060fe 100644
 From f11fa26031c83f1f02da75c8213843246787cfd9 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 13:36:07 -0600
-Subject: [PATCH 23/78] X0.(main).58 Course Studio converts a GlideLine Studio
+Subject: [PATCH 23/79] X0.(main).58 Course Studio converts a GlideLine Studio
  course document and lays its holes on the base course's tee frame
 
 _Branch:main
@@ -17282,7 +17282,7 @@ index 22a8569..1eddc94 100644
 From a3e3381895107f154167713eb8f2ac1002a2876b Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 16:31:39 -0600
-Subject: [PATCH 24/78] X0.(main).59 Course Studio ports a GlideLine course
+Subject: [PATCH 24/79] X0.(main).59 Course Studio ports a GlideLine course
  onto a Unity-built scene and grounds discs on it
 
 ConvertGlideLineCourse gains -CoordinateSpace unityWorld: with -ScenePath and
@@ -17642,7 +17642,7 @@ index 1eddc94..d0f8108 100644
 From 9ad2de2185a97d37753d87c1f231bc614bc8465c Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 17:08:07 -0600
-Subject: [PATCH 25/78] X0.(main).60 Ground an imported GlideLine scene with an
+Subject: [PATCH 25/79] X0.(main).60 Ground an imported GlideLine scene with an
  explicit mesh collider once Unity refused the terrain collider
 
 _Branch:main
@@ -18392,7 +18392,7 @@ index d0f8108..30941b1 100644
 From a65c844603b99e0a72fb0c4889f934560fcb0741 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 18:42:19 -0600
-Subject: [PATCH 26/78] X0.(main).61 Anchor the imported terrain at the world
+Subject: [PATCH 26/79] X0.(main).61 Anchor the imported terrain at the world
  origin and validate every hole against the GlideLine document
 
 _Branch:main
@@ -18768,7 +18768,7 @@ index 30941b1..20d54fc 100644
 From e4da865b399c2526b9a9caabedea81156ea12d4e Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 19:01:27 -0600
-Subject: [PATCH 27/78] X0.(main).62 Name the course card sprite after its
+Subject: [PATCH 27/79] X0.(main).62 Name the course card sprite after its
  course id so a run inside the game can find its card
 
 _Branch:main
@@ -18798,7 +18798,7 @@ index 11e89b8..cdbfdcb 100644
 From cad70922014c514aeba5f955a5b9449a3f5d4dc8 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 19:01:29 -0600
-Subject: [PATCH 28/78] X0.(main).63 Give imported trees canopy colliders so a
+Subject: [PATCH 28/79] X0.(main).63 Give imported trees canopy colliders so a
  thrown disc meets crowns instead of passing through
 
 _Branch:main
@@ -18841,7 +18841,7 @@ index bed66a6..76447bc 100644
 From 19c4a07161b194f906dbb551a5b8037c410f439b Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 20:40:02 -0600
-Subject: [PATCH 29/78] X0.(main).64 Plan the visual port: pull GlideLine
+Subject: [PATCH 29/79] X0.(main).64 Plan the visual port: pull GlideLine
  Studio's ground, foliage and scenery assets instead of procedural stand-ins
 
 _Branch:main
@@ -18964,7 +18964,7 @@ index 0000000..4401a93
 From c461f4e9592f7ab472c25b62104669d00255b61c Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 21:09:38 -0600
-Subject: [PATCH 30/78] X0.(main).65 Port Thunder Hollow's visuals toward the
+Subject: [PATCH 30/79] X0.(main).65 Port Thunder Hollow's visuals toward the
  GlideLine Studio look: bake the document's site photo, area fills, path/road
  ribbons and hillshade into the terrain albedo, lift tree colours the way
  Studio tints them, place the document's structures and amenity marks as
@@ -20346,7 +20346,7 @@ index 4401a93..e9bedc9 100644
 From 26748f9a3bdc0908231143003e90d7f489984ffc Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 22:56:23 -0600
-Subject: [PATCH 31/78] X0.(main).66 Plan the resume path for in-game
+Subject: [PATCH 31/79] X0.(main).66 Plan the resume path for in-game
  verification of the Thunder Hollow port once Unity services recover
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -20453,7 +20453,7 @@ index 0000000..868a771
 From fe5d0d2086176c75418678a0c8ecfa76bd69ea0c Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Mon, 14 Dec 2026 23:12:51 -0600
-Subject: [PATCH 32/78] X0.(main).67 Record the post-incident resume attempt:
+Subject: [PATCH 32/79] X0.(main).67 Record the post-incident resume attempt:
  vanilla boots, modded boot loses the race while Unity auth degrades; add a
  boot-stability gate to the resume plan
 
@@ -20513,7 +20513,7 @@ index 868a771..db0a2ad 100644
 From 7a7117b78bac4f3afd11629cc577fb4182ea2bee Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 00:25:54 -0600
-Subject: [PATCH 33/78] X0.(main).68 Bring the ported Thunder Hollow in-game
+Subject: [PATCH 33/79] X0.(main).68 Bring the ported Thunder Hollow in-game
  look onto Studio's own 3D palette: ground bake follows the painted-map
  recipe, crowns take look3d's autumn mix, trunk hue and sun retuned, cached
  materials refresh on rebuild; add the in-game verification runbook
@@ -20779,7 +20779,7 @@ index db0a2ad..41cb955 100644
 From f58da255c15775a2648706dfc32f77b11b7291cf Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 08:31:53 -0600
-Subject: [PATCH 34/78] X0.(main).69 Push the ported map toward GlideLine's
+Subject: [PATCH 34/79] X0.(main).69 Push the ported map toward GlideLine's
  look renders: matte mottled ground, clustered three-tint crowns blended
  toward the forest green, compacted crown scale, richer area fills
 
@@ -20940,7 +20940,7 @@ index 47bdcf6..7d6a624 100644
 From d9f6f7d838beafb103ccd28f7626da2925b33068 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 09:11:45 -0600
-Subject: [PATCH 35/78] X0.(main).70 Use Studio's own assets in the Thunder
+Subject: [PATCH 35/79] X0.(main).70 Use Studio's own assets in the Thunder
  Hollow bake: ground scan sheet over the painted albedo, per-tint leaf atlases
  on the crowns, bark noise on trunks
 
@@ -21187,7 +21187,7 @@ index 34f9b77..35f646f 100644
 From c4677b6a626144f7019e716c17166ebd9f985837 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 10:00:24 -0600
-Subject: [PATCH 36/78] X0.(main).71 Crown form: clustered clumps with a tiled
+Subject: [PATCH 36/79] X0.(main).71 Crown form: clustered clumps with a tiled
  leaf atlas and a greener blend; tapered trunk; leaf-quad and alpha-card
  routes dropped after the bundle layer proved unreliable
 
@@ -21333,7 +21333,7 @@ index 7d6a624..a9a79e7 100644
 From 7998db7c156618d425290a8bdf32b5efea5c0a3b Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 10:31:02 -0600
-Subject: [PATCH 37/78] X0.(main).72 Port GlideLine Studio's tree construction
+Subject: [PATCH 37/79] X0.(main).72 Port GlideLine Studio's tree construction
  exactly: bark-tube skeleton, leaf-cluster cards from the drawn atlas,
  per-card crown lighting and per-tree tint; custom cutout shader
 
@@ -22236,7 +22236,7 @@ index 37e6a59..46a1fb3 100644
 From 82d51bfac8c6868809c0e11c58cfb88286c23a48 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 11:02:37 -0600
-Subject: [PATCH 38/78] X0.(main).73 Studio's ground detail recipe baked (scan
+Subject: [PATCH 38/79] X0.(main).73 Studio's ground detail recipe baked (scan
  grain, patches, mown fairways, path dirt, grading, normal bumps) plus Studio
  siding/roof/sign textures on structures and amenities
 
@@ -22721,7 +22721,7 @@ index 46a1fb3..5311a74 100644
 From 10e90e0d7180c8a7ad0f6d2fb9efd8d113c9a0e7 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 11:46:10 -0600
-Subject: [PATCH 39/78] X0.(main).74 Ground off the Terrain component: static
+Subject: [PATCH 39/79] X0.(main).74 Ground off the Terrain component: static
  mesh with MeshCollider and a specular-free matte shader; Studio scan grain
  and normals baked at 2048 so the detail lands on texels
 
@@ -22879,7 +22879,7 @@ index 5311a74..531a210 100644
 From 979df75ed76f5e55c70d039e91450e853ed12488 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 12:26:23 -0600
-Subject: [PATCH 40/78] X0.(main).75 Face the basket at spawn on imported maps;
+Subject: [PATCH 40/79] X0.(main).75 Face the basket at spawn on imported maps;
  ground on URP Lit matte with darker grade; darker Studio leaf atlas; baked
  soft tree-shadow pools for grounding
 
@@ -23147,7 +23147,7 @@ index ade7b4f..4a4b2b7 100644
 From 65b6d9dd02e56c1dcebb8c03d9a54a54c7e0f5d6 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 12:53:50 -0600
-Subject: [PATCH 41/78] X0.(main).76 Import tool copies Studio's public assets
+Subject: [PATCH 41/79] X0.(main).76 Import tool copies Studio's public assets
  as-is; trees take the document's own autumn mix (no green blend); walls use
  Studio's lap scan painted with the document colour; tee pads and HOLE signs
  at every tee
@@ -23404,7 +23404,7 @@ index a9a79e7..3508017 100644
 From 762390ca343d8090401e59577dc2c1cb3bda37b6 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 13:18:36 -0600
-Subject: [PATCH 42/78] X0.(main).77 Thin near-detail leaf crowns so branch
+Subject: [PATCH 42/79] X0.(main).77 Thin near-detail leaf crowns so branch
  structure shows, desaturate the ground grade toward Studio's pale mown turf
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -23463,7 +23463,7 @@ index 3004c97..ca02cfd 100644
 From abcd60a602945b5d520b60a4ebc6f86870636e84 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 13:52:56 -0600
-Subject: [PATCH 43/78] X0.(main).78 Force leaf-atlas alpha through texture
+Subject: [PATCH 43/79] X0.(main).78 Force leaf-atlas alpha through texture
  import; glb-to-obj tool brings Studio's ez grass card and flowers into the
  scene as tufts
 
@@ -23889,7 +23889,7 @@ index ca02cfd..5cd731e 100644
 From cbd9592565cf04c1f0bacb4861c0a65bcc25733e Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 13:58:29 -0600
-Subject: [PATCH 44/78] X0.(main).79 Trees take ez-tree's as-is species leaf
+Subject: [PATCH 44/79] X0.(main).79 Trees take ez-tree's as-is species leaf
  atlases and photographed bark; leaf transparency fixed end to end
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24008,7 +24008,7 @@ index 5cd731e..1bbd0e0 100644
 From 5d0387a7a03d3edfe5e84939e53e3f70412dc937 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 14:59:57 -0600
-Subject: [PATCH 45/78] X0.(main).80 Denser leaf cards; ez sprig sprites
+Subject: [PATCH 45/79] X0.(main).80 Denser leaf cards; ez sprig sprites
  cropped to their bounding box so leaf mass fills the card
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24049,7 +24049,7 @@ index ba8964e..6423d7f 100644
 From e3a02b0365d6027e0edcea0daee4f0aa9735509a Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 15:12:56 -0600
-Subject: [PATCH 46/78] X0.(main).81 Mipmaps off on cutout atlases so leaves
+Subject: [PATCH 46/79] X0.(main).81 Mipmaps off on cutout atlases so leaves
  stay opaque at distance; larger leaf cards; tufts tinted green; flowers split
  by colour
 
@@ -24158,7 +24158,7 @@ index 1bbd0e0..93406b2 100644
 From aed8242d2fee61569643d608e5256bbbb9ea973d Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 16:22:06 -0600
-Subject: [PATCH 47/78] X0.(main).82 Denser larger leaf cards for solid autumn
+Subject: [PATCH 47/79] X0.(main).82 Denser larger leaf cards for solid autumn
  crowns; brighter leaf lighting floor; canopy mass renderer dropped after
  in-game diagnostic
 
@@ -24358,7 +24358,7 @@ index 93406b2..2c1f609 100644
 From 75f5e01a62c44fcf3bd49d9db14aad8d5cfcd8ea Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 16:52:21 -0600
-Subject: [PATCH 48/78] X0.(main).83 Opaque crown cores via _ClipOn: crowns no
+Subject: [PATCH 48/79] X0.(main).83 Opaque crown cores via _ClipOn: crowns no
  longer see through to branches
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24450,7 +24450,7 @@ index 2c1f609..109dd09 100644
 From 4cff8f1780938025d1265b0c6f155a325aa4eeaa Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 18:05:25 -0600
-Subject: [PATCH 49/78] X0.(main).84 Studio drawn leaf-cluster atlas with
+Subject: [PATCH 49/79] X0.(main).84 Studio drawn leaf-cluster atlas with
  matched 2x2 card grid: shine panels gone, crowns solid and matte
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24581,7 +24581,7 @@ index 133b1b5..d0a390b 100644
 From 27864db6aa41159e7f7798e0a10edbb536099b77 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 20:03:21 -0600
-Subject: [PATCH 50/78] X0.(main).85 Unified oak foliage family with aligned
+Subject: [PATCH 50/79] X0.(main).85 Unified oak foliage family with aligned
  species-sprite cards: crowns de-accentuated, shine panels gone
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24682,7 +24682,7 @@ index d0a390b..07be28d 100644
 From 6290a492955fdfa5d9bcb44d0f20c351bfd02a63 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 20:15:43 -0600
-Subject: [PATCH 51/78] X0.(main).86 Restore species rotation; matte every Lit
+Subject: [PATCH 51/79] X0.(main).86 Restore species rotation; matte every Lit
  material and flatten the leaf sun term so no polygon reflects the sun
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24776,7 +24776,7 @@ index 109dd09..a396a3e 100644
 From 3fc667aa5c914fb96bbcaee24c269fba0d027578 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 20:37:03 -0600
-Subject: [PATCH 52/78] X0.(main).87 Tee pads and signs follow document hole
+Subject: [PATCH 52/79] X0.(main).87 Tee pads and signs follow document hole
  order: pads were paired by items order, putting every pad on the wrong hole
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24822,7 +24822,7 @@ index 3508017..9637d1d 100644
 From 154e10105b23fde6dd49edb60fbbbe2f2a1a9eb5 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 21:09:52 -0600
-Subject: [PATCH 53/78] X0.(main).88 Move every pin and tee variant of each
+Subject: [PATCH 53/79] X0.(main).88 Move every pin and tee variant of each
  hole to its map position; log hole-1 actual transforms as placement proof
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24889,7 +24889,7 @@ index bedc580..e23d502 100644
 From 72a07ebd9685c153b3cd886ebc382832a0b69b36 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 21:33:10 -0600
-Subject: [PATCH 54/78] X0.(main).89 Spawn the player on the start hole's tee
+Subject: [PATCH 54/79] X0.(main).89 Spawn the player on the start hole's tee
  facing its basket on imported maps; the old spawn path never ran for imported
  courses
 
@@ -24959,7 +24959,7 @@ index e23d502..1d69f8a 100644
 From 128f0746cf18982ffb4da7d210c024fdd46177e4 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 22:29:51 -0600
-Subject: [PATCH 55/78] X0.(main).90 Log basket/tee/player at throw time as
+Subject: [PATCH 55/79] X0.(main).90 Log basket/tee/player at throw time as
  mid-play placement proof; drop the IL2CPP-hostile BasketProbe MonoBehaviour
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -24993,7 +24993,7 @@ index 1d69f8a..8fe0ccb 100644
 From b464ac5737ea0db8dbc642c855569866795d1e4c Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 22:48:16 -0600
-Subject: [PATCH 56/78] X0.(main).91 Log every BasketBehaviour in the scene at
+Subject: [PATCH 56/79] X0.(main).91 Log every BasketBehaviour in the scene at
  throw time: one active basket, at the document position
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -25035,7 +25035,7 @@ index 8fe0ccb..8bf00fd 100644
 From 67c483a9b7feb26882fc1d0cf7d6f0a658dd2758 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 22:52:09 -0600
-Subject: [PATCH 57/78] X0.(main).92 Release audit permits the pinned
+Subject: [PATCH 57/79] X0.(main).92 Release audit permits the pinned
  vendor/mod-loader DLLs; the single-DLL allowlist predates the pin
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -25068,7 +25068,7 @@ index d07ca34..1db1cc4 100644
 From f9f6e8a6a4ecae57ee1d81150b5545033fd6bac6 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 23:08:27 -0600
-Subject: [PATCH 58/78] X0.(main).93 Mirror scene content and hole placement
+Subject: [PATCH 58/79] X0.(main).93 Mirror scene content and hole placement
  about X so Thunder Hollow reads with Studio's handedness
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -25229,7 +25229,7 @@ index 9637d1d..bfd6395 100644
 From 5b75414839512d562fe7a6b1303902b0ba055139 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 23:13:15 -0600
-Subject: [PATCH 59/78] X0.(main).94 Keep trees.json document-direct for the
+Subject: [PATCH 59/79] X0.(main).94 Keep trees.json document-direct for the
  validator; mirror tree instances in the builder instead
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -25296,7 +25296,7 @@ index bfd6395..bd1b93b 100644
 From 47377dc8306d2da31923481f8dc4a9f27e831505 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Tue, 15 Dec 2026 23:26:28 -0600
-Subject: [PATCH 60/78] X0.(main).95 Add VerifyWorldMapping.cjs: port Studio's
+Subject: [PATCH 60/79] X0.(main).95 Add VerifyWorldMapping.cjs: port Studio's
  three.js and Unity view models, solve the scene mirror over all 844
  landmarks, check data files and bundle tree dump
 
@@ -25551,7 +25551,7 @@ index 0000000..6e4a9b9
 From 053af311a909b1b854a822240c83ec37f7a19869 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 07:21:51 -0600
-Subject: [PATCH 61/78] X0.(main).96 Stop un-mirroring the tee/basket direction
+Subject: [PATCH 61/79] X0.(main).96 Stop un-mirroring the tee/basket direction
  after the scene mirror; re-aim the player at the next basket on hole change
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -25611,7 +25611,7 @@ index e4aede7..1b05f36 100644
 From 72d22eb18caaa185997d929c50343bed7253cd37 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 07:22:05 -0600
-Subject: [PATCH 62/78] X0.(main).97 Document the game self-update interop
+Subject: [PATCH 62/79] X0.(main).97 Document the game self-update interop
  failure and its recovery order in the verification runbook
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -25661,7 +25661,7 @@ index 87f1c70..440efaa 100644
 From c9a69eb091e77119969f1bd204374eee12370587 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 08:44:38 -0600
-Subject: [PATCH 63/78] X0.(main).98 Record the metadata-108 tooling gap in the
+Subject: [PATCH 63/79] X0.(main).98 Record the metadata-108 tooling gap in the
  verification runbook
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -25703,7 +25703,7 @@ index 440efaa..f547155 100644
 From 40ef7df68a7d70d3fb25402da219d73424c839b1 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 14:53:10 -0600
-Subject: [PATCH 64/78] X0.(main).99 run the loader on the 2026-12-16 game
+Subject: [PATCH 64/79] X0.(main).99 run the loader on the 2026-12-16 game
  build and start a Thunder Hollow round
 
 Co-Authored-By: Claude <noreply@anthropic.com>
@@ -26563,7 +26563,7 @@ index f547155..bd777d5 100644
 From e631b1bdb53c04c038ff9730c1239b78c770b2ab Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 16:10:34 -0600
-Subject: [PATCH 65/78] X0.(main).100 face the basket from the tee and gate a
+Subject: [PATCH 65/79] X0.(main).100 face the basket from the tee and gate a
  deterministic round start
 
 Co-Authored-By: Claude <noreply@anthropic.com>
@@ -26786,7 +26786,7 @@ index 7241d9d..5727411 100644
 From 415b0afaa240b83f78d49ceb606aa71aaf0d0886 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 16:40:49 -0600
-Subject: [PATCH 66/78] X0.(main).101 swap the requested layout on the game's
+Subject: [PATCH 66/79] X0.(main).101 swap the requested layout on the game's
  own round start so no card focus is trusted
 
 Co-Authored-By: Claude <noreply@anthropic.com>
@@ -26918,7 +26918,7 @@ index 437d816..9ea95b8 100644
 From b5dab5ec39594c9a917df9f6c2cc407473b17574 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 18:18:36 -0600
-Subject: [PATCH 67/78] X0.(main).102 trigger canopy colliders; vanilla foliage
+Subject: [PATCH 67/79] X0.(main).102 trigger canopy colliders; vanilla foliage
  cloning proven unreachable on this build
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -27396,7 +27396,7 @@ index 5727411..507aa9e 100644
 From 71377f65a63754af849d19bb745bbcdbca42acda Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 18:19:03 -0600
-Subject: [PATCH 68/78] X0.(main).103 runbook: autostart gate route,
+Subject: [PATCH 68/79] X0.(main).103 runbook: autostart gate route,
  mod-detection modal pattern, bundle rebuild pitfalls
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -27451,7 +27451,7 @@ index bd777d5..6e684ed 100644
 From a4bfc4903adff4cf3293af819e9eb9421bc0cb26 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 18:43:25 -0600
-Subject: [PATCH 69/78] X0.(main).104 restyle foliage to the game's green
+Subject: [PATCH 69/79] X0.(main).104 restyle foliage to the game's green
  daylight look; bundle-name enumeration proven unreachable
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -27838,7 +27838,7 @@ index 507aa9e..c186697 100644
 From 96146350b1425c15f43bf7ad7b536266fad31acb Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 20:48:26 -0600
-Subject: [PATCH 70/78] X0.(main).105 foliage slowdown from the tree manifest
+Subject: [PATCH 70/79] X0.(main).105 foliage slowdown from the tree manifest
  so discs decelerate through leaves
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -27956,7 +27956,7 @@ index 5fc10c2..59cb4fb 100644
 From 5c6e75b72a1009833a46a328f1b0d12a0d17bd06 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 20:58:14 -0600
-Subject: [PATCH 71/78] X0.(main).106 document the GlideLine Studio import
+Subject: [PATCH 71/79] X0.(main).106 document the GlideLine Studio import
  process and what a second course needs
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
@@ -28205,7 +28205,7 @@ index 0000000..5cbff2e
 From be31e81796a74512ba110a851089be7563f4d530 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Wed, 16 Dec 2026 20:58:54 -0600
-Subject: [PATCH 72/78] X0.(main).107 ignore the hook-generated xscm.scm
+Subject: [PATCH 72/79] X0.(main).107 ignore the hook-generated xscm.scm
 
 _Co-Authored-By: Claude <noreply@anthropic.com>
 
@@ -28234,7 +28234,7 @@ index f5e9263..b0b1561 100644
 From 0259bede80d468d8b179dd858c8d2072e8dd5e98 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Thu, 17 Dec 2026 07:41:45 -0600
-Subject: [PATCH 73/78] X0.(main).108 raise the Thunder Hollow ground bake to
+Subject: [PATCH 73/79] X0.(main).108 raise the Thunder Hollow ground bake to
  4096 with antialiased, worn path ribbons and the normal sheet on the ground
  material
 
@@ -28530,7 +28530,7 @@ index e9bedc9..0a6356e 100644
 From 1d48ed7362b578c4de3586000607b4bd4d0c45ff Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Thu, 17 Dec 2026 22:44:03 -0600
-Subject: [PATCH 74/78] X0.(main).109 remove the dead foliage-swap path and the
+Subject: [PATCH 74/79] X0.(main).109 remove the dead foliage-swap path and the
  verification-era diagnostics; zero-warning build again
 
 _Branch:main
@@ -29138,7 +29138,7 @@ index 5cbff2e..8b602c2 100644
 From 7239eb6c89c87764ec6e2043be634497ed04ecf1 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Thu, 17 Dec 2026 23:09:33 -0600
-Subject: [PATCH 75/78] X0.(main).111 the manager's Desktop shortcut is always
+Subject: [PATCH 75/79] X0.(main).111 the manager's Desktop shortcut is always
  placed, as the Tech Disc mod's setup now does, and a -DRAFT setup program
  compiles again
 
@@ -29326,7 +29326,7 @@ index e8d48df..903a47f 100644
 From fe913511307791151f1bdc6cc1c91bc9243af2ed Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Thu, 17 Dec 2026 23:31:07 -0600
-Subject: [PATCH 76/78] X0.(main).113 the owner lifted the do-not-launch-DGM
+Subject: [PATCH 76/79] X0.(main).113 the owner lifted the do-not-launch-DGM
  rule: the assistant may drive the game for verification when directed
 
 _Branch:main
@@ -29368,7 +29368,7 @@ index b4986ac..5aaca63 100644
 From 2ee232f1634b4e204ffe28d020d9dacd51f41ec4 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 18 Dec 2026 00:06:51 -0600
-Subject: [PATCH 77/78] X0.(main).114 record the owner-directed standalone
+Subject: [PATCH 77/79] X0.(main).114 record the owner-directed standalone
  in-game verification of the 0.5.118 DRAFT
 
 _Branch:main
@@ -29395,7 +29395,7 @@ index 5aaca63..07610b9 100644
 From 344ed11805b674293d82a6eca9497d9c071b0525 Mon Sep 17 00:00:00 2001
 From: jdunne <jdunne525@hotmail.com>
 Date: Fri, 18 Dec 2026 00:53:48 -0600
-Subject: [PATCH 78/78] X0.(main).115 the course library: content lives outside
+Subject: [PATCH 78/79] X0.(main).115 the course library: content lives outside
  the game and mod folders, named by a pointer the runtime, editor, package
  installer and setup all follow
 
@@ -30059,6 +30059,420 @@ index 0fecef4..14d7775 100644
  
  ## 3. Open the editor and make a course
  
+-- 
+2.55.0.windows.3
+
+
+From 5e2d4964fe00414d08ad83103356cbfb8c79aa28 Mon Sep 17 00:00:00 2001
+From: jdunne <jdunne525@hotmail.com>
+Date: Fri, 18 Dec 2026 06:14:29 -0600
+Subject: [PATCH 79/79] X0.(main).117 defer imported placement until map
+ content arrives and place holes on the topmost ground
+
+_Branch:main
+---
+ CHANGELOG.md                                |  4 +
+ Runtime/CourseLoadingDriver.cs              |  2 +
+ Runtime/ImportedPlacementRetry.cs           | 85 ++++++++++++++++++++
+ Runtime/Patches/CourseScenePatch.cs         | 86 +++++++++++++++------
+ Runtime/Patches/CourseSelectionViewPatch.cs |  2 +
+ Runtime/Patches/ImportedMapRendering.cs     |  8 +-
+ Services/CourseRegistry.Selection.cs        | 84 ++++++++++++++++++++
+ 7 files changed, 246 insertions(+), 25 deletions(-)
+ create mode 100644 Runtime/ImportedPlacementRetry.cs
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index e3e214e..1be151b 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,6 +1,10 @@
+ # Changelog
+ 
+ ## 0.5.118 candidate
++- Imported-map placement no longer races the map bundle. A round scene can load before the imported content exists; placement against that empty scene found no ground, skipped the course, and left the base course's holes standing in the imported scenery at heights the map's terrain was never built for. Placement now defers until the scene actually has geometry (retried from the frame loop, before any rendering side effect), the ground grid prefers the topmost walkable surface per column behind a median-height outlier guard, and tees and baskets land on the surface the player stands on instead of a lower proxy layer. Verified in game on Tree Land: nine grounded holes, a scripted throw landing 3.2 m short of the 37 m basket on real ground.
++- Terrain material repair keeps the map's own terrain material when it already uses the compatible shader. It previously replaced it with a fresh empty instance, which carries no splat or detail textures and rendered the whole terrain black.
++- Add an autostart gate for unattended acceptance runs: `autostart.txt` beside the plugin, whose first line is a course id or name, forces any started round to resolve to that course and starts a round once the selector binds. With the file absent, behaviour is unchanged.
++- Open item: Tree Land's imported terrain renders dark on the current game build under every `mapLighting` combination tested; placement, throwing and basket reachability are verified in game, and the map's render quality stays open.
+ - Course library: player content (course JSON/cards and imported map bundles) now lives in a library folder outside the game and mod folders, named by a `course-library.txt` pointer beside the plugin dll; the runtime, the editor server, the package installer and the setup all resolve through it, and with no pointer everything falls back to the plugin folder as before. Setup creates the library (`C:\Games\DiscGolfMasters_Courses`, or Documents when `C:\Games` is unavailable) and moves stray plugin-folder content into it on every run; `Install-CourseModPackage.ps1` takes `-PluginRoot` for loader installs and puts packages into the library when one is configured. See the player guide's "Where your custom courses and maps live".
+ - Align the setup program with the Tech Disc mod's newest installer infrastructure: the mod manager's Desktop shortcut is always placed (Start Menu and Desktop), so the setup's Desktop box chooses only the editor's shortcut, and a silent install no longer leaves the Desktop with no way into the mods. Fix the setup build for -Draft/-Prerelease: the suffixed version broke Inno's VersionInfoVersion, so DRAFT and BETA setup programs could not compile at all; the build script now passes the bare numeric version.
+ - Remove the abandoned in-game foliage swap path and the Thunder Hollow verification-era diagnostics that outlived their check: the per-throw basket scan and throw-time transform logs, the one-shot base-course foliage survey, the autostart surface probe, and the never-called scene polling and bundle helpers. Imported-map placement, spawn facing, and the manifest foliage slowdown are unchanged, and the build is back to zero warnings.
+diff --git a/Runtime/CourseLoadingDriver.cs b/Runtime/CourseLoadingDriver.cs
+index 42eaa80..4fc9278 100644
+--- a/Runtime/CourseLoadingDriver.cs
++++ b/Runtime/CourseLoadingDriver.cs
+@@ -14,6 +14,8 @@ public sealed class CourseLoadingDriver : MonoBehaviour
+         catch (Exception ex) { Plugin.LogSource.LogWarning($"Course selection loading failed: {ex}"); Plugin.Registry?.CancelCourseSelectionLoading(); }
+         try { MapSceneRuntime.TickLoading(); }
+         catch (Exception ex) { MapSceneRuntime.FailLoading(ex); }
++        try { ImportedPlacementRetry.Tick(); }
++        catch (Exception ex) { Plugin.LogSource.LogWarning($"Deferred imported placement retry failed: {ex.Message}"); }
+         try { CourseSceneCardCapture.Tick(); }
+         catch (Exception ex) { Plugin.LogSource.LogWarning($"Course card capture failed: {ex.Message}"); CourseSceneCardCapture.Cancel(); }
+         try { RunupCameraDiagnostics.Tick(); }
+diff --git a/Runtime/ImportedPlacementRetry.cs b/Runtime/ImportedPlacementRetry.cs
+new file mode 100644
+index 0000000..f3f22de
+--- /dev/null
++++ b/Runtime/ImportedPlacementRetry.cs
+@@ -0,0 +1,85 @@
++using Dgm;
++using UnityEngine;
++using UnityEngine.SceneManagement;
++
++namespace DgmCustomCourses
++{
++    // An imported map's content - its renderers and, a moment later, its colliders - is instantiated
++    // after the round scene loads, on the main thread. Placement that runs before the content exists
++    // finds no ground at all and, skipping the course, leaves the base course's holes standing in the
++    // imported scenery: tees and baskets at heights the map's own terrain was never built for. The
++    // patch therefore defers the whole application instead of waiting inside it: a synchronous wait
++    // would block the very main-thread callbacks that bring the content in. The frame loop that
++    // already drives the loading screens re-asks once per second, side-effect-free, until the scene
++    // has content and a grounded layout; a bounded number of looks, then the last-resort pass that
++    // reports the old failure.
++    internal static class ImportedPlacementRetry
++    {
++        private const int MaxAttempts = 120;
++        private const float RetryIntervalSec = 1f;
++
++        private static CourseManager _manager;
++        private static PlayerBehaviour _player;
++        private static int _startHoleIndex;
++        private static CustomCourseRecord _custom;
++        private static Scene _scene;
++        private static float _nextAt;
++        private static int _attempts;
++
++        internal static void Defer(CourseManager manager, PlayerBehaviour player, int startHoleIndex, CustomCourseRecord custom, Scene scene, string reason)
++        {
++            _manager = manager;
++            _player = player;
++            _startHoleIndex = startHoleIndex;
++            _custom = custom;
++            _scene = scene;
++            _attempts = 0;
++            _nextAt = Time.unscaledTime + RetryIntervalSec;
++            Plugin.LogSource.LogInfo($"Imported placement for '{custom?.Definition.Name}' deferred: {reason}; retrying from the frame loop until the map's content arrives.");
++        }
++
++        internal static void Tick()
++        {
++            if (_custom == null)
++                return;
++
++            if (Time.unscaledTime < _nextAt)
++                return;
++
++            _nextAt = Time.unscaledTime + RetryIntervalSec;
++            _attempts++;
++
++            var custom = _custom;
++            if (_attempts >= MaxAttempts)
++            {
++                Plugin.LogSource.LogError($"Imported placement for '{custom.Definition.Name}' waited {MaxAttempts} s for the map's content and is giving up.");
++                Clear();
++                CourseScenePatcher.ApplyImportedMap(_manager, _player, _startHoleIndex, custom, _scene, finalPass: true);
++                return;
++            }
++
++            if (!_scene.IsValid())
++            {
++                // The round is gone; nothing to place into.
++                Clear();
++                return;
++            }
++
++            if (CourseScenePatcher.ApplyImportedMap(_manager, _player, _startHoleIndex, custom, _scene))
++            {
++                Plugin.LogSource.LogInfo($"Deferred imported placement for '{custom.Definition.Name}' ran after the map's content arrived.");
++                Clear();
++            }
++        }
++
++        private static void Clear()
++        {
++            _manager = null;
++            _player = null;
++            _startHoleIndex = 0;
++            _custom = null;
++            _scene = default;
++            _attempts = 0;
++        }
++    }
++}
+\ No newline at end of file
+diff --git a/Runtime/Patches/CourseScenePatch.cs b/Runtime/Patches/CourseScenePatch.cs
+index 5c249c9..02cc425 100644
+--- a/Runtime/Patches/CourseScenePatch.cs
++++ b/Runtime/Patches/CourseScenePatch.cs
+@@ -586,7 +586,7 @@ internal static partial class CourseScenePatcher
+         }
+     }
+ 
+-    internal static bool ApplyImportedMap(CourseManager courseManager, PlayerBehaviour player, int startHoleIndex, CustomCourseRecord custom, Scene mapScene)
++    internal static bool ApplyImportedMap(CourseManager courseManager, PlayerBehaviour player, int startHoleIndex, CustomCourseRecord custom, Scene mapScene, bool finalPass = false)
+     {
+         // Scene.isLoaded reads false on this build's interop even for a loaded scene, so the
+         // scene validity is taken from the caller's own bookkeeping.
+@@ -607,6 +607,14 @@ internal static partial class CourseScenePatcher
+         var hasBounds = TryGetSceneBounds(mapScene, out var mapBounds);
+         if (hasBounds)
+             Plugin.LogSource.LogInfo($"Imported scene content bounds for '{custom.Definition.Name}': X {mapBounds.min.x:F1}..{mapBounds.max.x:F1}, Y {mapBounds.min.y:F1}..{mapBounds.max.y:F1}, Z {mapBounds.min.z:F1}..{mapBounds.max.z:F1}; includes enabled renderers, non-trigger colliders, and terrains after large outlier filtering.");
++        if (!hasBounds && !finalPass)
++        {
++            // The map bundle instantiates its content after the round scene loads; an empty scene
++            // has no ground to ray at and no bounds to plan against. Defer instead of falling back
++            // to the authored bounds and placing holes against geometry that is not there yet.
++            ImportedPlacementRetry.Defer(courseManager, player, startHoleIndex, custom, mapScene, "the imported scene had no content yet");
++            return false;
++        }
+         var configuredBounds = custom.Definition.MapWorldBounds;
+         if (configuredBounds != null)
+         {
+@@ -628,6 +636,36 @@ internal static partial class CourseScenePatcher
+         if (hasBounds)
+             Plugin.LogSource.LogInfo($"Imported map bounds for '{custom.Definition.Name}': X {mapBounds.min.x:F1}..{mapBounds.max.x:F1}, Y {mapBounds.min.y:F1}..{mapBounds.max.y:F1}, Z {mapBounds.min.z:F1}..{mapBounds.max.z:F1}.");
+ 
++        // Plan the grounded layout before any rendering side effect: a deferred placement retries the
++        // whole application, and the skybox snapshot, base-course hiding and material repairs must not
++        // run twice. The plan only reads the scene and the bounds, so it is safe to run first.
++        List<ImportedCoursePlanner.Hole> autoHoles = null;
++        if (string.Equals(custom.Definition.AutoLayout, "long", StringComparison.OrdinalIgnoreCase))
++        {
++            try
++            {
++                autoHoles = PlanLongImportedHoles(mapScene, mapBounds, custom.Definition.MapWorldBounds, custom.Definition.LayoutGroundColliderExclusions, count, custom.LayoutTargetLengths);
++                if (autoHoles.Count != count)
++                {
++                    if (!finalPass)
++                    {
++                        // No grounded positions usually means the map's colliders are still on their
++                        // way in. Defer the whole application while it is still side-effect-free.
++                        ImportedPlacementRetry.Defer(courseManager, player, startHoleIndex, custom, mapScene, "the ground grid found no grounded positions yet");
++                        return false;
++                    }
++                    Plugin.LogSource.LogError($"Could not find enough grounded positions for '{custom.Definition.Name}'. Skipping course placement rather than putting tees or baskets at a scene-bound fallback height.");
++                    return false;
++                }
++            }
++            catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not plan the long layout for '{custom.Definition.Name}': {ex.Message}"); }
++            if (autoHoles == null)
++            {
++                Plugin.LogSource.LogError($"Could not build a grounded layout for '{custom.Definition.Name}'. Skipping course placement rather than putting tees or baskets at a scene-bound fallback height.");
++                return false;
++            }
++        }
++
+         var baseSkybox = RenderSettings.skybox;
+         var mapLighting = custom.Definition.MapLighting ?? new MapLightingDefinition();
+         var baseSun = custom.Definition.MapLighting?.PreferBaseCourseSun == true
+@@ -687,26 +725,6 @@ internal static partial class CourseScenePatcher
+ 
+         ImportedMapPhysicsSupport.Prepare(mapScene, custom.Definition.Name, custom.Definition.WaterLandingClearanceMeters);
+ 
+-        List<ImportedCoursePlanner.Hole> autoHoles = null;
+-        if (string.Equals(custom.Definition.AutoLayout, "long", StringComparison.OrdinalIgnoreCase))
+-        {
+-            try
+-            {
+-                autoHoles = PlanLongImportedHoles(mapScene, mapBounds, custom.Definition.MapWorldBounds, custom.Definition.LayoutGroundColliderExclusions, count, custom.LayoutTargetLengths);
+-                if (autoHoles.Count != count)
+-                {
+-                    Plugin.LogSource.LogError($"Could not find enough grounded positions for '{custom.Definition.Name}'. Skipping course placement rather than putting tees or baskets at a scene-bound fallback height.");
+-                    return false;
+-                }
+-            }
+-            catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not plan the long layout for '{custom.Definition.Name}': {ex.Message}"); }
+-            if (autoHoles == null)
+-            {
+-                Plugin.LogSource.LogError($"Could not build a grounded layout for '{custom.Definition.Name}'. Skipping course placement rather than putting tees or baskets at a scene-bound fallback height.");
+-                return false;
+-            }
+-        }
+-
+         var spawnTeePos = Vector3.zero;
+         var spawnBasketPos = Vector3.zero;
+         var haveSpawn = false;
+@@ -1407,6 +1425,23 @@ internal static partial class CourseScenePatcher
+             SampleGroundGrid(gridSize);
+             Plugin.LogSource.LogInfo($"Sparse imported ground retry: refined from {coarseSampleCount} samples on the coarse grid to {samples.Count} samples on a {gridSize}x{gridSize} grid.");
+         }
++
++        // A roof, a bridge deck or the void under a map can sit far above or below the ground band
++        // and the grid has no other way to tell them apart. Drop samples straying more than fifteen
++        // metres from the median sample height so a planned hole never lands on a rooftop or under
++        // the world; the median itself moves with the map's real ground, sloped or not.
++        if (samples.Count > 0)
++        {
++            var heights = samples.Select(sample => sample.Y).OrderBy(height => height).ToArray();
++            var medianHeight = heights[heights.Length / 2];
++            var kept = samples.Where(sample => Mathf.Abs(sample.Y - medianHeight) <= 15f).ToList();
++            if (kept.Count >= 2 && kept.Count != samples.Count)
++            {
++                Plugin.LogSource.LogInfo($"Long imported layout dropped {samples.Count - kept.Count} ground candidate(s) more than 15 m from the median sample height ({medianHeight:F1}).");
++                samples = kept;
++                clearSamples = clearSamples.Where(sample => kept.Contains(sample)).ToList();
++            }
++        }
+         LayoutRayDiagnosticsEnabled = false;
+         Plugin.LogSource.LogInfo($"Imported layout ray diagnostic for '{mapScene.name}': bounds X {bounds.min.x:F1}..{bounds.max.x:F1}, Y {bounds.min.y:F1}..{bounds.max.y:F1}, Z {bounds.min.z:F1}..{bounds.max.z:F1}; excluded ground-name tokens=[{string.Join(", ", excludedGroundNames ?? Array.Empty<string>())}], rays={LayoutRayCount}, hits={LayoutRayHitCount}, mapHits={LayoutRayMapHitCount}, otherSceneHits={LayoutRayOtherSceneHitCount}, waterHits={LayoutRayWaterHitCount}, triggerHits={LayoutRayTriggerHitCount}, slopeRejected={LayoutRaySlopeHitCount}, namedRejected={LayoutRayNamedHitCount}, excludedGroundRejected={LayoutRayExcludedHitCount}, oversizedRejected={LayoutRayWideHitCount}, groundHeightRejected={LayoutRayHeightHitCount}, accepted={LayoutRayAcceptedCount}; examples={string.Join(" || ", LayoutRayExamples)}; excluded examples={string.Join(" || ", LayoutRayExcludedExamples)}.");
+         for (var a = 0; a < samples.Count; a++)
+@@ -1594,8 +1629,13 @@ internal static partial class CourseScenePatcher
+                     if (LayoutRayDiagnosticsEnabled && preparationPass == 0) LayoutRayWideHitCount++;
+                     continue;
+                 }
+-                var score = configuredBounds == null ? origin.y - hit.point.y : Mathf.Abs(hit.point.y - configuredBounds.GroundY);
+-                if (configuredBounds != null && score > 20f)
++                // The surface a player stands on is the topmost surviving hit: an imported map can
++                // carry a lower proxy or valley floor beneath its visible terrain, and the old
++                // nearest-the-authored-groundY pick could place a tee or basket under the surface
++                // the player sees. The authored-groundY band still rejects hits absurdly far from
++                // the claimed ground; among the survivors the top one wins.
++                var score = origin.y - hit.point.y;
++                if (configuredBounds != null && Mathf.Abs(hit.point.y - configuredBounds.GroundY) > 20f)
+                 {
+                     if (LayoutRayDiagnosticsEnabled && preparationPass == 0) LayoutRayHeightHitCount++;
+                     continue;
+diff --git a/Runtime/Patches/CourseSelectionViewPatch.cs b/Runtime/Patches/CourseSelectionViewPatch.cs
+index b0db527..c568bcd 100644
+--- a/Runtime/Patches/CourseSelectionViewPatch.cs
++++ b/Runtime/Patches/CourseSelectionViewPatch.cs
+@@ -133,6 +133,7 @@ internal static class SoloControllerBindViewPatch
+         Plugin.Registry.TrySetUpSelectionFromSoloController();
+         Plugin.Registry.NoteSoloController(__instance);
+         Plugin.Registry.TryAutoStartThunder();
++        Plugin.Registry.TryAutoStartGatedCourse();
+     }
+ }
+ 
+@@ -144,6 +145,7 @@ internal static class StartPlayingNewRoundSwapPatch
+     private static void Prefix(ref CourseLayout __0)
+     {
+         Plugin.Registry.SwapLayoutToThunderIfGated(ref __0);
++        Plugin.Registry.SwapLayoutToGatedCourseIfAny(ref __0);
+     }
+ }
+ 
+diff --git a/Runtime/Patches/ImportedMapRendering.cs b/Runtime/Patches/ImportedMapRendering.cs
+index 5903db6..85ac929 100644
+--- a/Runtime/Patches/ImportedMapRendering.cs
++++ b/Runtime/Patches/ImportedMapRendering.cs
+@@ -1274,14 +1274,18 @@ internal static partial class CourseScenePatcher
+                 try
+                 {
+                     var previousMaterial = terrain.materialTemplate;
+-                    if (terrainShader != null)
++                    // A fresh material instance carries no splat or detail textures: replacing a
++                    // terrain material that already uses the compatible shader would render the
++                    // whole terrain black. Swap only when the original shader is the one being
++                    // replaced; otherwise keep the map's own material exactly as authored.
++                    if (terrainShader != null && (previousMaterial == null || previousMaterial.shader == null || previousMaterial.shader.name != terrainShader.name))
+                     {
+                         var replacement = new Material(terrainShader) { name = "DGM_Imported_Terrain" };
+                         terrain.materialTemplate = replacement;
+                         TerrainMaterialSnapshots[terrain.GetInstanceID()] = new TerrainMaterialSnapshot(terrain, previousMaterial);
+                         TemporaryMaterials.Add(replacement);
+                     }
+-                    Plugin.LogSource.LogInfo($"Imported terrain '{terrain.name}': tree prototypes={treeCount}, detail prototypes={detailCount}, original shader='{(previousMaterial == null || previousMaterial.shader == null ? "<default>" : previousMaterial.shader.name)}', replacement='{(terrainShader == null ? "<unavailable>" : terrainShader.name)}'.");
++                    Plugin.LogSource.LogInfo($"Imported terrain '{terrain.name}': tree prototypes={treeCount}, detail prototypes={detailCount}, original shader='{(previousMaterial == null || previousMaterial.shader == null ? "<default>" : previousMaterial.shader.name)}', replacement='{(terrainShader == null ? "<unavailable>" : (previousMaterial != null && previousMaterial.shader != null && previousMaterial.shader.name == terrainShader.name ? "kept (already compatible)" : terrainShader.name))}'.");
+                 }
+                 catch (Exception ex)
+                 {
+diff --git a/Services/CourseRegistry.Selection.cs b/Services/CourseRegistry.Selection.cs
+index 9ea95b8..105253a 100644
+--- a/Services/CourseRegistry.Selection.cs
++++ b/Services/CourseRegistry.Selection.cs
+@@ -258,6 +258,90 @@ internal sealed partial class CourseRegistry
+         }
+     }
+ 
++    // The Thunder gate is for one course under verification; this gate names any registered course
++    // in a file the loader reads once, so an acceptance pass can play the course it is checking
++    // without a hand on the keyboard: whatever card, layout or daily challenge the game starts,
++    // the swap on its own start call resolves to the gated course, and once the selector binds the
++    // loader starts the round itself. First line of autostart.txt: a course id or course name.
++    private CustomCourseRecord _autostartRecord;
++    private bool _autostartResolved;
++    private bool _autostartStarted;
++
++    private CustomCourseRecord ResolveAutostartRecord()
++    {
++        if (_autostartResolved)
++            return _autostartRecord;
++
++        _autostartResolved = true;
++        var gate = System.IO.Path.Combine(BepInEx.Paths.PluginPath, "CustomCourseLoader", "autostart.txt");
++        if (!System.IO.File.Exists(gate))
++            return null;
++
++        string needle;
++        try
++        {
++            needle = (System.IO.File.ReadAllText(gate) ?? "").Split('\n')[0].Trim();
++        }
++        catch (Exception ex)
++        {
++            _log.LogWarning($"Autostart gate '{gate}' could not be read ({ex.Message}); no course will be autostarted.");
++            return null;
++        }
++
++        if (needle.Length == 0)
++        {
++            _log.LogWarning($"Autostart gate '{gate}' is empty; no course will be autostarted.");
++            return null;
++        }
++
++        foreach (var record in _records)
++        {
++            if (record.Layout == null)
++                continue;
++
++            if (string.Equals(record.Definition.Id, needle, StringComparison.OrdinalIgnoreCase) ||
++                string.Equals(record.Definition.Name, needle, StringComparison.OrdinalIgnoreCase))
++            {
++                _autostartRecord = record;
++                _log.LogInfo($"Autostart gate: '{gate}' names '{record.Definition.Name}' ({record.Definition.Id}).");
++                return record;
++            }
++        }
++
++        _log.LogWarning($"Autostart gate '{gate}' names '{needle}', which no registered course matches.");
++        return null;
++    }
++
++    public void SwapLayoutToGatedCourseIfAny(ref CourseLayout layout)
++    {
++        var record = ResolveAutostartRecord();
++        if (record == null || ReferenceEquals(layout, record.Layout))
++            return;
++
++        layout = record.Layout;
++        _log.LogInfo($"Autostart gate: swapped the requested layout to '{record.Definition.Name}'.");
++    }
++
++    public void TryAutoStartGatedCourse()
++    {
++        if (_autostartStarted)
++            return;
++
++        var record = ResolveAutostartRecord();
++        if (record == null)
++            return;
++
++        if (_soloController == null)
++        {
++            _log.LogWarning("Autostart gate: no solo mode controller has bound yet.");
++            return;
++        }
++
++        _autostartStarted = true;
++        _soloController.StartPlayingNewRound(record.Layout);
++        _log.LogInfo($"Autostart gate: starting a '{record.Definition.Name}' round from the selector.");
++    }
++
+     // The game binds the selector twice: our cards land in the grid on the first pass, and the
+     // second pass rebuilds the grid from the game's own data, wiping them. Re-add only when the
+     // child count shows that wipe, so a grid we already filled is left alone.
 -- 
 2.55.0.windows.3
 

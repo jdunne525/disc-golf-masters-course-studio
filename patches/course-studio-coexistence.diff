@@ -18,13 +18,17 @@ index 2c1d638..b0b1561 100644
 +/installer/DiscGolfMasters-CourseStudio-Setup-*.exe
 +/xscm.scm
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index eb20c3f..e3e214e 100644
+index eb20c3f..1be151b 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -1,6 +1,9 @@
+@@ -1,6 +1,13 @@
  # Changelog
  
  ## 0.5.118 candidate
++- Imported-map placement no longer races the map bundle. A round scene can load before the imported content exists; placement against that empty scene found no ground, skipped the course, and left the base course's holes standing in the imported scenery at heights the map's terrain was never built for. Placement now defers until the scene actually has geometry (retried from the frame loop, before any rendering side effect), the ground grid prefers the topmost walkable surface per column behind a median-height outlier guard, and tees and baskets land on the surface the player stands on instead of a lower proxy layer. Verified in game on Tree Land: nine grounded holes, a scripted throw landing 3.2 m short of the 37 m basket on real ground.
++- Terrain material repair keeps the map's own terrain material when it already uses the compatible shader. It previously replaced it with a fresh empty instance, which carries no splat or detail textures and rendered the whole terrain black.
++- Add an autostart gate for unattended acceptance runs: `autostart.txt` beside the plugin, whose first line is a course id or name, forces any started round to resolve to that course and starts a round once the selector binds. With the file absent, behaviour is unchanged.
++- Open item: Tree Land's imported terrain renders dark on the current game build under every `mapLighting` combination tested; placement, throwing and basket reachability are verified in game, and the map's render quality stays open.
 +- Course library: player content (course JSON/cards and imported map bundles) now lives in a library folder outside the game and mod folders, named by a `course-library.txt` pointer beside the plugin dll; the runtime, the editor server, the package installer and the setup all resolve through it, and with no pointer everything falls back to the plugin folder as before. Setup creates the library (`C:\Games\DiscGolfMasters_Courses`, or Documents when `C:\Games` is unavailable) and moves stray plugin-folder content into it on every run; `Install-CourseModPackage.ps1` takes `-PluginRoot` for loader installs and puts packages into the library when one is configured. See the player guide's "Where your custom courses and maps live".
 +- Align the setup program with the Tech Disc mod's newest installer infrastructure: the mod manager's Desktop shortcut is always placed (Start Menu and Desktop), so the setup's Desktop box chooses only the editor's shortcut, and a silent install no longer leaves the Desktop with no way into the mods. Fix the setup build for -Draft/-Prerelease: the suffixed version broke Inno's VersionInfoVersion, so DRAFT and BETA setup programs could not compile at all; the build script now passes the bare numeric version.
 +- Remove the abandoned in-game foliage swap path and the Thunder Hollow verification-era diagnostics that outlived their check: the per-throw basket scan and throw-time transform logs, the one-shot base-course foliage survey, the autostart surface probe, and the never-called scene polling and bundle helpers. Imported-map placement, spawn facing, and the manifest foliage slowdown are unchanged, and the build is back to zero warnings.
@@ -915,6 +919,19 @@ index 0000000..5114408
 +    }
 +}
 \ No newline at end of file
+diff --git a/Runtime/CourseLoadingDriver.cs b/Runtime/CourseLoadingDriver.cs
+index 42eaa80..4fc9278 100644
+--- a/Runtime/CourseLoadingDriver.cs
++++ b/Runtime/CourseLoadingDriver.cs
+@@ -14,6 +14,8 @@ public sealed class CourseLoadingDriver : MonoBehaviour
+         catch (Exception ex) { Plugin.LogSource.LogWarning($"Course selection loading failed: {ex}"); Plugin.Registry?.CancelCourseSelectionLoading(); }
+         try { MapSceneRuntime.TickLoading(); }
+         catch (Exception ex) { MapSceneRuntime.FailLoading(ex); }
++        try { ImportedPlacementRetry.Tick(); }
++        catch (Exception ex) { Plugin.LogSource.LogWarning($"Deferred imported placement retry failed: {ex.Message}"); }
+         try { CourseSceneCardCapture.Tick(); }
+         catch (Exception ex) { Plugin.LogSource.LogWarning($"Course card capture failed: {ex.Message}"); CourseSceneCardCapture.Cancel(); }
+         try { RunupCameraDiagnostics.Tick(); }
 diff --git a/Runtime/CourseLoadingOverlay.cs b/Runtime/CourseLoadingOverlay.cs
 index f3a81c3..17f3cd5 100644
 --- a/Runtime/CourseLoadingOverlay.cs
@@ -1645,6 +1662,98 @@ index 96b5f71..69f6d78 100644
              }
  
              Plugin.LogSource.LogInfo($"Removed {removedCount}/{originalTriangleCount} shallow ground collision triangles from '{collider.name}' within the imported water footprint (kept {keptTriangles.Count / 3}); visible terrain was left intact.");
+diff --git a/Runtime/ImportedPlacementRetry.cs b/Runtime/ImportedPlacementRetry.cs
+new file mode 100644
+index 0000000..f3f22de
+--- /dev/null
++++ b/Runtime/ImportedPlacementRetry.cs
+@@ -0,0 +1,85 @@
++using Dgm;
++using UnityEngine;
++using UnityEngine.SceneManagement;
++
++namespace DgmCustomCourses
++{
++    // An imported map's content - its renderers and, a moment later, its colliders - is instantiated
++    // after the round scene loads, on the main thread. Placement that runs before the content exists
++    // finds no ground at all and, skipping the course, leaves the base course's holes standing in the
++    // imported scenery: tees and baskets at heights the map's own terrain was never built for. The
++    // patch therefore defers the whole application instead of waiting inside it: a synchronous wait
++    // would block the very main-thread callbacks that bring the content in. The frame loop that
++    // already drives the loading screens re-asks once per second, side-effect-free, until the scene
++    // has content and a grounded layout; a bounded number of looks, then the last-resort pass that
++    // reports the old failure.
++    internal static class ImportedPlacementRetry
++    {
++        private const int MaxAttempts = 120;
++        private const float RetryIntervalSec = 1f;
++
++        private static CourseManager _manager;
++        private static PlayerBehaviour _player;
++        private static int _startHoleIndex;
++        private static CustomCourseRecord _custom;
++        private static Scene _scene;
++        private static float _nextAt;
++        private static int _attempts;
++
++        internal static void Defer(CourseManager manager, PlayerBehaviour player, int startHoleIndex, CustomCourseRecord custom, Scene scene, string reason)
++        {
++            _manager = manager;
++            _player = player;
++            _startHoleIndex = startHoleIndex;
++            _custom = custom;
++            _scene = scene;
++            _attempts = 0;
++            _nextAt = Time.unscaledTime + RetryIntervalSec;
++            Plugin.LogSource.LogInfo($"Imported placement for '{custom?.Definition.Name}' deferred: {reason}; retrying from the frame loop until the map's content arrives.");
++        }
++
++        internal static void Tick()
++        {
++            if (_custom == null)
++                return;
++
++            if (Time.unscaledTime < _nextAt)
++                return;
++
++            _nextAt = Time.unscaledTime + RetryIntervalSec;
++            _attempts++;
++
++            var custom = _custom;
++            if (_attempts >= MaxAttempts)
++            {
++                Plugin.LogSource.LogError($"Imported placement for '{custom.Definition.Name}' waited {MaxAttempts} s for the map's content and is giving up.");
++                Clear();
++                CourseScenePatcher.ApplyImportedMap(_manager, _player, _startHoleIndex, custom, _scene, finalPass: true);
++                return;
++            }
++
++            if (!_scene.IsValid())
++            {
++                // The round is gone; nothing to place into.
++                Clear();
++                return;
++            }
++
++            if (CourseScenePatcher.ApplyImportedMap(_manager, _player, _startHoleIndex, custom, _scene))
++            {
++                Plugin.LogSource.LogInfo($"Deferred imported placement for '{custom.Definition.Name}' ran after the map's content arrived.");
++                Clear();
++            }
++        }
++
++        private static void Clear()
++        {
++            _manager = null;
++            _player = null;
++            _startHoleIndex = 0;
++            _custom = null;
++            _scene = default;
++            _attempts = 0;
++        }
++    }
++}
+\ No newline at end of file
 diff --git a/Runtime/ImportedTreeCollisionProxies.cs b/Runtime/ImportedTreeCollisionProxies.cs
 index 5a95686..a45831d 100644
 --- a/Runtime/ImportedTreeCollisionProxies.cs
@@ -1848,7 +1957,7 @@ index 4406493..1bdbc5b 100644
          }
          return default;
 diff --git a/Runtime/Patches/CourseScenePatch.cs b/Runtime/Patches/CourseScenePatch.cs
-index 5483402..5c249c9 100644
+index 5483402..02cc425 100644
 --- a/Runtime/Patches/CourseScenePatch.cs
 +++ b/Runtime/Patches/CourseScenePatch.cs
 @@ -36,6 +36,14 @@ internal static class CourseScenePatch
@@ -2106,7 +2215,7 @@ index 5483402..5c249c9 100644
              catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not restore terrain details: {ex.Message}"); }
          }
          TerrainDetailSnapshots.Clear();
-@@ -537,7 +580,7 @@ internal static partial class CourseScenePatcher
+@@ -537,15 +580,17 @@ internal static partial class CourseScenePatcher
          if (HasRenderSettingsSnapshot)
          {
              RenderSettings.ambientMode = OriginalAmbientMode;
@@ -2115,9 +2224,10 @@ index 5483402..5c249c9 100644
              RenderSettings.ambientIntensity = OriginalAmbientIntensity;
              HasRenderSettingsSnapshot = false;
          }
-@@ -545,7 +588,9 @@ internal static partial class CourseScenePatcher
+     }
  
-     internal static bool ApplyImportedMap(CourseManager courseManager, PlayerBehaviour player, int startHoleIndex, CustomCourseRecord custom, Scene mapScene)
+-    internal static bool ApplyImportedMap(CourseManager courseManager, PlayerBehaviour player, int startHoleIndex, CustomCourseRecord custom, Scene mapScene)
++    internal static bool ApplyImportedMap(CourseManager courseManager, PlayerBehaviour player, int startHoleIndex, CustomCourseRecord custom, Scene mapScene, bool finalPass = false)
      {
 -        if (courseManager == null || courseManager.holeList == null || !mapScene.isLoaded)
 +        // Scene.isLoaded reads false on this build's interop even for a loaded scene, so the
@@ -2126,7 +2236,7 @@ index 5483402..5c249c9 100644
              return false;
  
          var requiredHoleCount = custom.Definition.Holes.Count;
-@@ -558,7 +603,7 @@ internal static partial class CourseScenePatcher
+@@ -558,10 +603,18 @@ internal static partial class CourseScenePatcher
          if (count == 0)
              return false;
  
@@ -2135,7 +2245,54 @@ index 5483402..5c249c9 100644
          var hasBounds = TryGetSceneBounds(mapScene, out var mapBounds);
          if (hasBounds)
              Plugin.LogSource.LogInfo($"Imported scene content bounds for '{custom.Definition.Name}': X {mapBounds.min.x:F1}..{mapBounds.max.x:F1}, Y {mapBounds.min.y:F1}..{mapBounds.max.y:F1}, Z {mapBounds.min.z:F1}..{mapBounds.max.z:F1}; includes enabled renderers, non-trigger colliders, and terrains after large outlier filtering.");
-@@ -589,7 +634,17 @@ internal static partial class CourseScenePatcher
++        if (!hasBounds && !finalPass)
++        {
++            // The map bundle instantiates its content after the round scene loads; an empty scene
++            // has no ground to ray at and no bounds to plan against. Defer instead of falling back
++            // to the authored bounds and placing holes against geometry that is not there yet.
++            ImportedPlacementRetry.Defer(courseManager, player, startHoleIndex, custom, mapScene, "the imported scene had no content yet");
++            return false;
++        }
+         var configuredBounds = custom.Definition.MapWorldBounds;
+         if (configuredBounds != null)
+         {
+@@ -583,13 +636,53 @@ internal static partial class CourseScenePatcher
+         if (hasBounds)
+             Plugin.LogSource.LogInfo($"Imported map bounds for '{custom.Definition.Name}': X {mapBounds.min.x:F1}..{mapBounds.max.x:F1}, Y {mapBounds.min.y:F1}..{mapBounds.max.y:F1}, Z {mapBounds.min.z:F1}..{mapBounds.max.z:F1}.");
+ 
++        // Plan the grounded layout before any rendering side effect: a deferred placement retries the
++        // whole application, and the skybox snapshot, base-course hiding and material repairs must not
++        // run twice. The plan only reads the scene and the bounds, so it is safe to run first.
++        List<ImportedCoursePlanner.Hole> autoHoles = null;
++        if (string.Equals(custom.Definition.AutoLayout, "long", StringComparison.OrdinalIgnoreCase))
++        {
++            try
++            {
++                autoHoles = PlanLongImportedHoles(mapScene, mapBounds, custom.Definition.MapWorldBounds, custom.Definition.LayoutGroundColliderExclusions, count, custom.LayoutTargetLengths);
++                if (autoHoles.Count != count)
++                {
++                    if (!finalPass)
++                    {
++                        // No grounded positions usually means the map's colliders are still on their
++                        // way in. Defer the whole application while it is still side-effect-free.
++                        ImportedPlacementRetry.Defer(courseManager, player, startHoleIndex, custom, mapScene, "the ground grid found no grounded positions yet");
++                        return false;
++                    }
++                    Plugin.LogSource.LogError($"Could not find enough grounded positions for '{custom.Definition.Name}'. Skipping course placement rather than putting tees or baskets at a scene-bound fallback height.");
++                    return false;
++                }
++            }
++            catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not plan the long layout for '{custom.Definition.Name}': {ex.Message}"); }
++            if (autoHoles == null)
++            {
++                Plugin.LogSource.LogError($"Could not build a grounded layout for '{custom.Definition.Name}'. Skipping course placement rather than putting tees or baskets at a scene-bound fallback height.");
++                return false;
++            }
++        }
++
+         var baseSkybox = RenderSettings.skybox;
+         var mapLighting = custom.Definition.MapLighting ?? new MapLightingDefinition();
+         var baseSun = custom.Definition.MapLighting?.PreferBaseCourseSun == true
              ? FindBaseCourseSun(mapScene, custom.Layout?.sceneName) : null;
          if (custom.Layout != null)
              HideBaseCourse(courseManager, custom.Layout.sceneName, count, baseSun, custom.Definition.Name);
@@ -2154,7 +2311,7 @@ index 5483402..5c249c9 100644
          LogImportedCameraOcclusionContext(mapScene, custom.Definition.Name);
          ApplyImportedCameraOcclusionSetting(mapLighting, custom.Definition.Name);
          if (mapLighting.UseBaseSkybox)
-@@ -623,6 +678,11 @@ internal static partial class CourseScenePatcher
+@@ -623,30 +716,20 @@ internal static partial class CourseScenePatcher
              Plugin.LogSource.LogWarning($"Could not inspect or repair materials in '{custom.Definition.Name}': {ex.Message}");
          }
  
@@ -2166,10 +2323,27 @@ index 5483402..5c249c9 100644
          ClearImportedMapOutOfBounds(courseManager, count, custom.Definition.Name, mapScene, mapBounds);
  
          ImportedMapPhysicsSupport.Prepare(mapScene, custom.Definition.Name, custom.Definition.WaterLandingClearanceMeters);
-@@ -647,6 +707,11 @@ internal static partial class CourseScenePatcher
-             }
-         }
  
+-        List<ImportedCoursePlanner.Hole> autoHoles = null;
+-        if (string.Equals(custom.Definition.AutoLayout, "long", StringComparison.OrdinalIgnoreCase))
+-        {
+-            try
+-            {
+-                autoHoles = PlanLongImportedHoles(mapScene, mapBounds, custom.Definition.MapWorldBounds, custom.Definition.LayoutGroundColliderExclusions, count, custom.LayoutTargetLengths);
+-                if (autoHoles.Count != count)
+-                {
+-                    Plugin.LogSource.LogError($"Could not find enough grounded positions for '{custom.Definition.Name}'. Skipping course placement rather than putting tees or baskets at a scene-bound fallback height.");
+-                    return false;
+-                }
+-            }
+-            catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not plan the long layout for '{custom.Definition.Name}': {ex.Message}"); }
+-            if (autoHoles == null)
+-            {
+-                Plugin.LogSource.LogError($"Could not build a grounded layout for '{custom.Definition.Name}'. Skipping course placement rather than putting tees or baskets at a scene-bound fallback height.");
+-                return false;
+-            }
+-        }
+-
 +        var spawnTeePos = Vector3.zero;
 +        var spawnBasketPos = Vector3.zero;
 +        var haveSpawn = false;
@@ -2178,7 +2352,7 @@ index 5483402..5c249c9 100644
          for (var i = 0; i < count; i++)
          {
              var holeDefinition = custom.Definition.Holes[i];
-@@ -696,20 +761,48 @@ internal static partial class CourseScenePatcher
+@@ -696,20 +779,48 @@ internal static partial class CourseScenePatcher
                  return false;
              }
  
@@ -2233,7 +2407,7 @@ index 5483402..5c249c9 100644
              if (autoHoles != null)
              {
                  try
-@@ -736,6 +829,16 @@ internal static partial class CourseScenePatcher
+@@ -736,6 +847,16 @@ internal static partial class CourseScenePatcher
              SetTeeSignVisible(tee, false);
              SetVisible(basket.gameObject, holeDefinition.BasketEnabled);
              holeSettings.activePinVariant = pinVariant;
@@ -2250,7 +2424,7 @@ index 5483402..5c249c9 100644
              holeSettings.activeTeeVariant = teeVariant;
              basket.par = holeDefinition.Par;
              Plugin.LogSource.LogInfo($"Imported hole {i + 1}: tee=({teePosition.x:F1},{teePosition.y:F1},{teePosition.z:F1}), basket=({basketPosition.x:F1},{basketPosition.y:F1},{basketPosition.z:F1}), par={holeDefinition.Par}, nominalLength={holeDefinition.LengthMeters}m, OB zones={holeDefinition.ObZones.Count}.");
-@@ -753,7 +856,21 @@ internal static partial class CourseScenePatcher
+@@ -753,7 +874,21 @@ internal static partial class CourseScenePatcher
          if (autoHoles != null)
              Plugin.Registry.RefreshAutoLayoutMetadata(custom);
  
@@ -2273,7 +2447,7 @@ index 5483402..5c249c9 100644
          var currentHole = GetCurrentHole(courseManager, startHoleIndex, custom.Definition.Holes.Count);
          if (currentHole != null && player != null)
          {
-@@ -761,7 +878,19 @@ internal static partial class CourseScenePatcher
+@@ -761,7 +896,19 @@ internal static partial class CourseScenePatcher
              var variant = CourseRegistry.ParseVariant(custom.Definition.Holes[index].TeeVariant);
              var tee = currentHole.GetTeepad(variant) ?? currentHole.ActiveTeepad;
              if (tee != null)
@@ -2294,7 +2468,7 @@ index 5483402..5c249c9 100644
          }
  
          if (currentHole != null)
-@@ -922,6 +1051,35 @@ internal static partial class CourseScenePatcher
+@@ -922,6 +1069,35 @@ internal static partial class CourseScenePatcher
  
      private static float GetPlayableBoundaryMargin(Bounds bounds) => Mathf.Clamp(Mathf.Max(bounds.size.x, bounds.size.z) * 0.05f, 10f, 40f);
  
@@ -2330,7 +2504,7 @@ index 5483402..5c249c9 100644
      private static void HideBaseCourse(CourseManager courseManager, string sceneName, int activeHoleCount, Light retainedBaseSun, string courseName)
      {
          var scene = default(Scene);
-@@ -929,13 +1087,16 @@ internal static partial class CourseScenePatcher
+@@ -929,13 +1105,16 @@ internal static partial class CourseScenePatcher
          for (var i = 0; i < holesInCourse.Length; i++)
          {
              var hole = holesInCourse[i];
@@ -2349,7 +2523,31 @@ index 5483402..5c249c9 100644
          {
              Plugin.LogSource.LogWarning($"Base DGM course scene '{sceneName}' wasn't loaded; leaving its environment visible.");
              return;
-@@ -1367,7 +1528,8 @@ internal static partial class CourseScenePatcher
+@@ -1246,6 +1425,23 @@ internal static partial class CourseScenePatcher
+             SampleGroundGrid(gridSize);
+             Plugin.LogSource.LogInfo($"Sparse imported ground retry: refined from {coarseSampleCount} samples on the coarse grid to {samples.Count} samples on a {gridSize}x{gridSize} grid.");
+         }
++
++        // A roof, a bridge deck or the void under a map can sit far above or below the ground band
++        // and the grid has no other way to tell them apart. Drop samples straying more than fifteen
++        // metres from the median sample height so a planned hole never lands on a rooftop or under
++        // the world; the median itself moves with the map's real ground, sloped or not.
++        if (samples.Count > 0)
++        {
++            var heights = samples.Select(sample => sample.Y).OrderBy(height => height).ToArray();
++            var medianHeight = heights[heights.Length / 2];
++            var kept = samples.Where(sample => Mathf.Abs(sample.Y - medianHeight) <= 15f).ToList();
++            if (kept.Count >= 2 && kept.Count != samples.Count)
++            {
++                Plugin.LogSource.LogInfo($"Long imported layout dropped {samples.Count - kept.Count} ground candidate(s) more than 15 m from the median sample height ({medianHeight:F1}).");
++                samples = kept;
++                clearSamples = clearSamples.Where(sample => kept.Contains(sample)).ToList();
++            }
++        }
+         LayoutRayDiagnosticsEnabled = false;
+         Plugin.LogSource.LogInfo($"Imported layout ray diagnostic for '{mapScene.name}': bounds X {bounds.min.x:F1}..{bounds.max.x:F1}, Y {bounds.min.y:F1}..{bounds.max.y:F1}, Z {bounds.min.z:F1}..{bounds.max.z:F1}; excluded ground-name tokens=[{string.Join(", ", excludedGroundNames ?? Array.Empty<string>())}], rays={LayoutRayCount}, hits={LayoutRayHitCount}, mapHits={LayoutRayMapHitCount}, otherSceneHits={LayoutRayOtherSceneHitCount}, waterHits={LayoutRayWaterHitCount}, triggerHits={LayoutRayTriggerHitCount}, slopeRejected={LayoutRaySlopeHitCount}, namedRejected={LayoutRayNamedHitCount}, excludedGroundRejected={LayoutRayExcludedHitCount}, oversizedRejected={LayoutRayWideHitCount}, groundHeightRejected={LayoutRayHeightHitCount}, accepted={LayoutRayAcceptedCount}; examples={string.Join(" || ", LayoutRayExamples)}; excluded examples={string.Join(" || ", LayoutRayExcludedExamples)}.");
+         for (var a = 0; a < samples.Count; a++)
+@@ -1367,7 +1563,8 @@ internal static partial class CourseScenePatcher
          groundCollider = null;
          for (var preparationPass = 0; preparationPass < 9; preparationPass++)
          {
@@ -2359,7 +2557,23 @@ index 5483402..5c249c9 100644
              if (LayoutRayDiagnosticsEnabled && preparationPass == 0)
              {
                  LayoutRayCount++;
-@@ -1456,7 +1618,7 @@ internal static partial class CourseScenePatcher
+@@ -1432,8 +1629,13 @@ internal static partial class CourseScenePatcher
+                     if (LayoutRayDiagnosticsEnabled && preparationPass == 0) LayoutRayWideHitCount++;
+                     continue;
+                 }
+-                var score = configuredBounds == null ? origin.y - hit.point.y : Mathf.Abs(hit.point.y - configuredBounds.GroundY);
+-                if (configuredBounds != null && score > 20f)
++                // The surface a player stands on is the topmost surviving hit: an imported map can
++                // carry a lower proxy or valley floor beneath its visible terrain, and the old
++                // nearest-the-authored-groundY pick could place a tee or basket under the surface
++                // the player sees. The authored-groundY band still rejects hits absurdly far from
++                // the claimed ground; among the survivors the top one wins.
++                var score = origin.y - hit.point.y;
++                if (configuredBounds != null && Mathf.Abs(hit.point.y - configuredBounds.GroundY) > 20f)
+                 {
+                     if (LayoutRayDiagnosticsEnabled && preparationPass == 0) LayoutRayHeightHitCount++;
+                     continue;
+@@ -1456,7 +1658,7 @@ internal static partial class CourseScenePatcher
                  var physicsChanged = ImportedMapPhysicsSupport.UseDiscTerrainLayer(groundCollider);
                  if (visibleMeshChanged || physicsChanged)
                  {
@@ -2368,7 +2582,7 @@ index 5483402..5c249c9 100644
                      continue;
                  }
              }
-@@ -1491,7 +1653,8 @@ internal static partial class CourseScenePatcher
+@@ -1491,7 +1693,8 @@ internal static partial class CourseScenePatcher
  
      private static bool TryFindGround(Scene mapScene, Vector3 origin, float distance, float preferredGroundY, out Vector3 position)
      {
@@ -2378,7 +2592,7 @@ index 5483402..5c249c9 100644
          var found = false;
          var closestGroundDelta = float.PositiveInfinity;
          position = default;
-@@ -1522,7 +1685,8 @@ internal static partial class CourseScenePatcher
+@@ -1522,7 +1725,8 @@ internal static partial class CourseScenePatcher
              return authoredPosition;
  
          var origin = new Vector3(authoredPosition.x, preferredGroundY + 25f, authoredPosition.z);
@@ -2388,7 +2602,7 @@ index 5483402..5c249c9 100644
          var found = false;
          var bestScore = float.PositiveInfinity;
          var bestPoint = default(Vector3);
-@@ -1860,8 +2024,8 @@ internal static partial class CourseScenePatcher
+@@ -1860,8 +2064,8 @@ internal static partial class CourseScenePatcher
          public ShadowRendererSnapshot(Renderer renderer)
          {
              Renderer = renderer;
@@ -2399,7 +2613,7 @@ index 5483402..5c249c9 100644
          }
      }
  
-@@ -1879,7 +2043,7 @@ internal static partial class CourseScenePatcher
+@@ -1879,7 +2083,7 @@ internal static partial class CourseScenePatcher
              Light = light;
              Intensity = light.intensity;
              Enabled = light.enabled;
@@ -2408,7 +2622,7 @@ index 5483402..5c249c9 100644
              ShadowStrength = light.shadowStrength;
              try { BakingOutput = light.bakingOutput; HasBakingOutput = true; }
              catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not snapshot imported light bake mode: {ex.Message}"); }
-@@ -1901,7 +2065,7 @@ internal static partial class CourseScenePatcher
+@@ -1901,7 +2105,7 @@ internal static partial class CourseScenePatcher
      {
          public Terrain Terrain { get; }
          public ShadowCastingMode CastingMode { get; }
@@ -2417,7 +2631,7 @@ index 5483402..5c249c9 100644
      }
  
      private sealed class TerrainLightmapSnapshot
-@@ -1912,8 +2076,8 @@ internal static partial class CourseScenePatcher
+@@ -1912,8 +2116,8 @@ internal static partial class CourseScenePatcher
          public TerrainLightmapSnapshot(Terrain terrain)
          {
              Terrain = terrain;
@@ -2428,7 +2642,7 @@ index 5483402..5c249c9 100644
          }
      }
  
-@@ -1937,7 +2101,7 @@ internal static partial class CourseScenePatcher
+@@ -1937,7 +2141,7 @@ internal static partial class CourseScenePatcher
          public RendererLocalBoundsSnapshot(Renderer renderer)
          {
              Renderer = renderer;
@@ -2437,7 +2651,7 @@ index 5483402..5c249c9 100644
          }
      }
  
-@@ -1950,8 +2114,8 @@ internal static partial class CourseScenePatcher
+@@ -1950,8 +2154,8 @@ internal static partial class CourseScenePatcher
          public RendererLightmapSnapshot(Renderer renderer)
          {
              Renderer = renderer;
@@ -2448,7 +2662,7 @@ index 5483402..5c249c9 100644
          }
      }
  
-@@ -1963,7 +2127,7 @@ internal static partial class CourseScenePatcher
+@@ -1963,7 +2167,7 @@ internal static partial class CourseScenePatcher
          public CameraOcclusionSnapshot(Camera camera)
          {
              Camera = camera;
@@ -2457,7 +2671,7 @@ index 5483402..5c249c9 100644
          }
      }
  
-@@ -2025,9 +2189,9 @@ internal static partial class CourseScenePatcher
+@@ -2025,9 +2229,9 @@ internal static partial class CourseScenePatcher
          public TerrainTreeSnapshot(Terrain terrain)
          {
              Terrain = terrain;
@@ -2470,7 +2684,7 @@ index 5483402..5c249c9 100644
          }
      }
  
-@@ -2043,9 +2207,9 @@ internal static partial class CourseScenePatcher
+@@ -2043,9 +2247,9 @@ internal static partial class CourseScenePatcher
          {
              Group = group;
              Lods = lods;
@@ -2484,10 +2698,10 @@ index 5483402..5c249c9 100644
      }
  
 diff --git a/Runtime/Patches/CourseSelectionViewPatch.cs b/Runtime/Patches/CourseSelectionViewPatch.cs
-index f9cd727..b0db527 100644
+index f9cd727..c568bcd 100644
 --- a/Runtime/Patches/CourseSelectionViewPatch.cs
 +++ b/Runtime/Patches/CourseSelectionViewPatch.cs
-@@ -52,6 +52,101 @@ internal static class CourseEntryViewPatch
+@@ -52,6 +52,103 @@ internal static class CourseEntryViewPatch
      }
  }
  
@@ -2572,6 +2786,7 @@ index f9cd727..b0db527 100644
 +        Plugin.Registry.TrySetUpSelectionFromSoloController();
 +        Plugin.Registry.NoteSoloController(__instance);
 +        Plugin.Registry.TryAutoStartThunder();
++        Plugin.Registry.TryAutoStartGatedCourse();
 +    }
 +}
 +
@@ -2583,6 +2798,7 @@ index f9cd727..b0db527 100644
 +    private static void Prefix(ref CourseLayout __0)
 +    {
 +        Plugin.Registry.SwapLayoutToThunderIfGated(ref __0);
++        Plugin.Registry.SwapLayoutToGatedCourseIfAny(ref __0);
 +    }
 +}
 +
@@ -2633,7 +2849,7 @@ index 7c3f857..d74a8f0 100644
  internal static class ImportedGroundModelSourcePatch
  {
 diff --git a/Runtime/Patches/ImportedMapRendering.cs b/Runtime/Patches/ImportedMapRendering.cs
-index ac0819b..5903db6 100644
+index ac0819b..85ac929 100644
 --- a/Runtime/Patches/ImportedMapRendering.cs
 +++ b/Runtime/Patches/ImportedMapRendering.cs
 @@ -39,10 +39,10 @@ internal static partial class CourseScenePatcher
@@ -2827,7 +3043,28 @@ index ac0819b..5903db6 100644
                      }
                      catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not adjust terrain tree distances for '{terrain.name}': {ex.Message}"); }
                  }
-@@ -1343,11 +1343,11 @@ internal static partial class CourseScenePatcher
+@@ -1274,14 +1274,18 @@ internal static partial class CourseScenePatcher
+                 try
+                 {
+                     var previousMaterial = terrain.materialTemplate;
+-                    if (terrainShader != null)
++                    // A fresh material instance carries no splat or detail textures: replacing a
++                    // terrain material that already uses the compatible shader would render the
++                    // whole terrain black. Swap only when the original shader is the one being
++                    // replaced; otherwise keep the map's own material exactly as authored.
++                    if (terrainShader != null && (previousMaterial == null || previousMaterial.shader == null || previousMaterial.shader.name != terrainShader.name))
+                     {
+                         var replacement = new Material(terrainShader) { name = "DGM_Imported_Terrain" };
+                         terrain.materialTemplate = replacement;
+                         TerrainMaterialSnapshots[terrain.GetInstanceID()] = new TerrainMaterialSnapshot(terrain, previousMaterial);
+                         TemporaryMaterials.Add(replacement);
+                     }
+-                    Plugin.LogSource.LogInfo($"Imported terrain '{terrain.name}': tree prototypes={treeCount}, detail prototypes={detailCount}, original shader='{(previousMaterial == null || previousMaterial.shader == null ? "<default>" : previousMaterial.shader.name)}', replacement='{(terrainShader == null ? "<unavailable>" : terrainShader.name)}'.");
++                    Plugin.LogSource.LogInfo($"Imported terrain '{terrain.name}': tree prototypes={treeCount}, detail prototypes={detailCount}, original shader='{(previousMaterial == null || previousMaterial.shader == null ? "<default>" : previousMaterial.shader.name)}', replacement='{(terrainShader == null ? "<unavailable>" : (previousMaterial != null && previousMaterial.shader != null && previousMaterial.shader.name == terrainShader.name ? "kept (already compatible)" : terrainShader.name))}'.");
+                 }
+                 catch (Exception ex)
+                 {
+@@ -1343,11 +1347,11 @@ internal static partial class CourseScenePatcher
                  var replacements = new Il2CppReferenceArray<LOD>(retained.Count);
                  for (var i = 0; i < retained.Count; i++) replacements[i] = retained[i];
                  TreeLodSnapshots[group.GetInstanceID()] = new TreeLodSnapshot(group, originalLods);
@@ -2844,7 +3081,7 @@ index ac0819b..5903db6 100644
                  repairedGroups++;
              }
              catch (Exception ex)
-@@ -1392,118 +1392,11 @@ internal static partial class CourseScenePatcher
+@@ -1392,118 +1396,11 @@ internal static partial class CourseScenePatcher
  
      private static void RepairTerrainTextureDetails(Scene scene, TerrainData data, Il2CppReferenceArray<DetailPrototype> originals)
      {
@@ -2968,7 +3205,7 @@ index ac0819b..5903db6 100644
      }
  
      private static Mesh CreateTerrainGrassMesh()
-@@ -1529,7 +1422,7 @@ internal static partial class CourseScenePatcher
+@@ -1529,7 +1426,7 @@ internal static partial class CourseScenePatcher
          mesh.uv = uvArray;
          mesh.triangles = indexArray;
          mesh.RecalculateNormals();
@@ -3335,7 +3572,7 @@ index 1947c2a..02bd29c 100644
              camera.Render();
              var png = TexturePngEncoder.Encode(target, PreviewWidth);
 diff --git a/Services/CourseRegistry.Selection.cs b/Services/CourseRegistry.Selection.cs
-index fdc0e0b..9ea95b8 100644
+index fdc0e0b..105253a 100644
 --- a/Services/CourseRegistry.Selection.cs
 +++ b/Services/CourseRegistry.Selection.cs
 @@ -1,3 +1,4 @@
@@ -3412,7 +3649,7 @@ index fdc0e0b..9ea95b8 100644
              FinishCourseSelectionLoading();
          }
      }
-@@ -94,6 +143,199 @@ internal sealed partial class CourseRegistry
+@@ -94,6 +143,283 @@ internal sealed partial class CourseRegistry
          SetUpCourseSelection(view);
      }
  
@@ -3531,6 +3768,90 @@ index fdc0e0b..9ea95b8 100644
 +        }
 +    }
 +
++    // The Thunder gate is for one course under verification; this gate names any registered course
++    // in a file the loader reads once, so an acceptance pass can play the course it is checking
++    // without a hand on the keyboard: whatever card, layout or daily challenge the game starts,
++    // the swap on its own start call resolves to the gated course, and once the selector binds the
++    // loader starts the round itself. First line of autostart.txt: a course id or course name.
++    private CustomCourseRecord _autostartRecord;
++    private bool _autostartResolved;
++    private bool _autostartStarted;
++
++    private CustomCourseRecord ResolveAutostartRecord()
++    {
++        if (_autostartResolved)
++            return _autostartRecord;
++
++        _autostartResolved = true;
++        var gate = System.IO.Path.Combine(BepInEx.Paths.PluginPath, "CustomCourseLoader", "autostart.txt");
++        if (!System.IO.File.Exists(gate))
++            return null;
++
++        string needle;
++        try
++        {
++            needle = (System.IO.File.ReadAllText(gate) ?? "").Split('\n')[0].Trim();
++        }
++        catch (Exception ex)
++        {
++            _log.LogWarning($"Autostart gate '{gate}' could not be read ({ex.Message}); no course will be autostarted.");
++            return null;
++        }
++
++        if (needle.Length == 0)
++        {
++            _log.LogWarning($"Autostart gate '{gate}' is empty; no course will be autostarted.");
++            return null;
++        }
++
++        foreach (var record in _records)
++        {
++            if (record.Layout == null)
++                continue;
++
++            if (string.Equals(record.Definition.Id, needle, StringComparison.OrdinalIgnoreCase) ||
++                string.Equals(record.Definition.Name, needle, StringComparison.OrdinalIgnoreCase))
++            {
++                _autostartRecord = record;
++                _log.LogInfo($"Autostart gate: '{gate}' names '{record.Definition.Name}' ({record.Definition.Id}).");
++                return record;
++            }
++        }
++
++        _log.LogWarning($"Autostart gate '{gate}' names '{needle}', which no registered course matches.");
++        return null;
++    }
++
++    public void SwapLayoutToGatedCourseIfAny(ref CourseLayout layout)
++    {
++        var record = ResolveAutostartRecord();
++        if (record == null || ReferenceEquals(layout, record.Layout))
++            return;
++
++        layout = record.Layout;
++        _log.LogInfo($"Autostart gate: swapped the requested layout to '{record.Definition.Name}'.");
++    }
++
++    public void TryAutoStartGatedCourse()
++    {
++        if (_autostartStarted)
++            return;
++
++        var record = ResolveAutostartRecord();
++        if (record == null)
++            return;
++
++        if (_soloController == null)
++        {
++            _log.LogWarning("Autostart gate: no solo mode controller has bound yet.");
++            return;
++        }
++
++        _autostartStarted = true;
++        _soloController.StartPlayingNewRound(record.Layout);
++        _log.LogInfo($"Autostart gate: starting a '{record.Definition.Name}' round from the selector.");
++    }
++
 +    // The game binds the selector twice: our cards land in the grid on the first pass, and the
 +    // second pass rebuilds the grid from the game's own data, wiping them. Re-add only when the
 +    // child count shows that wipe, so a grid we already filled is left alone.
@@ -3612,7 +3933,7 @@ index fdc0e0b..9ea95b8 100644
      private void AppendRegisteredCourseEntries(CourseSelectionViewController view)
      {
          if (view == null)
-@@ -101,7 +343,7 @@ internal sealed partial class CourseRegistry
+@@ -101,7 +427,7 @@ internal sealed partial class CourseRegistry
  
          var viewPointer = view.Pointer;
          var addedAny = false;
@@ -3621,7 +3942,7 @@ index fdc0e0b..9ea95b8 100644
          {
              if (record.Layout == null)
                  continue;
-@@ -141,7 +383,9 @@ internal sealed partial class CourseRegistry
+@@ -141,7 +467,9 @@ internal sealed partial class CourseRegistry
  
      public void ResetCourseEntryScrollImmediately(CourseSelectionViewController view)
      {
@@ -3632,7 +3953,7 @@ index fdc0e0b..9ea95b8 100644
              return;
  
          RequestCourseSelectionScrollToTop(view);
-@@ -163,7 +407,7 @@ internal sealed partial class CourseRegistry
+@@ -163,7 +491,7 @@ internal sealed partial class CourseRegistry
          var operation = "get course-root RectTransform";
          try
          {
@@ -3641,7 +3962,7 @@ index fdc0e0b..9ea95b8 100644
              if (root == null)
                  return;
              operation = "force canvas update";
-@@ -229,14 +473,21 @@ internal sealed partial class CourseRegistry
+@@ -229,14 +557,21 @@ internal sealed partial class CourseRegistry
      private bool IsCourseEntryScroll(ScrollRect scroll, out Transform content)
      {
          content = null;
