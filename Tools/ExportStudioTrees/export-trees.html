@@ -9,9 +9,16 @@
 // and reports geometry as OBJ text in Tools/GlbToObj.cjs's format, runtime textures as
 // vertically flipped PNGs, and per-tree tint/scale/lean.
 import * as THREE from "three";
-import { create3dTree } from "/src/three/trees.ts";
-import { ezReady, ezLoaded } from "/src/three/ezShapes.ts";
+import { create3dTree, foliageTint } from "/src/three/trees.ts";
+import { ezReady, ezLoaded, ezTint, BRUSH_VARIANTS } from "/src/three/ezShapes.ts";
+import { treeProto, leafMaterial, barkMaterial } from "/src/three/treeKit.ts";
 import { style3dOf, treeMixOf } from "/src/lib/landscapes.ts";
+import { underbrushSpots, BRUSH, spotDraw } from "/src/lib/brushSpots.ts";
+import { heightAt } from "/src/lib/terrainGrid.ts";
+import { pointInPolygon, distanceToPath, boundsOf, polygonArea } from "/src/lib/geom.ts";
+import { areaPath, linePath, widthFactors } from "/src/lib/course.ts";
+import { grownTrees } from "/src/lib/lidar.ts";
+import { LINE_KINDS, STRUCTURE_KINDS, CIRCLE_ONE_FT } from "/src/constants.ts";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 
 const X = window.__export = {
@@ -145,6 +152,7 @@ X.init = (async () => {
   const st = style3dOf(doc.style);
   look = { color: st.trees, mix: treeMixOf(st) };
   log("look=" + JSON.stringify(look));
+  X.doc = doc;
   items = doc.items.filter(i => i.type === "tree");
   X.total = items.length;
   log("trees=" + items.length);
@@ -202,6 +210,202 @@ window.__exportTextureData = (key) => {
   for (const r of textures.values()) if (r.key === key) return r.dataUrl;
   return null;
 };
+
+// ---------------------------------------------------------------- underbrush
+// Phase 2: the course's auto-grown underbrush. Studio grows it at the viewport (CourseView's
+// underbrush block -> three/woods createUnderbrush -> lib/brushSpots underbrushSpots); the drawn
+// tree items above never carry it. This phase grows the same spots with the same rules:
+//   - placement/sizes: underbrushSpots itself (imported, not reimplemented);
+//   - variant/tint/lean/turn per spot: createUnderbrush's mapping, ported line for line;
+//   - per-instance transform: treeKit Forest's compose (Euler(lean*cos t, t, lean*sin t),
+//     scale(h*sx, h, h*sx), sx = woodsSpread(width/height/natural));
+//   - keepOut: CourseView's growClearings (fairways/greens/water/parking/buildings/sand/rock/
+//     nogo/field polygons, paths/roads/walks as thick lines, tee and basket discs, structures),
+//     the hand-cut spots (cutTrees, 4 ft), and the measured trees' canopies over woods that fill
+//     themselves (simplified to every grown tree not cut - the play-clearing and nowhere filters
+//     only remove trees the area clearings already exclude, so the canopy list differs by at most
+//     trees standing on fairways, which underbrush never grows on anyway);
+//   - ground: heightAt over the document's terrainHeights grid (the viewport's this.h).
+// Deviations, both documented: the water-bed height tweak (withBeds) is not applied - bushes in
+// water are kept out regardless - and Studio's distance LOD ladder (mid/far/brush versions) is not
+// exported; the builder draws every bush at near detail.
+
+const brush = { ready: false, error: null, areas: 0, records: [], protos: 0 };
+X.brush = brush;
+
+// treeKit's own helpers (not exported there; these are the same two lines).
+const naturalOf = (shape, proto) => proto.natural ?? (shape === "conifer" ? 0.62 : shape === "bush" ? 1.3 : 0.75);
+const woodsSpread = (asked) => Math.min(1.5, Math.max(0.72, asked));
+
+// CourseView.clearingsFor(false, false) - what grown vegetation keeps out of. doc.stats is empty
+// on this course, so no tee corridors; the shapes are the document's own.
+function buildClearings(doc) {
+  const polys = [], lines = [], discs = [];
+  for (const it of doc.items) {
+    if (it.type === "area" && ["fairway", "green", "water", "parking", "building", "sand", "rock", "nogo", "field"].includes(it.kind)) {
+      polys.push(areaPath(it));
+    } else if (it.type === "line" && it.kind !== "ob" && it.kind !== "fence") {
+      const wf = widthFactors(it);
+      lines.push({ pts: linePath(it), half: ((it.width ?? LINE_KINDS[it.kind].width) * Math.max(...wf)) / 2 + (it.kind === "wall" ? 1.5 : 3) });
+    } else if (it.type === "tee") {
+      discs.push({ p: it, r: Math.max(12, it.padLength) });
+    } else if (it.type === "basket") {
+      discs.push({ p: it, r: CIRCLE_ONE_FT * 0.6 });
+    } else if (it.type === "structure") {
+      if (STRUCTURE_KINDS[it.kind].shape === "outline") { polys.push(it.points); lines.push({ pts: [...it.points, it.points[0]], half: 4 }); }
+      else lines.push({ pts: it.points, half: (it.width ?? 6) / 2 + 6 });
+    }
+  }
+  return { polys, lines, discs };
+}
+
+const keepClearing = (p, reach, cl) => {
+  for (const pts of cl.polys) {
+    if (pointInPolygon(p, pts)) return true;
+    if (reach > 0 && distanceToPath(p, [pts[0], ...pts, pts[0]]) < reach) return true;
+  }
+  for (const l of cl.lines) if (distanceToPath(p, l.pts) < l.half + reach) return true;
+  for (const d of cl.discs) if (Math.hypot(p.x - d.p.x, p.y - d.p.y) < d.r + reach) return true;
+  return false;
+};
+
+// A proto from the shared grown cache, registered beside the drawn trees' protos (deduped by the
+// bark geometry's uuid, so a bush variant a drawn tree already grew adds nothing).
+function brushProtoFor(shape, variant) {
+  const proto = treeProto(shape, variant, "near");
+  const key = proto.bark.uuid;
+  let p = protos.get(key);
+  if (p) return p;
+  const leavesMat = proto.leafMat ?? leafMaterial(proto.needles);
+  const barkMat = proto.barkMat ?? barkMaterial();
+  const leafType = typeOf(leavesMat.name);
+  const barkType = typeOf(barkMat.name);
+  p = {
+    idx: protoList.length,
+    shape,
+    needles: shape === "conifer",
+    leafType, barkType,
+    leafMatName: leavesMat.name || null,
+    barkMatName: barkMat.name || null,
+    barkTint: barkMat.color.getHexString(),
+    alphaTest: leavesMat.alphaTest,
+    leafTex: harvestTexture(leavesMat.map, `leaves-${leafType}`, "color"),
+    barkTex: harvestTexture(barkMat.map, `bark-${barkType}`, "color"),
+    barkNormalTex: harvestTexture(barkMat.normalMap, `bark-${barkType}`, "normal"),
+    barkAoTex: harvestTexture(barkMat.aoMap, `bark-${barkType}`, "ao"),
+    barkRepeat: barkMat.map?.repeat ? [barkMat.map.repeat.x, barkMat.map.repeat.y] : [1, 1],
+    barkOffset: barkMat.map?.offset ? [barkMat.map.offset.x, barkMat.map.offset.y] : [0, 0],
+    leafHasColor: !!proto.leaves.getAttribute("color"),
+    barkHasColor: !!proto.bark.getAttribute("color"),
+    leafHasNormal: !!proto.leaves.getAttribute("normal"),
+    barkHasNormal: !!proto.bark.getAttribute("normal"),
+    barkVerts: proto.bark.getAttribute("position").count,
+    barkTris: countOf(proto.bark),
+    leafVerts: proto.leaves.getAttribute("position").count,
+    leafTris: countOf(proto.leaves),
+    treeCount: 0,
+    brushProto: true,
+    _bark: proto.bark, _leaves: proto.leaves,
+  };
+  protos.set(key, p);
+  protoList.push(p);
+  log(`brush proto ${p.idx}: ${shape} v${variant} ${barkType}/${leafType} bark ${p.barkTris}t leaves ${p.leafTris}t`);
+  return p;
+}
+
+window.__exportBrushPlan = () => {
+  try {
+    if (brush.ready) return { ok: true, areas: brush.areas, records: brush.records.length, protos: protoList.length };
+    if (!ezLoaded()) throw new Error("ez-tree did not load; the underbrush would be the classic stand-ins");
+    const doc = X.doc;
+    const st = style3dOf(doc.style);
+    const mix = treeMixOf(st);
+    const color = st.trees;
+    const cl = buildClearings(doc);
+    const cut = doc.cutTrees ?? [];
+    const cutAt = (p) => cut.some((c) => Math.hypot(c.x - p.x, c.y - p.y) < 4);
+    // (the measured trees, grown as the course asks; every one not cut canopies a wood's floor)
+    const grown = doc.lidar && doc.lidar.trees && doc.lidar.trees.length ? grownTrees(doc.lidar).filter((t) => !cutAt({ x: t[0], y: t[1] })) : [];
+    // (brush-only woods biggest first, as the viewport sorts them: where they overlap, the smaller
+    // one's brush grows, so the bigger one keeps out of it)
+    const areasSorted = doc.items
+      .filter((i) => i.type === "area" && i.points && i.points.length >= 3)
+      .map((a) => ({ a, size: polygonArea(areaPath(a)) }))
+      .sort((x, y) => y.size - x.size)
+      .map((x) => x.a);
+    const brushWoods = areasSorted.filter((a) => a.kind === "woods" && (a.bushes ?? 0) >= 1);
+    const brushInside = (a) => {
+      const k = brushWoods.indexOf(a);
+      const box = boundsOf(a.points);
+      if (k < 0) return [];
+      return brushWoods.slice(k + 1)
+        .filter((o) => { const b = boundsOf(o.points); return b.minX < box.maxX && b.maxX > box.minX && b.minY < box.maxY && b.maxY > box.minY; })
+        .map((o) => o.points);
+    };
+    const groundAt = (x, y) => heightAt(doc.terrainHeights, doc.gridSize, x, y);
+    let areas = 0;
+    for (const a of areasSorted) {
+      if (!((a.kind === "woods" && a.trees !== "none") || a.kind === "rough")) continue;
+      const brushOnly = a.kind === "woods" && (a.bushes ?? 0) >= 1;
+      const grass = a.kind === "rough";
+      const level = brushOnly
+        ? (["light", "medium", "heavy"][(a.density ?? 1) < 0.75 ? 0 : (a.density ?? 1) > 1.4 ? 2 : 1])
+        : a.underbrush;
+      if (!level) continue; // (no hand-drawn brush sections on this course)
+      const edge = brushOnly || grass ? 0 : Math.min(1, Math.max(0, a.brushEdge ?? 0.6));
+      const kind = a.brushKind ?? "mixed";
+      const closer = grass ? 1.8 : 1;
+      const over = brushOnly ? brushInside(a) : [];
+      const fillsIn = !!(grown.length && a.kind === "woods" && a.trees !== "drawn");
+      const box = boundsOf(a.points);
+      const near = fillsIn ? grown.filter((t) => t[0] >= box.minX - 40 && t[0] <= box.maxX + 40 && t[1] >= box.minY - 40 && t[1] <= box.maxY + 40) : [];
+      const keepOut = (p, r) =>
+        keepClearing(p, r, cl) || cutAt(p) || over.some((o) => pointInPolygon(p, o)) ||
+        near.some((t) => Math.hypot(t[0] - p.x, t[1] - p.y) < t[3] * 0.8 + 4);
+      const outline = areaPath(a);
+      const spots = underbrushSpots(outline, keepOut, level, edge, outline, kind, closer, 6000);
+      if (!spots.length) continue;
+      areas++;
+      // createUnderbrush's own mapping (three/woods.ts), then Forest's per-instance transform.
+      const b = BRUSH[level];
+      spots.forEach((s, k) => {
+        const p = { x: s.x, y: s.y };
+        const growth = s.growth;
+        const dv = spotDraw(p, 20);
+        const variant = !growth ? 4 + Math.floor(spotDraw(p, 19) * 2)
+          : growth === "shrub" ? (spotDraw(p, 25) < b.airy ? 4 + Math.floor(dv * 2) : Math.floor(dv * 4))
+            : BRUSH_VARIANTS[growth][Math.floor(dv * 2)];
+        const shape = growth ? "bush" : "broadleaf";
+        const r = () => spotDraw(p, 18 + (k % 7));
+        const tint = foliageTint(mix.length ? mix[Math.floor(spotDraw(p, 21) * mix.length)] : color, r);
+        if (growth === "briars") tint.offsetHSL(0.025, 0.06, -0.04);
+        else if (growth === "weeds") tint.offsetHSL(-0.035, 0.04, 0.03);
+        const proto = brushProtoFor(shape, variant);
+        const sx = woodsSpread(s.width / s.height / naturalOf(shape, proto));
+        const leafTintCol = proto.leafMat ? ezTint(tint) : tint;
+        brush.records.push({
+          p: proto.idx,
+          x: s.x, y: s.y, g: groundAt(s.x, s.y),
+          h: s.height, sx,
+          lean: (spotDraw(p, 23) - 0.5) * (growth === "weeds" ? 0.2 : 0.08),
+          turn: spotDraw(p, 22) * Math.PI * 2,
+          tint: "#" + leafTintCol.getHexString(),
+          a: a.id,
+        });
+      });
+    }
+    brush.areas = areas;
+    brush.protos = protoList.length;
+    brush.ready = true;
+    log(`brush: ${areas} areas, ${brush.records.length} spots, ${protoList.length} protos`);
+    return { ok: true, areas, records: brush.records.length, protos: protoList.length };
+  } catch (e) {
+    brush.error = String(e && e.stack || e);
+    return { ok: false, error: brush.error };
+  }
+};
+
+window.__exportBrushRecords = () => brush.records;
 
 // (the cross-check: one proto through three's own GLTFExporter, so Tools/GlbToObj.cjs can
 // prove this page's OBJ writer lands on the same bytes the proven grass path would)

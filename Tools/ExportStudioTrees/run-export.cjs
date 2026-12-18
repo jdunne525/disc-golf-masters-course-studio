@@ -80,6 +80,13 @@ async function main() {
       }
     }
 
+    // Underbrush: the course's auto-grown bushes (Studio grows them at the viewport, never in the
+    // drawn tree items). Plan first - it grows the underbrush's own protos into the same cache -
+    // then the records join the manifest for the builder.
+    const bp = await page.evaluate(() => window.__exportBrushPlan());
+    if (!bp.ok) throw new Error(`brush plan: ${bp.error}`);
+    console.log(`brush: ${bp.areas} areas, ${bp.records} spots, ${bp.protos} protos total`);
+
     // Proto meshes: OBJ text per part, written as collected.
     for (let i = 0; i < (await page.evaluate(() => window.__exportSummary())).protos; i++) {
       const r = await page.evaluate((idx) => window.__exportProto(idx), i);
@@ -119,20 +126,23 @@ async function main() {
     console.log(`cross-check: OBJ writer matches the GLTFExporter+GlbToObj path on ${mine.length} lines`);
 
     const summary = await page.evaluate(() => window.__exportSummary());
+    const brushRecords = await page.evaluate(() => window.__exportBrushRecords());
     const manifest = {
-      version: 1,
+      version: 2,
       generated: new Date().toISOString(),
-      source: "GlideLine Studio headless export: create3dTree with the 3D style's look, near detail, exact runtime textures",
+      source: "GlideLine Studio headless export: create3dTree with the 3D style's look, near detail, exact runtime textures; underbrush via underbrushSpots + createUnderbrush's mapping",
       unit: "feet",
       doc: DOC,
       protoCount: protos.length,
       treeCount: trees.length,
+      brushCount: brushRecords.length,
       protos,
       trees,
+      brush: brushRecords,
     };
     fs.writeFileSync(MANIFEST, JSON.stringify(manifest, null, 1));
     const errs = await page.evaluate(() => window.__export.errors);
-    console.log(`DONE: ${protos.length} protos, ${trees.length} trees, ${texMeta.length} textures, ${errs.length} errors`);
+    console.log(`DONE: ${protos.length} protos, ${trees.length} trees, ${brushRecords.length} brush spots, ${texMeta.length} textures, ${errs.length} errors`);
     if (errs.length) { console.error("ERRORS:", errs); process.exitCode = 1; }
     const pageLog = await page.evaluate(() => window.__export.log.slice(-30));
     fs.writeFileSync(path.join(__dirname, "export-log.txt"), pageLog.join("\n") + "\n");

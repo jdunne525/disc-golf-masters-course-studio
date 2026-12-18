@@ -64,6 +64,34 @@ Manifest notes:
   scale follows the manifest, the colliders and the tree manifest keep the validated `trees.json`
   numbers, and the validators are unaffected.
 
+## Underbrush (manifest version 2)
+
+Studio auto-grows underbrush at the viewport — bushes, briars, weeds, thicket shrubs and young
+trees in its woods and tall-grass areas (`CourseView`'s underbrush block → `three/woods`
+`createUnderbrush` → `lib/brushSpots` `underbrushSpots`). The drawn tree items never carry it, so
+the export grew a second phase for it:
+
+- `underbrushSpots` itself is imported (not reimplemented): placement, sizes and the light/medium/
+  heavy levels are Studio's own code. The per-spot variant/tint/lean/turn mapping is `createUnderbrush`
+  ported line for line; the per-instance transform is `treeKit` `Forest`'s compose
+  (`Euler(lean·cos t, t, lean·sin t)`, scale `(h·sx, h, h·sx)`, `sx = woodsSpread(width/height/natural)`).
+- Keep-out matches `CourseView`'s `growClearings` (fairway/green/water/parking/building/sand/rock/
+  nogo/field polygons, paths/roads/walks as thick lines, tee and basket discs, structures), the hand
+  cut spots (`cutTrees`, 4 ft) and the grown measured trees' canopies over woods that fill themselves
+  (simplified to every grown tree not cut — the play-clearing filters only remove trees the area
+  clearings already exclude). Ground heights come from `heightAt` over the document's
+  `terrainHeights`.
+- `brush[i]` carries `p` (proto), document `x`/`y` in feet (unmirrored), `g` (Studio's ground height,
+  ft — the builder samples its own terrain instead), `h`, `sx`, `lean`, `turn` (radians) and `tint`.
+  The underbrush's own protos (briars, weeds, thicket shrubs — bush variants 6–11) are appended to
+  `protos` with `brushProto: true`; variants a drawn tree already grew are deduped by geometry uuid.
+- The builder (`BuildUnderbrush`) places them mirrored about X on the scene's terrain grid, with no
+  colliders (Studio's underbrush is walk-through; the runtime foliage volumes stay tree-only) and
+  GPU-instanced materials: tints quantize into hue/saturation/value buckets (the spread is narrow —
+  the landscape's own greens) and `ThunderHollow/LeafCutout` carries `multi_compile_instancing`.
+- Deviations: Studio's distance LOD ladder (mid/far/brush versions) is not exported — every bush is
+  near detail — and the water-bed height tweak is not applied (bushes in water are kept out anyway).
+
 ## Known fidelity limits
 
 - Studio's leaf material patches `onBeforeCompile` (hue-dependent tint, a mip/LOD alpha "cover"

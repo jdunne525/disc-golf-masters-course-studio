@@ -91,6 +91,26 @@ public class StudioTreesManifest
     public int treeCount;
     public List<StudioProtoEntry> protos;
     public List<StudioTreeEntry> trees;
+    // The course's auto-grown underbrush (Studio grows it at the viewport, never in the drawn tree
+    // items): one entry per bush, in document feet, unmirrored, with Studio's own height, spread
+    // ratio, lean (radians), turn (radians) and leaf tint. Absent on version-1 manifests.
+    public int brushCount;
+    public List<StudioBrushEntry> brush;
+}
+
+[Serializable]
+public class StudioBrushEntry
+{
+    public int p;
+    public float x;
+    public float y;
+    public float g;
+    public float h;
+    public float sx;
+    public float lean;
+    public float turn;
+    public string tint;
+    public string a;
 }
 
 [Serializable]
@@ -596,12 +616,87 @@ public static class ThunderHollowBuilder
             index++;
         }
         treesRoot.isStatic = true;
+        if (studio != null && studio.brush != null && studio.brush.Count > 0)
+            BuildUnderbrush(studio, terrainJson, studioBarkMeshes, studioLeafMeshes, studioLeafMats, studioBarkMats);
         // Certainty layer: dump the mirrored tree positions so Tools/VerifyWorldMapping.cjs can
         // prove the same coordinates the loader will place clones at.
         System.IO.File.WriteAllText(System.IO.Path.GetFullPath(BuildDir) + "/tree-dump.json", dumpPos.ToString());
         System.IO.File.WriteAllText("Assets/Data/trees-manifest.json", "[" + manifest.ToString().TrimEnd(',') + "]");
         AssetDatabase.SaveAssets();
         Debug.Log($"ThunderHollow: {index} trees placed");
+    }
+
+    // Studio's underbrush: the bushes, briars, weeds and thicket shrubs Studio auto-grows in its
+    // woods and tall grass (three/woods createUnderbrush over lib/brushSpots), exported spot-for-spot
+    // by Tools/ExportStudioTrees. Thousands of them, so they are plain static renderers on the
+    // shared proto meshes with the tint quantized into buckets and GPU instancing on the materials -
+    // not the node-per-tree hierarchy the drawn trees use, and with no colliders (Studio's underbrush
+    // is walk-through; the runtime foliage volumes stay tree-only). Placement mirrors the drawn
+    // trees about X and stands them on the same bilinear terrain grid; the rotation maps Studio's
+    // Forest Euler(lean*cos t, t, lean*sin t) straight across, the same convention the drawn trees'
+    // lean uses. The manifest's own ground heights (g) are Studio's terrain grid; the scene's terrain
+    // is authoritative, so it is sampled here like every other plant.
+    static void BuildUnderbrush(StudioTreesManifest studio, TerrainDataJson terrainJson, Mesh[] barkMeshes, Mesh[] leafMeshes,
+        Dictionary<string, Material> leafMats, Dictionary<string, Material> barkMats)
+    {
+        var root = new GameObject("ThunderHollowUnderbrush");
+        int placed = 0;
+        foreach (var b in studio.brush)
+        {
+            var sp = studio.protos[b.p];
+            if (barkMeshes[b.p] == null)
+            {
+                barkMeshes[b.p] = ParseStudioObjMesh(Path.Combine(StudioTreesDir, sp.barkMesh));
+                leafMeshes[b.p] = ParseStudioObjMesh(Path.Combine(StudioTreesDir, sp.leavesMesh));
+            }
+            float xm = terrainJson.widthMeters - b.x * FtToM;
+            float zm = b.y * FtToM;
+            float baseY = SampleTerrainMeters(terrainJson, xm, zm);
+            float vh = Mathf.Max(b.h * FtToM, 0.1f);
+            var scale = new Vector3(vh * b.sx, vh, vh * b.sx);
+            var rot = Quaternion.Euler(
+                b.lean * Mathf.Cos(b.turn) * Mathf.Rad2Deg,
+                b.turn * Mathf.Rad2Deg,
+                b.lean * Mathf.Sin(b.turn) * Mathf.Rad2Deg);
+            var pos = new Vector3(xm, baseY, zm);
+
+            var barkGo = new GameObject("brush_bark");
+            barkGo.transform.parent = root.transform;
+            barkGo.transform.SetPositionAndRotation(pos, rot);
+            barkGo.transform.localScale = scale;
+            barkGo.AddComponent<MeshFilter>().sharedMesh = barkMeshes[b.p];
+            barkGo.AddComponent<MeshRenderer>().sharedMaterial = StudioBarkMaterial(barkMats, sp);
+
+            var leavesGo = new GameObject("brush_leaves");
+            leavesGo.transform.parent = root.transform;
+            leavesGo.transform.SetPositionAndRotation(pos, rot);
+            leavesGo.transform.localScale = scale;
+            leavesGo.AddComponent<MeshFilter>().sharedMesh = leafMeshes[b.p];
+            var tint = QuantizeBrushTint(ParseStudioHex(b.tint));
+            string leafKey = tint.r.ToString("F4") + "_" + tint.g.ToString("F4") + "_" + tint.b.ToString("F4") + "|" + sp.leafTex;
+            if (!leafMats.TryGetValue(leafKey, out var leafMat))
+            {
+                leafMat = StudioTreeKit.StudioLeafMaterial(tint, StudioTreeTexture(sp.leafTex, true, false), StudioSunDir());
+                leafMats[leafKey] = leafMat;
+            }
+            leavesGo.AddComponent<MeshRenderer>().sharedMaterial = leafMat;
+            placed++;
+        }
+        root.isStatic = true;
+        Debug.Log($"ThunderHollow: {placed} underbrush instances from Studio's own export");
+    }
+
+    // The export carries a few hundred distinct underbrush tints; instancing batches per material, so
+    // they quantize into hue/saturation/value buckets (the spread is narrow - the landscape's own
+    // greens - so the step is invisible) and share one material per bucket.
+    static Color QuantizeBrushTint(Color c)
+    {
+        float h, s, v;
+        Color.RGBToHSV(c, out h, out s, out v);
+        h = Mathf.Repeat(Mathf.Round(h * 24f) / 24f, 1f);
+        s = Mathf.Round(s * 6f) / 6f;
+        v = Mathf.Round(v * 10f) / 10f;
+        return Color.HSVToRGB(h, s, v);
     }
 
     // The exported-manifest join: same tree count, same positions (the manifest is in feet, unmirrored;
@@ -637,6 +732,13 @@ public static class ThunderHollowBuilder
                 || (shape == "broadleaf" && tr.type == "deciduous");
             if (!typeOk)
                 throw new InvalidOperationException($"{path} tree {i} proto shape {shape} does not match trees.json type {tr.type}");
+        }
+        if (manifest.brush != null)
+        {
+            foreach (var b in manifest.brush)
+                if (b.p < 0 || b.p >= manifest.protos.Count)
+                    throw new InvalidOperationException($"{path} brush references missing proto {b.p}");
+            Debug.Log($"ThunderHollow: {manifest.brush.Count} underbrush spots in the export");
         }
         Debug.Log($"ThunderHollow: trees use Studio's exported meshes ({manifest.protos.Count} protos, {manifest.trees.Count} trees)");
         return manifest;
