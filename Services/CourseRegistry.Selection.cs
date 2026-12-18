@@ -294,6 +294,12 @@ internal sealed partial class CourseRegistry
             return null;
         }
 
+        // A round can start before the game has handed over its layout list: an auto-run goes
+        // straight to a round without building the course selector, and registration only happens
+        // when that list arrives. Read the list here so a consult that lands a frame early does not
+        // cache a negative for the whole session and leave the swap silently unused.
+        EnsureLayoutsRegistered();
+
         foreach (var record in _records)
         {
             if (record.Layout == null)
