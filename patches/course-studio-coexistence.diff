@@ -18,13 +18,14 @@ index 2c1d638..b0b1561 100644
 +/installer/DiscGolfMasters-CourseStudio-Setup-*.exe
 +/xscm.scm
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index eb20c3f..3b5535e 100644
+index eb20c3f..86cec00 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  # Changelog
  
  ## 0.5.118 candidate
++- Align the setup program with the Tech Disc mod's newest installer infrastructure: the mod manager's Desktop shortcut is always placed (Start Menu and Desktop), so the setup's Desktop box chooses only the editor's shortcut, and a silent install no longer leaves the Desktop with no way into the mods. Fix the setup build for -Draft/-Prerelease: the suffixed version broke Inno's VersionInfoVersion, so DRAFT and BETA setup programs could not compile at all; the build script now passes the bare numeric version.
 +- Remove the abandoned in-game foliage swap path and the Thunder Hollow verification-era diagnostics that outlived their check: the per-throw basket scan and throw-time transform logs, the one-shot base-course foliage survey, the autostart surface probe, and the never-called scene polling and bundle helpers. Imported-map placement, spawn facing, and the manifest foliage slowdown are unchanged, and the build is back to zero warnings.
  - Restore custom Solo course cards after DGM EA 1.8 changed `GetCoursePreviewImage` to accept an optional environment profile. Resolve either preview signature at runtime and keep optional catalog-export failures from interrupting course registration.
  - Reuse the active BepInEx 6 IL2CPP installation named by Doorstop, including TechDiscMod's external deployment. Preserve the existing startup files, configuration, other plugins and player data; accept compatible shared bootstrap files rather than refusing every existing file.
@@ -11037,10 +11038,10 @@ index 0000000..e55a997
 +exit /b %ERRORLEVEL%
 diff --git a/Tools/build-installer.ps1 b/Tools/build-installer.ps1
 new file mode 100644
-index 0000000..6d18c08
+index 0000000..6ad71ed
 --- /dev/null
 +++ b/Tools/build-installer.ps1
-@@ -0,0 +1,301 @@
+@@ -0,0 +1,304 @@
 +# build-installer.ps1 - Course Studio's setup program, the same way the Tech Disc mod builds its own.
 +#
 +#   powershell -File Tools\build-installer.ps1 [-GameRoot <DGM install>] [-Version <ver>]
@@ -11105,6 +11106,9 @@ index 0000000..6d18c08
 +if (-not $found) { throw 'no PluginVersion in Plugin.cs to name the setup program for' }
 +if (-not $Version) { $Version = $found.Matches[0].Groups[1].Value }
 +if ($Draft -and $Prerelease) { throw 'choose either -Draft or -Prerelease' }
++# The numeric version Inno writes into the setup's properties: the bare x.y.z, without a -DRAFT or
++# -BETA suffix, which Inno rejects in VersionInfoVersion.
++$VersionNumeric = $Version -replace '-.*$', ''
 +if ($Draft) { $Version = $Version + '-DRAFT' } elseif ($Prerelease) { $Version = $Version + '-BETA' }
 +Write-Host "version: $Version"
 +
@@ -11330,7 +11334,7 @@ index 0000000..6d18c08
 +
 +New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 +Write-Host "compiling with $Iscc ..."
-+& $Iscc "/DAppVersion=$Version" "/O$OutDir" (Join-Path $RepoDir 'installer\course-studio.iss')
++& $Iscc "/DAppVersion=$Version" "/DAppVersionNumeric=$VersionNumeric" "/O$OutDir" (Join-Path $RepoDir 'installer\course-studio.iss')
 +if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
 +
 +$Setup = DgmPath $OutDir "DiscGolfMasters-CourseStudio-Setup-$Version.exe"
@@ -11993,10 +11997,10 @@ index 0000000..6e684ed
 +  `ShaderSource`, not the generated `.shader` file.
 diff --git a/docs/MOD_LOADER.md b/docs/MOD_LOADER.md
 new file mode 100644
-index 0000000..cbd7e6d
+index 0000000..cc08e61
 --- /dev/null
 +++ b/docs/MOD_LOADER.md
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,116 @@
 +# The shared Disc Golf Masters mod loader
 +
 +Course Studio loads through the same loader as TechDiscMod. That loader is its own repository,
@@ -12047,8 +12051,9 @@ index 0000000..cbd7e6d
 +Course Studio's setup carries its pinned copy (`vendor\mod-loader\DiscGolfMastersModManager.exe`) and hands it to the
 +loader during the install, whether this install brought the loader or went onto one TechDiscMod brought.
 +Nothing is installed separately: a person installs Course Studio and gets the window that lists both
-+mods, with one Windows shortcut named "Disc Golf Masters Mod Manager" in `Start Menu\Programs\Disc Golf Masters`
-+(and on the Desktop when the setup's Desktop box is ticked).
++mods, with one Windows shortcut named "Disc Golf Masters Mod Manager" on the Desktop and in
++`Start Menu\Programs\Disc Golf Masters`. The manager is the mods' point of entry, so its Desktop copy
++is not the setup's Desktop box to choose - that box is the editor's Desktop shortcut alone.
 +
 +The window reads `<loader root>\loader-mods.json`, so it offers what is actually installed rather than a
 +list either mod wrote into it: Install, Enable, Disable, Uninstall this mod, Take every mod out, a
@@ -12113,7 +12118,7 @@ index 0000000..cbd7e6d
 +and bundle loading, tee and basket placement, the editor and the preview paths are what Course Studio
 +needs, and they run beside the game's own code.
 diff --git a/docs/PLAYER_GUIDE.md b/docs/PLAYER_GUIDE.md
-index 8a69728..315c4e3 100644
+index 8a69728..0fecef4 100644
 --- a/docs/PLAYER_GUIDE.md
 +++ b/docs/PLAYER_GUIDE.md
 @@ -14,7 +14,7 @@ Setup installs the loader and editor, uses an existing BepInEx installation wher
@@ -12121,7 +12126,7 @@ index 8a69728..315c4e3 100644
  The release ZIP is an alternative for manual or advanced use. Extract it outside the game folder and run `Setup-CourseStudio.cmd`; this uses the same setup. The lower-level `Install-CourseStudio.ps1` requires BepInEx 6 IL2CPP to be installed already. The release does not contain the game, BepInEx, or imported map bundles. See the [supported environment](SUPPORTED_ENVIRONMENT.md) for tested versions and limits.
  
 -**Using TechDiscMod too:** install and enable TechDiscMod first, then run Course Studio setup 0.5.118 or newer. Course Studio shares the BepInEx installation selected by its Doorstop configuration, including a folder outside the game. Keep both startup files and use the new Course Studio desktop shortcut. Setup prints the active plugin folder; all `Courses` and `Maps` paths in this guide refer to that folder. Existing data in a previous inactive installation is preserved and must be imported/copied into the active folder. Removing TechDiscMod's loader also stops Course Studio. The standalone mod-toggle tools assume a game-local BepInEx installation; they do not manage an external TechDiscMod host.
-+**Using TechDiscMod too:** either mod can be installed first, with either setup, and either one works on its own. Both load through one mod loader: whichever setup runs first brings it, and the setup that runs second finds it and adds only its own plugin - it writes no second BepInEx and no second startup file. The **Disc Golf Masters Mod Manager** shortcut (Start Menu → Programs → Disc Golf Masters, and on the Desktop when the setup's Desktop box was ticked) opens one window listing every mod installed on this loader: switch either mod off and back on, uninstall either one, or take every mod out so the game starts with no mods at all. Uninstalling Course Studio leaves TechDiscMod installed and loading, and the loader itself goes only with the last mod on it. Your `Courses`, `Maps`, previews and personal-best data are never deleted by an uninstall. Setup prints the active plugin folder; all `Courses` and `Maps` paths in this guide refer to that folder. Existing data in a previous inactive installation is preserved and must be imported/copied into the active folder. Nothing is installed separately for the loader - installing a mod is the whole install.
++**Using TechDiscMod too:** either mod can be installed first, with either setup, and either one works on its own. Both load through one mod loader: whichever setup runs first brings it, and the setup that runs second finds it and adds only its own plugin - it writes no second BepInEx and no second startup file. The **Disc Golf Masters Mod Manager** shortcut (on the Desktop and in Start Menu → Programs → Disc Golf Masters) opens one window listing every mod installed on this loader: switch either mod off and back on, uninstall either one, or take every mod out so the game starts with no mods at all. Uninstalling Course Studio leaves TechDiscMod installed and loading, and the loader itself goes only with the last mod on it. Your `Courses`, `Maps`, previews and personal-best data are never deleted by an uninstall. Setup prints the active plugin folder; all `Courses` and `Maps` paths in this guide refer to that folder. Existing data in a previous inactive installation is preserved and must be imported/copied into the active folder. Nothing is installed separately for the loader - installing a mod is the whole install.
  
  ## 2. Install a separate course or map package
  
@@ -12224,7 +12229,7 @@ index 0000000..92c2093
 +exit /b 1
 diff --git a/installer/README-installed.txt b/installer/README-installed.txt
 new file mode 100644
-index 0000000..102614f
+index 0000000..d048570
 --- /dev/null
 +++ b/installer/README-installed.txt
 @@ -0,0 +1,73 @@
@@ -12252,8 +12257,8 @@ index 0000000..102614f
 +
 +The window that manages the mods
 +--------------------------------
-+"Disc Golf Masters Mod Manager" - Start Menu\Programs\Disc Golf Masters, and the Desktop if you ticked
-+that box - is the mod loader's manager. It lists every mod installed on this loader, whichever mod
++"Disc Golf Masters Mod Manager" - on the Desktop and in Start Menu\Programs\Disc Golf Masters - is
++the mod loader's manager. It lists every mod installed on this loader, whichever mod
 +installed first: this one, the Tech Disc mod, any other mod built for the same loader. Each mod has
 +its own switch, its own version and its own Uninstall button, so switching one off costs only that
 +mod and uninstalling one leaves the other installed and loading.
@@ -12303,10 +12308,10 @@ index 0000000..102614f
 +which mods are switched on, and what an uninstall would remove.
 diff --git a/installer/course-studio.iss b/installer/course-studio.iss
 new file mode 100644
-index 0000000..77ea3c7
+index 0000000..c23b359
 --- /dev/null
 +++ b/installer/course-studio.iss
-@@ -0,0 +1,737 @@
+@@ -0,0 +1,751 @@
 +; Disc Golf Course Studio - the installer.
 +;
 +; One file you run: it finds where Disc Golf Masters is installed, puts Course Studio in its own
@@ -12339,8 +12344,12 @@ index 0000000..77ea3c7
 +#ifndef AppVersion
 +  #error AppVersion must be defined: build this with Tools\build-installer.ps1
 +#endif
-+#define PaddedVersion AppVersion + '+0'
-+#define AppVersionNumeric Copy(PaddedVersion, 1, Pos('+', PaddedVersion) - 1)
++; The numeric version Windows reads out of the setup's properties, passed by the build script:
++; it cannot be derived here because AppVersion may carry a -DRAFT or -BETA suffix, and Inno
++; rejects a suffixed VersionInfoVersion.
++#ifndef AppVersionNumeric
++  #error AppVersionNumeric must be defined: build this with Tools\build-installer.ps1
++#endif
 +; Where Course Studio's own files go when you do not pick another folder. The game is given only the
 +; loader's two files, which point back here.
 +#define StudioHomeDefault "C:\Games\DiscGolfMasters_CourseStudio"
@@ -12394,6 +12403,11 @@ index 0000000..77ea3c7
 +SelectDirBrowseLabel=To continue, click Next. To choose a different folder, click Browse. The game itself is picked on the next page; it is given two files that point at this folder.
 +
 +[Tasks]
++; The editor and its Start menu shortcut always come with the mod, and so does the mod manager's
++; Desktop shortcut - the manager is the point of entry to the mods, so it is not this box's to
++; choose (a silent install, or one run with a cleared /TASKS list, would otherwise leave the
++; Desktop with no way into the mods). What this box chooses is the editor's Desktop shortcut,
++; and it is ticked by default, because it is how the editor is opened again.
 +Name: "desktopicon"; Description: "Create a shortcut on the Desktop for the Course Studio editor"; GroupDescription: "Extras:"
 +
 +[Files]
@@ -12407,8 +12421,9 @@ index 0000000..77ea3c7
 +[Icons]
 +; The editor is what a person comes back for. Its target reads loader-root.txt, so the shortcut opens
 +; the plugin the game actually loads - this folder's copy or the folder of the mod that brought the
-+; loader first. The mod loader's manager keeps its own shortcut, written by the loader into
-+; Start Menu\Programs\Disc Golf Masters; this setup neither writes nor removes that one.
++; loader first. The mod loader's manager keeps its own shortcuts, written by the loader into
++; Start Menu\Programs\Disc Golf Masters and always on the Desktop; this setup neither writes nor
++; removes those.
 +Name: "{group}\Disc Golf Course Studio"; Filename: "{app}\CourseStudioEditor.cmd"
 +Name: "{group}\Disc Golf Course Studio - mod loader status"; Filename: "{app}\Tools\Loader.cmd"; Parameters: "status"
 +Name: "{autodesktop}\Disc Golf Course Studio"; Filename: "{app}\CourseStudioEditor.cmd"; Tasks: desktopicon
@@ -12664,7 +12679,7 @@ index 0000000..77ea3c7
 +
 +function SetupArgs(Param: string): string;
 +var
-+  App, Gui, LoaderCli, ShortcutDirs: string;
++  App, Gui, LoaderCli, ShortcutDirs, Desktop: string;
 +begin
 +  App := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
 +  Result := '-NoProfile -ExecutionPolicy Bypass -File "' + App + '\Setup-CourseStudio.ps1"' +
@@ -12690,11 +12705,15 @@ index 0000000..77ea3c7
 +  Result := Result + ' -ControlPanel "' + AddBackslash(App) + 'CourseStudioEditor.cmd"';
 +  Result := Result + ' -Setup "' + ExpandConstant('{srcexe}') + '"';
 +  // Where the mod loader's manager shortcut goes: the loader's own Start Menu folder, and the Desktop
-+  // when that box was left ticked. Two folders, joined for one parameter - Tools\Loader.cmd hands the
-+  // list through cmd.exe as one string, and Setup-CourseStudio.ps1 splits it back.
++  // always. The manager is the point of entry to the mods, so its Desktop copy is not the desktopicon
++  // box's to choose - that box is the editor's Desktop shortcut alone, and a silent install or a
++  // cleared /TASKS list leaves the Desktop with no way into the mods when the box is not ticked.
++  // Two folders, joined for one parameter - Tools\Loader.cmd hands the list through cmd.exe as one
++  // string, and Setup-CourseStudio.ps1 splits it back.
 +  ShortcutDirs := LoaderShortcutDir;
-+  if WizardIsTaskSelected('desktopicon') then
-+    ShortcutDirs := ShortcutDirs + ';' + RemoveBackslashUnlessRoot(ExpandConstant('{autodesktop}'));
++  Desktop := RemoveBackslashUnlessRoot(ExpandConstant('{autodesktop}'));
++  if Desktop <> '' then
++    ShortcutDirs := ShortcutDirs + ';' + Desktop;
 +  Result := Result + ' -ShortcutDir "' + ShortcutDirs + '"';
 +  if PackageIsDraft then
 +    Result := Result + ' -AllowDraft';
@@ -13046,7 +13065,7 @@ index 0000000..77ea3c7
 +end;
 diff --git a/installer/install-notes.txt b/installer/install-notes.txt
 new file mode 100644
-index 0000000..e8d48df
+index 0000000..903a47f
 --- /dev/null
 +++ b/installer/install-notes.txt
 @@ -0,0 +1,72 @@
@@ -13074,8 +13093,8 @@ index 0000000..e8d48df
 +of mods - and it writes no loader file of its own.
 +
 +Either mod's setup leaves you one window that manages them all: the mod loader's manager, with a
-+shortcut named "Disc Golf Masters Mod Manager" in Start Menu\Programs\Disc Golf Masters (and on the
-+Desktop if you left that box ticked). It lists every mod on this loader and lets you switch each one
++shortcut named "Disc Golf Masters Mod Manager" on the Desktop and in Start Menu\Programs\Disc Golf
++Masters. It lists every mod on this loader and lets you switch each one
 +off and back on, and uninstall each one, on its own. Uninstalling everything takes the loader too, and
 +the game starts exactly as Steam installed it.
 +
