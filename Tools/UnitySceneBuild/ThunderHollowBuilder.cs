@@ -195,6 +195,24 @@ public class HoleEntry
     public float x;
     public float z;
     public float yaw;
+    // The hole's fairway corridor (gen-unity-data.cjs): the document's throw line - tee, dogleg
+    // turns, basket - in scene metres, with its full width in feet. The builder overrides the tall
+    // grass region and the underbrush inside this corridor; trees and placed bushes stay.
+    public HoleFairwayJson fairway;
+}
+
+[Serializable]
+public class HoleFairwayJson
+{
+    public float widthFt;
+    public List<HoleFairwayPoint> points = new List<HoleFairwayPoint>();
+}
+
+[Serializable]
+public class HoleFairwayPoint
+{
+    public float x;
+    public float z;
 }
 
 [Serializable]
@@ -240,9 +258,9 @@ public static class ThunderHollowBuilder
             EnsureFolders();
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            var terrainGo = BuildTerrain(terrainJson, groundJson, treesJson);
+            var terrainGo = BuildTerrain(terrainJson, groundJson, treesJson, holesJson);
             BuildPathOverlays(groundJson, terrainJson);
-            BuildTrees(terrainGo, terrainJson, treesJson);
+            BuildTrees(terrainGo, terrainJson, treesJson, holesJson);
             if (sceneryJson != null)
             {
                 BuildStructures(terrainJson, sceneryJson);
@@ -298,7 +316,7 @@ public static class ThunderHollowBuilder
         }
     }
 
-    static GameObject BuildTerrain(TerrainDataJson data, GroundJson ground, TreesJson trees)
+    static GameObject BuildTerrain(TerrainDataJson data, GroundJson ground, TreesJson trees, HolesJson holes)
     {
         var go = new GameObject("ThunderHollowTerrain");
         // Unity's terrain surface grows from the transform's position in +X/+Z (local 0..size), it is
@@ -322,7 +340,7 @@ public static class ThunderHollowBuilder
         Texture2D albedo, groundNormal;
         if (ground != null)
         {
-            albedo = BakeGroundAlbedo(ground, data, out groundNormal, trees);
+            albedo = BakeGroundAlbedo(ground, data, out groundNormal, trees, holes);
         }
         else
         {
@@ -415,7 +433,7 @@ public static class ThunderHollowBuilder
         return mesh;
 
     }
-    static void BuildTrees(GameObject terrainGo, TerrainDataJson terrainJson, TreesJson treesJson)
+    static void BuildTrees(GameObject terrainGo, TerrainDataJson terrainJson, TreesJson treesJson, HolesJson holesJson)
     {
         var trunkMesh = GetOrBuildMesh("Assets/ThunderHollow/Meshes/trunk.mesh", () => MakeTrunkMesh());
         var domeMesh = GetOrBuildMesh("Assets/ThunderHollow/Meshes/dome4.mesh", () => MakeDomeMesh());
@@ -619,7 +637,7 @@ public static class ThunderHollowBuilder
         }
         treesRoot.isStatic = true;
         if (studio != null && studio.brush != null && studio.brush.Count > 0)
-            BuildUnderbrush(studio, terrainJson, studioBarkMeshes, studioLeafMeshes, studioLeafMats, studioBarkMats);
+            BuildUnderbrush(studio, terrainJson, holesJson, studioBarkMeshes, studioLeafMeshes, studioLeafMats, studioBarkMats);
         // Certainty layer: dump the mirrored tree positions so Tools/VerifyWorldMapping.cjs can
         // prove the same coordinates the loader will place clones at.
         System.IO.File.WriteAllText(System.IO.Path.GetFullPath(BuildDir) + "/tree-dump.json", dumpPos.ToString());
@@ -633,26 +651,30 @@ public static class ThunderHollowBuilder
     // by Tools/ExportStudioTrees. Thousands of them, so they are plain static renderers on the
     // shared proto meshes with the tint quantized into buckets and GPU instancing on the materials -
     // not the node-per-tree hierarchy the drawn trees use, and with no colliders (Studio's underbrush
-    // is walk-through; the runtime foliage volumes stay tree-only). Placement mirrors the drawn
+    // is walk-through; the runtime foliage volumes stay tree-only). A spot inside a hole's fairway
+    // corridor is skipped: the fairway overrides its underbrush, while the drawn trees - including
+    // the explicitly placed bush shapes - stay wherever they were placed. Placement mirrors the drawn
     // trees about X and stands them on the same bilinear terrain grid; the rotation maps Studio's
     // Forest Euler(lean*cos t, t, lean*sin t) straight across, the same convention the drawn trees'
     // lean uses. The manifest's own ground heights (g) are Studio's terrain grid; the scene's terrain
     // is authoritative, so it is sampled here like every other plant.
-    static void BuildUnderbrush(StudioTreesManifest studio, TerrainDataJson terrainJson, Mesh[] barkMeshes, Mesh[] leafMeshes,
-        Dictionary<string, Material> leafMats, Dictionary<string, Material> barkMats)
+    static void BuildUnderbrush(StudioTreesManifest studio, TerrainDataJson terrainJson, HolesJson holesJson,
+        Mesh[] barkMeshes, Mesh[] leafMeshes, Dictionary<string, Material> leafMats, Dictionary<string, Material> barkMats)
     {
         var root = new GameObject("ThunderHollowUnderbrush");
         int placed = 0;
+        int skipped = 0;
         foreach (var b in studio.brush)
         {
             var sp = studio.protos[b.p];
+            float xm = terrainJson.widthMeters - b.x * FtToM;
+            float zm = b.y * FtToM;
+            if (InFairway(holesJson, xm, zm)) { skipped++; continue; }
             if (barkMeshes[b.p] == null)
             {
                 barkMeshes[b.p] = ParseStudioObjMesh(Path.Combine(StudioTreesDir, sp.barkMesh));
                 leafMeshes[b.p] = ParseStudioObjMesh(Path.Combine(StudioTreesDir, sp.leavesMesh));
             }
-            float xm = terrainJson.widthMeters - b.x * FtToM;
-            float zm = b.y * FtToM;
             float baseY = SampleTerrainMeters(terrainJson, xm, zm);
             float vh = Mathf.Max(b.h * FtToM, 0.1f);
             var scale = new Vector3(vh * b.sx, vh, vh * b.sx);
@@ -685,7 +707,37 @@ public static class ThunderHollowBuilder
             placed++;
         }
         root.isStatic = true;
-        Debug.Log($"ThunderHollow: {placed} underbrush instances from Studio's own export");
+        Debug.Log($"ThunderHollow: {placed} underbrush instances from Studio's own export ({skipped} inside fairway corridors skipped)");
+    }
+
+    // The fairway region of a point: true when it sits inside any hole's fairway corridor - the
+    // document's throw line (tee, dogleg turns, basket, scene metres) widened by half the hole's
+    // fairway width, the same definition the layout converter uses for "the hole's fairway". Trees
+    // and explicitly placed bushes may remain in a fairway; the tall grass region and its underbrush
+    // may not.
+    static bool InFairway(HolesJson holes, float xMeters, float zMeters)
+    {
+        if (holes == null || holes.holes == null) return false;
+        foreach (var h in holes.holes)
+        {
+            var f = h.fairway;
+            if (f == null || f.points == null || f.points.Count < 2) continue;
+            float half = Mathf.Max(f.widthFt, 0f) * 0.5f * FtToM;
+            for (int k = 0; k + 1 < f.points.Count; k++)
+                if (DistanceToSegment(xMeters, zMeters, f.points[k].x, f.points[k].z, f.points[k + 1].x, f.points[k + 1].z) <= half)
+                    return true;
+        }
+        return false;
+    }
+
+    static float DistanceToSegment(float px, float pz, float ax, float az, float bx, float bz)
+    {
+        float abx = bx - ax, abz = bz - az;
+        float len2 = abx * abx + abz * abz;
+        if (len2 < 1e-9f) return Mathf.Sqrt((px - ax) * (px - ax) + (pz - az) * (pz - az));
+        float t = Mathf.Clamp01(((px - ax) * abx + (pz - az) * abz) / len2);
+        float dx = px - (ax + t * abx), dz = pz - (az + t * abz);
+        return Mathf.Sqrt(dx * dx + dz * dz);
     }
 
     // The export carries a few hundred distinct underbrush tints; instancing batches per material, so
@@ -1211,8 +1263,11 @@ public static class ThunderHollowBuilder
     }
 
     // Studio's tufts: grass clumps and wildflowers in the lawn and the rough, none on fairways,
-    // greens, tees or paths. Studio's own ez models are converted to OBJ by Tools/GlbToObj.cjs
-    // (this project has no glTF importer), so the tufts are Studio's grass photo card and flower
+    // greens, tees or paths - "fairway" here means the document's fairway areas plus every hole's
+    // fairway corridor (the tee-to-basket throw line widened by its fairway width), so the mown
+    // override carries through to the 3D cover as well as the baked ground. Studio's own ez models
+    // are converted to OBJ by Tools/GlbToObj.cjs (this project has no glTF importer), so the tufts
+    // are Studio's grass photo card and flower
     // meshes scattered by Studio's own rules and merged into a few static meshes.
     static void BuildTufts(TerrainDataJson t, GroundJson g, HolesJson holes)
     {
@@ -1238,6 +1293,7 @@ public static class ThunderHollowBuilder
             if (kind != "woods" && kind != "rough") continue;
             if (NearLine(g, xf, zf)) continue;
             if (NearTee(holes, x, z)) continue;
+            if (InFairway(holes, x, z)) continue;
             float drift = Noise2(x * 0.035f, z * 0.035f);
             if (drift < 0.35f) continue;
             bool rough = kind == "rough";
@@ -1950,7 +2006,7 @@ public static class ThunderHollowBuilder
     // Studio's own colours and alphas, path/road ribbons, painted squares) under computed hillshade.
     // The bake reads the same grid the heightmap uses, so paint lands on the texels the trees and
     // holes already sit on.
-    static Texture2D BakeGroundAlbedo(GroundJson g, TerrainDataJson t, out Texture2D normalTex, TreesJson trees)
+    static Texture2D BakeGroundAlbedo(GroundJson g, TerrainDataJson t, out Texture2D normalTex, TreesJson trees, HolesJson holes)
     {
         const int T = BakeRes;
         var px = new Color[T * T];
@@ -2032,8 +2088,12 @@ public static class ThunderHollowBuilder
             }
         }
 
-        // Areas in Studio's stacking order: rough and woods first, fairway and rule areas on top
+        // Areas in Studio's stacking order: rough and woods first, fairway and rule areas on top.
+        // keepMask records the special surfaces (greens, water, parking, nogo - everything the
+        // fairway override must not repaint); the hole fairway corridors below blend the map's own
+        // fairway paint over everything else they cross.
         var fairMask = new bool[T * T];
+        var keepMask = new bool[T * T];
         // Per-texel path fields: the ribbon's antialiased coverage (0..1), how far the texel sits
         // from the centreline as a fraction of the local half-width (0 centre, 1 edge), and which
         // texels belong to a road, so the detail pass can wear edges and rut the roads.
@@ -2050,8 +2110,72 @@ public static class ThunderHollowBuilder
                 pts[k] = new Vector2(
                     (area.points[k].x - g.minXFt) / spanX * (T - 1),
                     (area.points[k].y - g.minYFt) / spanY * (T - 1));
-            FillPolygon(px, T, pts, ParseColor(area.color), Mathf.Min(area.alpha * 1.25f, 0.85f),
-                (area.kind ?? "").ToLowerInvariant() == "fairway" ? fairMask : null);
+            string kind = (area.kind ?? "").ToLowerInvariant();
+            if (FairwaySurfaceKeeps(kind))
+                FillPolygon(px, T, pts, ParseColor(area.color), Mathf.Min(area.alpha * 1.25f, 0.85f), keepMask);
+            else
+                FillPolygon(px, T, pts, ParseColor(area.color), Mathf.Min(area.alpha * 1.25f, 0.85f),
+                    kind == "fairway" ? fairMask : null);
+        }
+
+        // Fairways override the tall grass region: each hole's corridor - the document's throw line
+        // (tee, dogleg turns, basket, scene metres) widened by half the hole's fairway width - takes
+        // the map's own fairway paint and the mown-fairway banding of the detail pass below, on top
+        // of the rough/woods fills and the base ground. Special surfaces keep their own paint, so the
+        // green stays a green and the fairway reads as ending at the basket. Paths and roads are
+        // stamped after this, so a walked path still crosses the mown turf the way Studio draws it.
+        if (holes != null && holes.holes != null)
+        {
+            AreaEntry fairRef = null;
+            foreach (var area in g.areas)
+                if (fairRef == null && (area.kind ?? "").ToLowerInvariant() == "fairway") fairRef = area;
+            Color fairCol = ParseColor(fairRef != null ? fairRef.color : "#8fd16a");
+            float fairAlpha = Mathf.Min((fairRef != null ? fairRef.alpha : 0.35f) * 1.25f, 0.85f);
+            // The bake's texels run in document feet while the corridors are in scene metres, which
+            // mirror about X: texel column i is document foot maxXFt - i*spanX/(T-1), i.e. scene
+            // metre (maxXFt - i*spanX/(T-1)) * FtToM, and texel row j is scene metre
+            // (minYFt + j*spanY/(T-1)) * FtToM.
+            float mPerTexelX = spanX * FtToM / (T - 1);
+            float mPerTexelZ = spanY * FtToM / (T - 1);
+            float xTexelM0 = g.maxXFt * FtToM;
+            float zTexelM0 = g.minYFt * FtToM;
+            int painted = 0;
+            foreach (var h in holes.holes)
+            {
+                var f = h.fairway;
+                if (f == null || f.points == null || f.points.Count < 2) continue;
+                float halfM = Mathf.Max(f.widthFt, 0f) * 0.5f * FtToM;
+                for (int k = 0; k + 1 < f.points.Count; k++)
+                {
+                    var a = f.points[k];
+                    var b = f.points[k + 1];
+                    // Walk only the texels this segment can reach: its bounding box grown by the
+                    // corridor half-width, then the exact metres distance per texel, so the painted
+                    // edge lands on the same corridor the underbrush and tuft tests use. Segment x
+                    // runs mirrored: scene metre x maps to texel column (xTexelM0 - x) / mPerTexelX.
+                    float padX = halfM / mPerTexelX + 1f, padZ = halfM / mPerTexelZ + 1f;
+                    float segMinCol = (xTexelM0 - Mathf.Max(a.x, b.x)) / mPerTexelX - padX;
+                    float segMaxCol = (xTexelM0 - Mathf.Min(a.x, b.x)) / mPerTexelX + padX;
+                    int i0 = Mathf.Max(0, Mathf.FloorToInt(segMinCol));
+                    int i1 = Mathf.Min(T - 1, Mathf.CeilToInt(segMaxCol));
+                    int j0 = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(a.z, b.z) - zTexelM0) / mPerTexelZ - padZ));
+                    int j1 = Mathf.Min(T - 1, Mathf.CeilToInt((Mathf.Max(a.z, b.z) - zTexelM0) / mPerTexelZ + padZ));
+                    for (int j = j0; j <= j1; j++)
+                    {
+                        float zm = zTexelM0 + j * mPerTexelZ;
+                        for (int i = i0; i <= i1; i++)
+                        {
+                            int idx = j * T + i;
+                            if (keepMask[idx]) continue;
+                            if (DistanceToSegment(xTexelM0 - i * mPerTexelX, zm, a.x, a.z, b.x, b.z) > halfM) continue;
+                            px[idx] = Color.Lerp(px[idx], fairCol, fairAlpha);
+                            fairMask[idx] = true;
+                            painted++;
+                        }
+                    }
+                }
+            }
+            Debug.Log($"ThunderHollow: fairway corridors override the tall grass on {painted} ground texels");
         }
 
         // Paths and roads stamped as ribbons of their Studio width
@@ -2217,6 +2341,21 @@ public static class ThunderHollowBuilder
 
         Debug.Log($"ThunderHollow: ground albedo baked at {T}x{T}, photo {(photo != null ? "yes" : "no")}, normals {(normalSheet != null ? "yes" : "no")}");
         return tex;
+    }
+
+    // The surfaces a fairway override must not repaint: everything except the tall grass the
+    // fairway cuts through (rough and woods) and the plain ground under it.
+    static bool FairwaySurfaceKeeps(string kind)
+    {
+        switch (kind)
+        {
+            case "rough":
+            case "woods":
+            case "":
+                return false;
+            default:
+                return true;
+        }
     }
 
     static int AreaOrder(string kind) => (kind ?? "").ToLowerInvariant() switch

@@ -209,3 +209,37 @@ asphalt ribbon with scan texture instead of a flat dark band (screenshot `g13.pn
 loader's render scan reporting the two overlay renderers under `Universal Render Pipeline/Lit`,
 0 unsupported and 0 repaired shaders. The pre-existing `ThunderHollow/LeafCutout` `_BaseMap_ST`
 variant compile error (from commit `20936ef`) is unrelated and unchanged; the trees render in game.
+
+## Status of the fairway-override pass (2026-12-19)
+
+Task: fairways need to override the tall grass regions and the associated underbrush. Trees and
+explicitly placed bushes can remain in a fairway, but no underbrush should exist in one. A fairway
+region is the line from the teepad to the basket and the surrounding region.
+
+- **Corridor definition.** `gen-unity-data.cjs` now writes each hole's fairway corridor into
+  `holes.json`: the document's throw line - tee, dogleg turns, basket - in scene metres (the same
+  mirror as every other scene-side datum), plus the hole's full `fairwayWidth` in feet. This is the
+  layout converter's own definition of the hole's fairway (the line widened by half the fairway
+  width), so the map and the OB conversion agree on where a fairway is.
+- **Ground bake.** The bake paints each corridor with the map's own fairway paint (the document's
+  fairway-area colour and alpha, `#8fd16a`/0.35 as the fallback) and marks those texels for the
+  existing mown-fairway banding pass. The corridor overrides the rough/woods fills and the base
+  ground, but a keep-mask protects the special surfaces (greens, water, parking, nogo and any other
+  named surface), so a green stays a green and the fairway reads as ending at the basket. Paths and
+  roads are stamped after the corridors, so a walked path still crosses the mown turf.
+- **Underbrush.** `BuildUnderbrush` skips every brush spot inside any corridor - 487 of the 8,666
+  exported spots on Thunder Hollow. The drawn trees, including the explicitly placed bush shapes,
+  are untouched wherever they stand.
+- **Tufts.** Grass clumps and wildflowers no longer scatter inside a corridor: the tuft pass's
+  existing "none on fairways" rule now covers the fairway region, not only the document's two
+  drawn fairway areas.
+
+Verification: Unity 6000.3.27f1 batch build clean (build134.log: 718,903 ground texels overridden,
+8,179 underbrush instances placed with 487 skipped, 1,114 grass tufts and 200 flowers); the
+sandbox-only `FairwayCheck` probe dumps the built scene's 4096 albedo with the corridor centrelines
+drawn through the builder's texel mapping - the light mown ribbons sit centred on the lines and
+stop at the water's edge (`_sandbox/thunder-unity/fairway-check.png`); `VerifyWorldMapping.cjs`
+still passes with 0 mismatches on the extended `holes.json`. The rebuilt bundle is deployed to
+`C:\Games\DiscGolfMasters_Courses\Maps\thunder-hollow-map\scene.bundle` (previous bundle kept as
+`scene.bundle.bak-pre-fairway`). In-game confirmation of the mown corridors is pending the
+consolidated acceptance pass.

@@ -294,11 +294,24 @@ for (const h of holesSorted) {
   const b = basketItems.find(i => i.holeId === h.id);
   if (!t || !b) { console.warn(`holes.json: hole ${h.number} has no tee/basket pair`); continue; }
   const dx = (b.x - t.x) * FT, dz = (b.y - t.y) * FT;
-  teeHoles.push({
+  const tee = {
     x: Math.round(mirrorX(t.x) * FT * 100) / 100,
     z: Math.round(t.y * FT * 100) / 100,
     yaw: Math.round(-Math.atan2(dx, dz) * 180 / Math.PI * 10) / 10,
-  });
+  };
+  // Fairway corridor: the document's throw line - tee, dogleg turns, then basket, in scene
+  // metres - with its full width in feet. The builder overrides the tall grass region and the
+  // underbrush along this line; trees and explicitly placed bushes stay. Same definition the
+  // layout converter uses: the line widened by half the fairway width.
+  const fairwayWidth = Number(h.fairwayWidth);
+  if (h.fairway !== false && Number.isFinite(fairwayWidth) && fairwayWidth > 0) {
+    const line = [t, ...(Array.isArray(h.doglegs) ? h.doglegs : []), b];
+    tee.fairway = {
+      widthFt: fairwayWidth,
+      points: line.map((p) => ({ x: Math.round(mirrorX(p.x) * FT * 100) / 100, z: Math.round(p.y * FT * 100) / 100 })),
+    };
+  }
+  teeHoles.push(tee);
 }
 fs.writeFileSync(path.join(OUT, 'holes.json'), JSON.stringify({ holes: teeHoles }));
 console.log(`holes.json: ${teeHoles.length} tees`);
