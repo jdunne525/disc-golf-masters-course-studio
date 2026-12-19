@@ -289,6 +289,14 @@ internal static class MapSceneRuntime
             _applied = CourseScenePatcher.ApplyImportedMap(_courseManager, _player, _startHoleIndex, _activeRecord, _loadedScene);
             if (!_applied)
             {
+                if (ImportedPlacementRetry.IsPending)
+                {
+                    // The map bundle instantiates its content after the round scene loads, so the first
+                    // scan can legitimately find an empty scene. That defer has applied nothing, so there
+                    // is nothing to roll back; the frame loop applies the moment the content arrives.
+                    Plugin.LogSource.LogInfo($"Imported map '{_activeRecord.Definition.Name}' is waiting for its scene content; placement is deferred, not failed.");
+                    return;
+                }
                 Plugin.LogSource.LogWarning($"Imported map '{_activeRecord.Definition.Name}' could not complete course setup.");
                 RollBackFailedCourseSetup(courseName);
             }

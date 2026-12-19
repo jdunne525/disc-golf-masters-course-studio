@@ -26,6 +26,11 @@ namespace DgmCustomCourses
         private static float _nextAt;
         private static int _attempts;
 
+        // True while a deferred placement is pending. The round-setup caller uses this to tell a
+        // "content has not arrived yet" defer apart from a genuine failure: a defer has applied
+        // nothing, so it must not roll the round back - the frame loop will apply once content lands.
+        internal static bool IsPending => _custom != null;
+
         internal static void Defer(CourseManager manager, PlayerBehaviour player, int startHoleIndex, CustomCourseRecord custom, Scene scene, string reason)
         {
             _manager = manager;

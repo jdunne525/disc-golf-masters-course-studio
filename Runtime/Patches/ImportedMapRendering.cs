@@ -826,6 +826,30 @@ internal static partial class CourseScenePatcher
             }
         }
 
+        // Diagnostic: what the materials became after the repair pass. If this still reports
+        // InternalErrorShader, the fallback assignment did not stick to the material being rendered.
+        var postRepairShaderCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var postRoot = 0; postRoot < roots.Length; postRoot++)
+        {
+            if (roots[postRoot] == null)
+                continue;
+            var postRenderers = roots[postRoot].GetComponentsInChildren<Renderer>(true);
+            foreach (var postRenderer in postRenderers)
+            {
+                if (postRenderer == null)
+                    continue;
+                foreach (var postMaterial in postRenderer.sharedMaterials)
+                {
+                    if (postMaterial == null)
+                        continue;
+                    var postName = postMaterial.shader == null ? "<missing>" : postMaterial.shader.name;
+                    postRepairShaderCounts[postName] = postRepairShaderCounts.TryGetValue(postName, out var postCount) ? postCount + 1 : 1;
+                }
+            }
+        }
+        var postRepairSummary = string.Join(", ", postRepairShaderCounts.OrderByDescending(entry => entry.Value).Select(entry => $"{entry.Key} ({entry.Value})"));
+        Plugin.LogSource.LogInfo($"Imported map post-repair shader census for '{courseName}': {postRepairSummary}");
+
         var activeLightmapSummary = activeLightmapCount < 0
             ? (lighting.PreserveLightmaps ? "preserved; not inspected" : "unavailable")
             : activeLightmapCount.ToString();

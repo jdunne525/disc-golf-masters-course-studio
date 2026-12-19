@@ -612,7 +612,7 @@ internal static partial class CourseScenePatcher
             // The map bundle instantiates its content after the round scene loads; an empty scene
             // has no ground to ray at and no bounds to plan against. Defer instead of falling back
             // to the authored bounds and placing holes against geometry that is not there yet.
-            ImportedPlacementRetry.Defer(courseManager, player, startHoleIndex, custom, mapScene, "the imported scene had no content yet");
+            ImportedPlacementRetry.Defer(courseManager, player, startHoleIndex, custom, mapScene, $"the imported scene had no content yet ({DescribeSceneContent(mapScene)})");
             return false;
         }
         var configuredBounds = custom.Definition.MapWorldBounds;
@@ -1298,6 +1298,31 @@ internal static partial class CourseScenePatcher
         var id = gameObject.GetInstanceID();
         if (!GameObjectSnapshots.ContainsKey(id))
             GameObjectSnapshots[id] = new GameObjectActiveSnapshot(gameObject, gameObject.activeSelf);
+    }
+
+    // Diagnostic: what the deferring scan actually sees in the map scene, so an empty-content defer
+    // can be told apart from a filtered one. Best-effort: the interop can refuse any of these reads.
+    private static string DescribeSceneContent(Scene scene)
+    {
+        try
+        {
+            var roots = scene.GetRootGameObjects();
+            int renderers = 0, enabled = 0, colliders = 0;
+            for (var i = 0; i < roots.Length; i++)
+            {
+                if (roots[i] == null) continue;
+                var rs = roots[i].GetComponentsInChildren<Renderer>(true);
+                renderers += rs.Length;
+                for (var r = 0; r < rs.Length; r++)
+                    if (rs[r] != null && rs[r].enabled) enabled++;
+                colliders += roots[i].GetComponentsInChildren<Collider>(true).Length;
+            }
+            return $"roots={roots.Length}, renderers={renderers}, enabled={enabled}, colliders={colliders}, sceneValid={scene.IsValid()}, sceneName='{scene.name}'";
+        }
+        catch (Exception ex)
+        {
+            return "content scan failed: " + ex.Message;
+        }
     }
 
     private static bool TryGetSceneBounds(Scene scene, out Bounds bounds)
