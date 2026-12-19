@@ -170,3 +170,42 @@ the exported 4096 albedo against the old 2048 bake (`_sandbox/compare-ground-old
 `_sandbox/compare-path-old-new.png`) show the smoother, worn path edges. The Unity project's
 `Packages/manifest.json` had been overwritten with another Unity version's package set and was restored
 to the versions build111 resolved (sandbox-only, not committed).
+
+## Status of the path-texture pass (2026-12-18)
+
+The player reported the ground paths still reading "very poor" up close, and directed the simplest
+route: use the textures GlideLine already uses, with very little creation. Two defects and one
+rejected design sit behind this pass, all in `Tools/UnitySceneBuild/ThunderHollowBuilder.cs`:
+
+- **Wrong scan rows in the bake.** Unity uploads the sheet bottom-up, so the old `v/9` "grass"
+  sampled the sand layer and the `(3+v)/9` "dirt" sampled wood chips. The baked normals now take
+  grass at v 8/9..1 and dirt at v 5/9..6/9, and the albedo no longer multiplies a fine grain into
+  the bake: at ~2 texels/ft it aliased into mush. The bake keeps only what is wider than a texel
+  (colours, area fills, path ribbons, wear, ruts, mown bands, hillshade, shadow pools) plus the
+  sheet's bump.
+- **A custom detail shader was tried and dropped.** A `ThunderHollow/GroundDetail` URP shader
+  sampling the sheet live, masked by a baked path/road mask, compiled and rendered in the editor
+  probe but showed a flat haze in the shipped game build (the game's Unity/URP differs from the
+  editor's, and the material's state could not be explained by the shader alone). It was removed
+  rather than debugged further: the player's direction was to duplicate what already works.
+- **Scan-tile ribbon overlays.** Each line in `ground.json` now gets a ribbon mesh ~6 cm above the
+  terrain, tiled with Studio's own `ground-color.jpg`/`ground-normal.jpg` sheet - the dirt row
+  under paths, the asphalt row under roads - picked per material with a `_BaseMap_ST` row offset
+  (v scale 0.96/9, 2% inset so bilinear never blends layers), one 512 px tile per 12 ft
+  (~42 source texels/ft on screen; the scans are individual photos, so a short period read as a
+  grid of patches). The colour sheet is mean-centred grain, not photos: its ~128 mean sRGB-decodes
+  to ~0.21, so the ribbon tints compensate with Studio's own line colours (`#9f8450` paths,
+  `#6b7280` roads) pre-multiplied into linear form, and the sheet's per-texel variation is the
+  mottle. Materials are plain URP Lit, matte by property - the game's supported ground shader -
+  with bump scale 0.35 (strong sheet normals at a higher scale darkened the road into moss).
+  Ribbons are wound up-facing; the first build wound them down and the loader rendered nothing.
+- The ground itself returned to the proven URP Lit material (baked albedo + baked normals), the
+  one the previous bundle shipped with.
+
+Verification: Unity 6000.3.27f1 batch build clean (build133.log); editor probe renders
+(`_sandbox/ov-*.png`) show the asphalt and dirt ribbons with their scan mottle over the baked
+ground; in game the autostart gate spawned hole 1 on the deployed bundle and the road reads as an
+asphalt ribbon with scan texture instead of a flat dark band (screenshot `g13.png`), with the
+loader's render scan reporting the two overlay renderers under `Universal Render Pipeline/Lit`,
+0 unsupported and 0 repaired shaders. The pre-existing `ThunderHollow/LeafCutout` `_BaseMap_ST`
+variant compile error (from commit `20936ef`) is unrelated and unchanged; the trees render in game.

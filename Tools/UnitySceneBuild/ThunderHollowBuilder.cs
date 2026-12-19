@@ -241,6 +241,7 @@ public static class ThunderHollowBuilder
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
             var terrainGo = BuildTerrain(terrainJson, groundJson, treesJson);
+            BuildPathOverlays(groundJson, terrainJson);
             BuildTrees(terrainGo, terrainJson, treesJson);
             if (sceneryJson != null)
             {
@@ -312,10 +313,12 @@ public static class ThunderHollowBuilder
         go.layer = 0;
         float heightRange = Math.Max(data.maxHeightMeters - data.minHeightMeters, 1f);
 
-        // Ground albedo: the document's site photo, Studio's area fills, path/road lines, painted
-        // squares and computed hillshade, baked the way Studio's own ground reads (photo under the
-        // painted map under the close-up detail). One TerrainLayer covers the whole map, so the paint
-        // lands on the same texels the heightmap, trees and holes use.
+        // Ground albedo: Studio's area fills, path/road lines, painted squares and computed
+        // hillshade, baked the way Studio's own ground reads, with Studio's scan sheet sampled
+        // into the grain at the correct rows (the old v/9 "grass" was sand and the (3+v)/9 "dirt"
+        // was wood chips). One texture covers the whole map, so the paint lands on the same texels
+        // the heightmap, trees and holes use. The close-up surface grain lives on the scan-tile
+        // path overlays (BuildPathOverlays), not on this bake: at ~2 texels/ft it aliased away.
         Texture2D albedo, groundNormal;
         if (ground != null)
         {
@@ -347,14 +350,13 @@ public static class ThunderHollowBuilder
         var mf = groundGo.AddComponent<MeshFilter>();
         mf.sharedMesh = groundMesh;
         var mr = groundGo.AddComponent<MeshRenderer>();
-        // URP Lit so the ground takes the scene's sun and its shadow map: tree shadows land on it
-        // and the light reads as light. Matte by property: smoothness 0 and a black specular, the
-        // values that kept the sheen out of the terrain path.
+        // The game's own supported ground shader: URP Lit, matte by property (smoothness 0 and a
+        // black specular, the values that kept the sheen out of the terrain path). The baked
+        // Studio normal sheet rides the same way the albedo does (a runtime texture on a renderer
+        // material - the path proven through the bundle), at a modest scale so the surface reads
+        // grainy up close without catching the sun.
         var groundMat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ThunderHollowGroundMaterial" };
         groundMat.SetTexture("_BaseMap", albedo);
-        // The baked Studio normal sheet rides the same way the albedo does (a runtime texture on a
-        // renderer material - the path proven through the bundle), at a modest scale so the surface
-        // reads grainy up close without catching the sun.
         if (groundNormal != null)
         {
             groundMat.SetTexture("_BumpMap", groundNormal);
@@ -369,7 +371,7 @@ public static class ThunderHollowBuilder
         mc.sharedMesh = groundMesh;
         mc.convex = false;
         AssetDatabase.SaveAssets();
-        Debug.Log("ThunderHollow: ground mesh built with baked albedo and matte shader");
+        Debug.Log("ThunderHollow: ground mesh built with baked albedo and scan-row normals under URP Lit");
 
         return go;
     }
@@ -1582,6 +1584,168 @@ public static class ThunderHollowBuilder
         return shader;
     }
 
+    // Studio's ground scans as imported textures. The sheet is 512x4608 - nine 512px scans
+    // stacked top-to-bottom (grass, concrete, asphalt, dirt, gravel, chips, leaves, needles,
+    // sand). A full-size import keeps every source texel; the normal sheet must import linear
+    // (no sRGB decode) and compress like a normal map, while the colour sheet keeps Unity's
+    // default sRGB import.
+    static Texture2D ScanSheet(string path, bool normalMap)
+    {
+        var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (ti != null)
+        {
+            bool dirty = false;
+            // The default 2048 import limit downsamples the sheet to 256px rows.
+            if (ti.maxTextureSize < 8192) { ti.maxTextureSize = 8192; dirty = true; }
+            if (normalMap && ti.textureType != TextureImporterType.NormalMap)
+            {
+                ti.textureType = TextureImporterType.NormalMap;
+                dirty = true;
+            }
+            if (dirty) AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+        }
+        var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        if (tex == null)
+            throw new InvalidOperationException("Missing ground scan " + path + "; run Tools/UnitySceneBuild/gen-unity-data.cjs inputs");
+        return tex;
+    }
+
+    // Studio paints the ground it walks on with scan tiles. The map-wide albedo bake only carries
+    // ~2 texels/ft, so up close the paths went soft. Each line in ground.json now gets a ribbon
+    // mesh just above the terrain, tiled with Studio's own scan sheet - the dirt row under the
+    // paths, the asphalt row under the roads - picked per material with a _BaseMap_ST row
+    // offset, under the same matte URP Lit the terrain uses. No new shader, no new textures: the
+    // same jpgs Studio's ground uses, drawn the way Studio draws them.
+    static void BuildPathOverlays(GroundJson g, TerrainDataJson data)
+    {
+        if (g == null || g.lines == null || g.lines.Count == 0) return;
+        float spanX = Math.Max(g.maxXFt - g.minXFt, 1f);
+        float spanY = Math.Max(g.maxYFt - g.minYFt, 1f);
+
+        // Studio's own line colours for the two kinds (the sheet carries grain, not colour), and
+        // the grain sheet's sRGB-decoded mean - the tint compensates for it so the ribbon's mean
+        // albedo lands on the Studio colour instead of half as dark.
+        var dirtMat = MakeScanRibbonMaterial("ThunderHollowPathDirtMaterial", 5f, HexColor("#9f8450"));
+        var roadMat = MakeScanRibbonMaterial("ThunderHollowRoadMaterial", 6f, HexColor("#6b7280"));
+
+        var dirtVerts = new List<Vector3>(); var dirtUvs = new List<Vector2>(); var dirtTris = new List<int>();
+        var roadVerts = new List<Vector3>(); var roadUvs = new List<Vector2>(); var roadTris = new List<int>();
+
+        foreach (var line in g.lines)
+        {
+            if (line.points == null || line.points.Count < 2) continue;
+            bool road = string.Equals(line.kind, "road", StringComparison.OrdinalIgnoreCase);
+            var verts = road ? roadVerts : dirtVerts;
+            var uvs = road ? roadUvs : dirtUvs;
+            var tris = road ? roadTris : dirtTris;
+            float halfW = Math.Max(line.widthFt, 2f) * 0.5f * 0.9f * 0.3048f; // metres, inside the baked ribbon's feathered edge
+            float alongFeet = 0f;
+            for (int k = 0; k + 1 < line.points.Count; k++)
+            {
+                var a = line.points[k];
+                var b = line.points[k + 1];
+                float ax = (a.x - g.minXFt) / spanX * data.widthMeters;
+                float az = (a.y - g.minYFt) / spanY * data.lengthMeters;
+                float bx = (b.x - g.minXFt) / spanX * data.widthMeters;
+                float bz = (b.y - g.minYFt) / spanY * data.lengthMeters;
+                float segLen = Mathf.Sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
+                if (segLen < 0.01f) continue;
+                float dx = (bx - ax) / segLen, dz = (bz - az) / segLen;
+                float perpX = -dz, perpZ = dx;
+                int steps = Mathf.Max(2, Mathf.CeilToInt(segLen / 2f)); // follow the hills every ~2 m
+                for (int s = 0; s < steps; s++)
+                {
+                    float f0 = (float)s / steps, f1 = (float)(s + 1) / steps;
+                    float x0 = Mathf.Lerp(ax, bx, f0), z0 = Mathf.Lerp(az, bz, f0);
+                    float x1 = Mathf.Lerp(ax, bx, f1), z1 = Mathf.Lerp(az, bz, f1);
+                    float y0 = SampleTerrainMeters(data, x0, z0) + 0.06f;
+                    float y1 = SampleTerrainMeters(data, x1, z1) + 0.06f;
+                    // One 512px scan tile per 12 ft: still ~42 source texels/ft on screen, and
+                    // the scans are individual photos, so a longer period keeps their non-seamless
+                    // edges from reading as a grid of patches.
+                    float u0 = alongFeet / 12f;
+                    alongFeet += segLen / steps / 0.3048f;
+                    float u1 = alongFeet / 12f;
+                    int i = verts.Count;
+                    verts.Add(new Vector3(x0 + perpX * halfW, y0, z0 + perpZ * halfW)); uvs.Add(new Vector2(u0, 0f));
+                    verts.Add(new Vector3(x0 - perpX * halfW, y0, z0 - perpZ * halfW)); uvs.Add(new Vector2(u0, 1f));
+                    verts.Add(new Vector3(x1 + perpX * halfW, y1, z1 + perpZ * halfW)); uvs.Add(new Vector2(u1, 0f));
+                    verts.Add(new Vector3(x1 - perpX * halfW, y1, z1 - perpZ * halfW)); uvs.Add(new Vector2(u1, 1f));
+                    // Wound so the front face looks up (+Y): (L0,L1,R0) and (R0,L1,R1).
+                    tris.Add(i); tris.Add(i + 2); tris.Add(i + 1);
+                    tris.Add(i + 1); tris.Add(i + 2); tris.Add(i + 3);
+                }
+            }
+        }
+
+        CreateRibbonObject("ThunderHollowPathOverlay", "th-path-overlay-dirt", dirtVerts, dirtUvs, dirtTris, dirtMat);
+        CreateRibbonObject("ThunderHollowRoadOverlay", "th-path-overlay-road", roadVerts, roadUvs, roadTris, roadMat);
+        Debug.Log("ThunderHollow: path overlay ribbons built with Studio scan tiles (dirt paths, asphalt roads)");
+    }
+
+    static void CreateRibbonObject(string goName, string meshName, List<Vector3> verts, List<Vector2> uvs, List<int> tris, Material mat)
+    {
+        if (verts.Count == 0) return;
+        var mesh = new Mesh { name = meshName, indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+        mesh.SetVertices(verts);
+        mesh.SetUVs(0, uvs);
+        mesh.SetTriangles(tris, 0);
+        var normals = new Vector3[verts.Count];
+        for (int i = 0; i < normals.Length; i++) normals[i] = Vector3.up;
+        mesh.SetNormals(normals);
+        mesh.RecalculateBounds();
+        AssetDatabase.CreateAsset(mesh, $"Assets/ThunderHollow/Meshes/{meshName}.mesh");
+        AssetDatabase.CreateAsset(mat, $"Assets/ThunderHollow/Materials/{mat.name}.mat");
+        var go = new GameObject(goName);
+        go.transform.position = Vector3.zero;
+        go.layer = 0;
+        go.isStatic = true;
+        var mf = go.AddComponent<MeshFilter>();
+        mf.sharedMesh = mesh;
+        var mr = go.AddComponent<MeshRenderer>();
+        mr.sharedMaterial = mat;
+        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        mr.receiveShadows = true;
+    }
+
+    static Color HexColor(string hex)
+    {
+        hex = hex.TrimStart('#');
+        byte r = System.Convert.ToByte(hex.Substring(0, 2), 16);
+        byte g = System.Convert.ToByte(hex.Substring(2, 2), 16);
+        byte b = System.Convert.ToByte(hex.Substring(4, 2), 16);
+        return new Color(r / 255f, g / 255f, b / 255f);
+    }
+
+    static float SrgbToLinear(float c) =>
+        c <= 0.04045f ? c / 12.92f : Mathf.Pow((c + 0.055f) / 1.055f, 2.4f);
+
+    static Material MakeScanRibbonMaterial(string name, float rowFromBottom, Color studioColor)
+    {
+        var mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = name };
+        mat.SetTexture("_BaseMap", ScanSheet("Assets/Data/ground-color.jpg", false));
+        mat.SetTexture("_BumpMap", ScanSheet("Assets/Data/ground-normal.jpg", true));
+        // Modest bump: the sheet's normals are strong, and at a higher scale on the flat ribbon
+        // they tilted pixels away from the sun and darkened the road into moss.
+        mat.SetFloat("_BumpScale", 0.35f);
+        // The colour sheet is mean-centred grain: the GPU sRGB-decodes its ~128 mean to ~0.21.
+        // Pre-multiply the Studio colour's linear form by 1/0.21 so ribbon * grain lands on the
+        // Studio colour, with the sheet's per-texel variation as the mottle.
+        float k = 1f / 0.21f;
+        mat.SetColor("_BaseColor", new Color(
+            SrgbToLinear(studioColor.r) * k,
+            SrgbToLinear(studioColor.g) * k,
+            SrgbToLinear(studioColor.b) * k, 1f));
+        mat.SetColor("_SpecularColor", Color.black);
+        mat.SetFloat("_Smoothness", 0f);
+        // The sheet stacks nine scans and Unity uploads it bottom-up, so v=0 is the bottom row.
+        // Scale V to one row and offset to the requested one, inset 2% so bilinear never blends
+        // the neighbouring layer; U wraps the 512px tile along the line (one tile per 12 ft).
+        mat.SetVector("_BaseMap_ST", new Vector4(1f, 0.96f / 9f, 0f, (rowFromBottom + 0.02f) / 9f));
+        mat.SetVector("_BumpMap_ST", new Vector4(1f, 0.96f / 9f, 0f, (rowFromBottom + 0.02f) / 9f));
+        return mat;
+    }
+
     static void BuildLighting(TerrainDataJson terrainJson)
     {
         var lightGo = new GameObject("Directional Light");
@@ -1806,22 +1970,15 @@ public static class ThunderHollowBuilder
             photo = null;
         }
 
-        // Studio's ground scans: public/ground/color.jpg is a nine-layer sheet (grass, concrete,
-        // asphalt, dirt, gravel, chips, leaves, needles, sand), each 512x512, grass tiling at five
-        // feet. The bake lays the grass layer over the paint the way Studio's detail shader does.
-        Texture2D grassSheet = null;
-        try
-        {
-            var gb = File.ReadAllBytes("Assets/Data/ground-color.jpg");
-            grassSheet = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-            if (!grassSheet.LoadImage(gb)) { grassSheet = null; }
-            else { grassSheet.wrapMode = TextureWrapMode.Repeat; }
-        }
-        catch (Exception e)
-        {
-            Debug.LogWarning("ThunderHollow: ground scans unavailable: " + e.Message);
-            grassSheet = null;
-        }
+        // The scan sheet's close-up albedo grain is not baked here: public/ground/color.jpg is a
+        // nine-layer sheet (grass, concrete, asphalt, dirt, gravel, chips, leaves, needles, sand,
+        // stacked top to bottom) and at this bake's ~2 texels/ft its grain aliased into mush
+        // instead of reading as texture - and the rows this bake used to sample were the wrong
+        // ones: Unity uploads the sheet bottom-up, so v=0 (the old "grass" row) is the sand layer
+        // and the old "dirt" row (3/9) is wood chips. The close-up grain on the paths and roads
+        // now rides the scan-tile overlays (BuildPathOverlays), which sample the sheet at render
+        // resolution; the bake keeps only what is wider than a texel: colours, area fills, path
+        // ribbons, wear, mown bands, hillshade and tree-shadow pools, plus the sheet's bump.
 
         // The scans' bumps (public/ground/normal.jpg), the same sheet: the terrain layer takes it as
         // its normal map so ground reads matte and grainy the way Studio's ground does.
@@ -1858,17 +2015,6 @@ public static class ThunderHollowBuilder
                     Mathf.Clamp01((55f + th * 110f) / 255f * mottle),
                     Mathf.Clamp01((90f + th * 100f) / 255f * mottle),
                     Mathf.Clamp01((40f + th * 80f) / 255f * mottle));
-                if (grassSheet != null)
-                {
-                    // Studio lays the grass scan over the ground as grain, not as a wash: its colour
-                    // variation multiplies the ground's own at a grain strength of 1.6 over five feet.
-                    Color gscan = grassSheet.GetPixelBilinear(Frac(xf / 5f), Frac(yf / 5f) / 9f);
-                    Color grain = new Color(
-                        Mathf.Max(0.15f, 1f + (gscan.r * 2f - 1f) * 1.6f),
-                        Mathf.Max(0.15f, 1f + (gscan.g * 2f - 1f) * 1.6f),
-                        Mathf.Max(0.15f, 1f + (gscan.b * 2f - 1f) * 1.6f), 1f);
-                    px[j * T + i] *= grain;
-                }
                 // Studio's patches: light and dark sweeps down to a few feet, grass drier in places
                 // and lusher in others, seen from any way off.
                 {
@@ -1933,62 +2079,51 @@ public static class ThunderHollowBuilder
             FillRect(px, T, x0, y0, x1, y1, ParseColor(p.color), 1f);
         }
 
-        // Studio's surface detail, baked: a path carries the dirt scan's grain over its own colour,
-        // and a mown fairway keeps more of its green with the mower's bands across it.
-        if (grassSheet != null)
+        // Studio's surface detail, baked: the path's worn structure (speckle, frayed rim, polished
+        // centre, wheel ruts) and the mown fairway's bands. All of these are wider than a texel,
+        // so they survive the bake; the fine scan grain is the material's job now.
+        for (int j = 0; j < T; j++)
         {
-            for (int j = 0; j < T; j++)
+            float yf = g.minYFt + (float)j / (T - 1) * spanY;
+            for (int i = 0; i < T; i++)
             {
-                float yf = g.minYFt + (float)j / (T - 1) * spanY;
-                for (int i = 0; i < T; i++)
+                int idx = j * T + i;
+                float xf = g.minXFt + (float)i / (T - 1) * spanX;
+                Color c = px[idx];
+                float cov = pathCov[idx];
+                if (cov > 0.02f)
                 {
-                    int idx = j * T + i;
-                    float xf = g.minXFt + (float)i / (T - 1) * spanX;
-                    Color c = px[idx];
-                    float cov = pathCov[idx];
-                    if (cov > 0.02f)
+                    // Gravel speckle: a fine stable hash so the surface reads granular up close
+                    // instead of a flat wash.
+                    float sp = Mathf.Sin(i * 3.2233f + j * 7.19f) * 21377.7f;
+                    float speck = 1f + (sp - Mathf.Floor(sp) - 0.5f) * 0.20f * cov;
+                    // Edge wear: a darker, rougher rim a texel or two in from the edge, the way
+                    // a walked-on path frays.
+                    float ew = Smoothstep(0.70f, 1.0f, pathEdge[idx]);
+                    float rim = 1f - 0.16f * ew * cov;
+                    // Centre wear: the middle of a run polishes a shade lighter than its shoulders.
+                    float cw = Smoothstep(0.45f, 0.05f, pathEdge[idx]);
+                    float centre = 1f + 0.07f * cw * cov;
+                    c = new Color(c.r * speck * rim * centre, c.g * speck * rim * centre,
+                        c.b * speck * rim * centre, c.a);
+                    // Wheel wear on the roads: two soft darker ruts either side of centre, at the
+                    // fraction of the half-width a pair of wheels actually sits.
+                    if (roadMask[idx])
                     {
-                        // The dirt scan's grain over the path colour, weighted by the ribbon's
-                        // coverage so the antialiased edge blends instead of haloes.
-                        Color ds = grassSheet.GetPixelBilinear(Frac(xf / 7f), (3f + Frac(yf / 7f)) / 9f);
-                        float gw = 1.4f * cov;
-                        c = new Color(
-                            Mathf.Max(0.15f, c.r * Mathf.Max(0.15f, 1f + (ds.r * 2f - 1f) * gw)),
-                            Mathf.Max(0.15f, c.g * Mathf.Max(0.15f, 1f + (ds.g * 2f - 1f) * gw)),
-                            Mathf.Max(0.15f, c.b * Mathf.Max(0.15f, 1f + (ds.b * 2f - 1f) * gw)),
-                            c.a);
-                        // Gravel speckle: a fine stable hash so the surface reads granular up close
-                        // instead of a flat wash.
-                        float sp = Mathf.Sin(i * 3.2233f + j * 7.19f) * 21377.7f;
-                        float speck = 1f + (sp - Mathf.Floor(sp) - 0.5f) * 0.20f * cov;
-                        // Edge wear: a darker, rougher rim a texel or two in from the edge, the way
-                        // a walked-on path frays.
-                        float ew = Smoothstep(0.70f, 1.0f, pathEdge[idx]);
-                        float rim = 1f - 0.16f * ew * cov;
-                        // Centre wear: the middle of a run polishes a shade lighter than its shoulders.
-                        float cw = Smoothstep(0.45f, 0.05f, pathEdge[idx]);
-                        float centre = 1f + 0.07f * cw * cov;
-                        c = new Color(c.r * speck * rim * centre, c.g * speck * rim * centre,
-                            c.b * speck * rim * centre, c.a);
-                        // Wheel wear on the roads: two soft darker ruts either side of centre, at the
-                        // fraction of the half-width a pair of wheels actually sits.
-                        if (roadMask[idx])
-                        {
-                            float band = Smoothstep(0.26f, 0.45f, pathEdge[idx]) * (1f - Smoothstep(0.55f, 0.72f, pathEdge[idx]));
-                            float rut = 1f - 0.09f * band * cov;
-                            c = new Color(c.r * rut, c.g * rut, c.b * rut, c.a);
-                        }
+                        float band = Smoothstep(0.26f, 0.45f, pathEdge[idx]) * (1f - Smoothstep(0.55f, 0.72f, pathEdge[idx]));
+                        float rut = 1f - 0.09f * band * cov;
+                        c = new Color(c.r * rut, c.g * rut, c.b * rut, c.a);
                     }
-                    if (fairMask[idx])
-                    {
-                        float lb = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
-                        float lm = (96f * 0.2126f + 109f * 0.7152f + 48f * 0.0722f) / 255f;
-                        float k = Mathf.Clamp(Mathf.Pow(lb / lm, 0.5f), 0.7f, 1.3f);
-                        c = Color.Lerp(new Color(96f / 255f * k, 109f / 255f * k, 48f / 255f * k), c, 0.45f);
-                        c *= 1f + 0.09f * Mathf.Sin((yf + xf * 0.2f) / 4.5f) - 0.045f;
-                    }
-                    px[idx] = c;
                 }
+                if (fairMask[idx])
+                {
+                    float lb = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+                    float lm = (96f * 0.2126f + 109f * 0.7152f + 48f * 0.0722f) / 255f;
+                    float k = Mathf.Clamp(Mathf.Pow(lb / lm, 0.5f), 0.7f, 1.3f);
+                    c = Color.Lerp(new Color(96f / 255f * k, 109f / 255f * k, 48f / 255f * k), c, 0.45f);
+                    c *= 1f + 0.09f * Mathf.Sin((yf + xf * 0.2f) / 4.5f) - 0.045f;
+                }
+                px[idx] = c;
             }
         }
 
@@ -2060,10 +2195,13 @@ public static class ThunderHollowBuilder
                 if (normalSheet != null)
                 {
                     // Grass tile everywhere, dirt tile on the paths, blended across the ribbon's
-                    // antialiased edge so the bump does not step at the border.
+                    // antialiased edge so the bump does not step at the border. Unity uploads the
+                    // sheet bottom-up, so the grass layer (top of the stack) sits at v 8/9..1 and
+                    // the dirt layer (fourth from the top) at v 5/9..6/9 - the old v/9 and (3+v)/9
+                    // sampled the sand and wood-chips bumps instead.
                     float mix = Smoothstep(0.25f, 0.75f, pathCov[j * T + i]);
-                    Color nG = normalSheet.GetPixelBilinear(Frac(xf / 5f), Frac(yf / 5f) / 9f);
-                    Color nD = normalSheet.GetPixelBilinear(Frac(xf / 7f), Frac(yf / 7f) / 9f);
+                    Color nG = normalSheet.GetPixelBilinear(Frac(xf / 5f), (8f + Frac(yf / 5f)) / 9f);
+                    Color nD = normalSheet.GetPixelBilinear(Frac(xf / 7f), (5f + Frac(yf / 7f)) / 9f);
                     Color n = Color.Lerp(nG, nD, mix);
                     npx[j * T + i] = new Color(n.r * 2f - 1f, n.g * 2f - 1f, n.b * 2f - 1f, 1f) * 0.5f + new Color(0.5f, 0.5f, 0.5f, 0f);
                 }
