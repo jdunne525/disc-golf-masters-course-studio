@@ -174,7 +174,60 @@ try {
     Assert-True (Test-Path -LiteralPath (Join-Path $installedMapRoot 'scene.bundle') -PathType Leaf) 'Imported install did not add its scene bundle.'
     Assert-True (Test-Path -LiteralPath (Join-Path $installedMapRoot 'dependencies\shared.bundle') -PathType Leaf) 'Imported install did not add its dependency bundle.'
 
-    Write-Output 'Course mod package checks passed: layout ZIP, card inclusion, checksum, fresh install, collision refusal, overwrite, tamper rejection, imported-map permission gate, shared-asset overwrite refusal, and scene/dependency installation.'
+    # Multi-layout map file (plans/glideline-any-course-import.md): one package carrying two
+    # course records with map-file provenance, installed together over one shared library.
+    $layoutBluePath = Join-Path $coursesRoot 'layout-smoke-blue.json'
+    $layoutBlue = [ordered]@{
+        schemaVersion = 2
+        id = 'layout-smoke-blue'
+        name = 'Course Package Layout Smoke Test (Blue)'
+        baseCourse = 'CanonPark'
+        holes = @(@{ par = 3; lengthMeters = 82 })
+    }
+    Write-CourseJson $layoutBluePath $layoutBlue
+    $multiPackage = Join-Path $outputRoot 'layout-smoke-multi.zip'
+    & $creator -CoursePath $layoutPath -PluginDirectory $pluginRoot -OutputPath $multiPackage -PackageVersion '1.0.0' -Author 'Fixture Author' -AdditionalCoursePaths @($layoutBluePath) -SourceStudioDocument 'Synthetic Hollow (Studio 1)' -AssetStoreVersion 'studio-test-1'
+    $multiExtract = Join-Path $testRoot 'ExtractedMulti'
+    Expand-Archive -LiteralPath $multiPackage -DestinationPath $multiExtract
+    $multiManifest = Get-Content -LiteralPath (Join-Path $multiExtract 'manifest.json') -Raw | ConvertFrom-Json
+    Assert-True ([int]$multiManifest.mapFileFormat -eq 1) 'Multi-course package did not record mapFileFormat 1.'
+    Assert-True (@($multiManifest.courseIds).Count -eq 2 -and $multiManifest.sourceStudioDocument -eq 'Synthetic Hollow (Studio 1)' -and $multiManifest.assetStoreVersion -eq 'studio-test-1') 'Multi-course manifest lost its course IDs or provenance.'
+    Assert-True (@($multiManifest.files | Where-Object { $_.path -like 'Courses/*.json' }).Count -eq 2) 'Multi-course package did not include both course JSONs.'
+
+    $multiGame = Join-Path $testRoot 'MultiGame'
+    New-TestGameRoot $multiGame
+    & (Join-Path $multiExtract 'Install-CourseModPackage.ps1') -GameRoot $multiGame
+    $multiCourses = Join-Path $multiGame 'BepInEx\plugins\CustomCourseLoader\Courses'
+    Assert-True (Test-Path -LiteralPath (Join-Path $multiCourses 'layout-smoke.json') -PathType Leaf) 'Multi-layout install did not add the primary course.'
+    Assert-True (Test-Path -LiteralPath (Join-Path $multiCourses 'layout-smoke-blue.json') -PathType Leaf) 'Multi-layout install did not add the second layout course.'
+
+    # A package whose course ID belongs to a different installed course is refused (same-name
+    # different-content is an error, not a merge - the plan's collision rule).
+    $conflictGame = Join-Path $testRoot 'ConflictGame'
+    New-TestGameRoot $conflictGame
+    $conflictCourses = Join-Path $conflictGame 'BepInEx\plugins\CustomCourseLoader\Courses'
+    New-Item -ItemType Directory -Force -Path $conflictCourses | Out-Null
+    $conflictCourse = [ordered]@{ schemaVersion = 2; id = 'layout-smoke'; name = 'Someone Else’s Layout'; baseCourse = 'CanonPark'; holes = @(@{ par = 3; lengthMeters = 70 }) }
+    Write-CourseJson (Join-Path $conflictCourses 'someone-elses-layout.json') $conflictCourse
+    Assert-ExpectedFailure {
+        & (Join-Path $multiExtract 'Install-CourseModPackage.ps1') -GameRoot $conflictGame
+    } 'already used by'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $conflictCourses 'layout-smoke-blue.json'))) 'Collision refusal partially installed the map file.'
+
+    # An unknown map-file format version is refused with a readable message.
+    $futureExtract = Join-Path $testRoot 'FutureFormat'
+    Expand-Archive -LiteralPath $multiPackage -DestinationPath $futureExtract
+    $futureManifestPath = Join-Path $futureExtract 'manifest.json'
+    $futureManifest = Get-Content -LiteralPath $futureManifestPath -Raw | ConvertFrom-Json
+    $futureManifest.mapFileFormat = 2
+    [IO.File]::WriteAllText($futureManifestPath, ($futureManifest | ConvertTo-Json -Depth 20), [Text.UTF8Encoding]::new($false))
+    $futureGame = Join-Path $testRoot 'FutureGame'
+    New-TestGameRoot $futureGame
+    Assert-ExpectedFailure {
+        & (Join-Path $futureExtract 'Install-CourseModPackage.ps1') -GameRoot $futureGame
+    } 'Unsupported map file format version 2'
+
+    Write-Output 'Course mod package checks passed: layout ZIP, card inclusion, checksum, fresh install, collision refusal, overwrite, tamper rejection, imported-map permission gate, shared-asset overwrite refusal, scene/dependency installation, and multi-layout map files with provenance.'
 }
 finally {
     $fullTarget = [IO.Path]::GetFullPath($testRoot)

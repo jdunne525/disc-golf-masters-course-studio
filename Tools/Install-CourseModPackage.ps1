@@ -63,6 +63,9 @@ if (@(Get-Process -Name 'Disc Golf Masters' -ErrorAction SilentlyContinue).Count
 try { $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json }
 catch { throw "Could not read course package manifest: $($_.Exception.Message)" }
 if ($manifest.schemaVersion -ne 1 -or $manifest.packageType -cne 'DiscGolfMastersCourse') { throw 'Unsupported course package manifest.' }
+if ($null -ne $manifest.mapFileFormat -and [int]$manifest.mapFileFormat -ne 1) {
+    throw "Unsupported map file format version $($manifest.mapFileFormat); this Course Studio install reads map file format 1."
+}
 if ($manifest.id -isnot [string] -or $manifest.id -notmatch '^[A-Za-z0-9_-]{1,48}$') { throw 'Course package ID is invalid.' }
 if ($manifest.version -isnot [string] -or $manifest.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Course package version is invalid.' }
 if ($manifest.files -isnot [array] -or $manifest.files.Count -lt 1) { throw 'Course package contains no payload files.' }
@@ -92,8 +95,17 @@ foreach ($item in $manifest.files) {
     $manifestFiles.Add($relative, [string]$item.sha256)
 }
 $courseJsonPaths = @($manifestFiles.Keys | Where-Object { $_.StartsWith('Courses/', [StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetExtension($_) -ieq '.json' })
-if ($courseJsonPaths.Count -ne 1) { throw 'A course package must include exactly one course JSON file.' }
-if ([IO.Path]::GetFileNameWithoutExtension($courseJsonPaths[0]) -ine $manifest.id) { throw 'The course JSON file name must match the package ID.' }
+if ($courseJsonPaths.Count -lt 1) { throw 'A course package must include at least one course JSON file.' }
+if ($null -eq $manifest.mapFileFormat -and $courseJsonPaths.Count -ne 1) {
+    throw 'A classic course package must include exactly one course JSON file; multi-course map files set mapFileFormat.'
+}
+$packageCourseIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($courseJsonPath in $courseJsonPaths) {
+    if (-not $packageCourseIds.Add([IO.Path]::GetFileNameWithoutExtension($courseJsonPath))) {
+        throw "Duplicate course ID in the package: $courseJsonPath."
+    }
+}
+if (-not $packageCourseIds.Contains([string]$manifest.id)) { throw 'The package ID does not name one of its course JSON files.' }
 if ([bool]$manifest.importedMap -ne (@($manifestFiles.Keys | Where-Object { $_.StartsWith('Maps/', [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0)) {
     throw 'The manifest imported-map flag does not match its bundle files.'
 }
@@ -122,45 +134,60 @@ try {
         Copy-Item -LiteralPath $source -Destination $staged
     }
 
-    $coursePath = Join-Path $stagedPluginRoot ($courseJsonPaths[0].Replace('/', [IO.Path]::DirectorySeparatorChar))
-    $course = Get-Content -LiteralPath $coursePath -Raw | ConvertFrom-Json
-    if ($course.id -isnot [string] -or $course.id -ine $manifest.id) { throw 'Course JSON ID does not match the package manifest.' }
-    if ($course.name -isnot [string] -or $course.name -cne [string]$manifest.name) { throw 'Course JSON name does not match the package manifest.' }
-    if ($course.holes -isnot [array] -or $course.holes.Count -lt 1 -or $course.holes.Count -gt 18) { throw 'Course JSON must have between 1 and 18 holes.' }
+    $stagedCourses = @()
+    foreach ($courseJsonPath in $courseJsonPaths) {
+        $coursePath = Join-Path $stagedPluginRoot ($courseJsonPath.Replace('/', [IO.Path]::DirectorySeparatorChar))
+        try { $course = Get-Content -LiteralPath $coursePath -Raw | ConvertFrom-Json }
+        catch { throw "Could not parse packaged course JSON $courseJsonPath : $($_.Exception.Message)" }
+        if ($course.id -isnot [string] -or $course.id -ine [IO.Path]::GetFileNameWithoutExtension($courseJsonPath)) {
+            throw "Course JSON ID does not match its package file name: $courseJsonPath"
+        }
+        if ($course.id -ieq [string]$manifest.id) {
+            if ($course.name -isnot [string] -or $course.name -cne [string]$manifest.name) { throw 'Course JSON name does not match the package manifest.' }
+        }
+        if ($course.holes -isnot [array] -or $course.holes.Count -lt 1 -or $course.holes.Count -gt 18) {
+            throw "Course JSON '$($course.id)' must have between 1 and 18 holes."
+        }
+        $stagedCourses += [pscustomobject]@{ Relative = $courseJsonPath; Course = $course }
+    }
 
     $listedPaths = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($relative in $manifestFiles.Keys) { [void]$listedPaths.Add($relative) }
-    $imageNames = @($course.courseCardImage, $course.mapPreviewImage) + @($course.holes | ForEach-Object { $_.cardImage })
+    $imageNames = @()
+    foreach ($stagedCourse in $stagedCourses) {
+        $imageNames += @($stagedCourse.Course.courseCardImage, $stagedCourse.Course.mapPreviewImage) + @($stagedCourse.Course.holes | ForEach-Object { $_.cardImage })
+    }
     foreach ($imageName in ($imageNames | Where-Object { $_ -is [string] -and -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)) {
         if ([IO.Path]::GetFileName([string]$imageName) -cne [string]$imageName -or -not $listedPaths.Contains('Courses/' + [string]$imageName)) {
             throw "Course image is missing or unsafe in this package: $imageName"
         }
     }
-    if ($course.mapScene) {
-        $bundleRefs = @($course.mapScene.bundlePath) + @($course.mapScene.dependencyBundlePaths)
-        foreach ($bundlePath in ($bundleRefs | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Sort-Object -Unique)) {
-            $relative = ([string]$bundlePath).Replace('\', '/')
-            if (-not $listedPaths.Contains($relative)) { throw "Imported scene dependency is missing from the package: $relative" }
-            $bundlePathOnDisk = Join-Path $stagedPluginRoot ($relative.Replace('/', [IO.Path]::DirectorySeparatorChar))
-            $stream = [IO.File]::OpenRead($bundlePathOnDisk)
-            try {
-                $header = New-Object byte[] 7
-                if ($stream.Read($header, 0, 7) -ne 7 -or [Text.Encoding]::ASCII.GetString($header) -ne 'UnityFS') {
-                    throw "Imported dependency does not have a UnityFS header: $relative"
-                }
+    $bundleRefs = @()
+    foreach ($stagedCourse in $stagedCourses) {
+        if ($stagedCourse.Course.mapScene) { $bundleRefs += @($stagedCourse.Course.mapScene.bundlePath) + @($stagedCourse.Course.mapScene.dependencyBundlePaths) }
+    }
+    foreach ($bundlePath in ($bundleRefs | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Sort-Object -Unique)) {
+        $relative = ([string]$bundlePath).Replace('\', '/')
+        if (-not $listedPaths.Contains($relative)) { throw "Imported scene dependency is missing from the package: $relative" }
+        $bundlePathOnDisk = Join-Path $stagedPluginRoot ($relative.Replace('/', [IO.Path]::DirectorySeparatorChar))
+        $stream = [IO.File]::OpenRead($bundlePathOnDisk)
+        try {
+            $header = New-Object byte[] 7
+            if ($stream.Read($header, 0, 7) -ne 7 -or [Text.Encoding]::ASCII.GetString($header) -ne 'UnityFS') {
+                throw "Imported dependency does not have a UnityFS header: $relative"
             }
-            finally { $stream.Dispose() }
         }
+        finally { $stream.Dispose() }
     }
 
     $existingCourseFiles = Get-ChildItem -LiteralPath (Join-Path $contentRoot 'Courses') -Filter '*.json' -File -ErrorAction SilentlyContinue
     $otherCourseReferences = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($existingCourseFile in $existingCourseFiles) {
-        if ([string]::Equals($existingCourseFile.Name, [IO.Path]::GetFileName($courseJsonPaths[0]), [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($packageCourseIds.Contains([IO.Path]::GetFileNameWithoutExtension($existingCourseFile.Name))) { continue }
         try { $existingCourse = Get-Content -LiteralPath $existingCourseFile.FullName -Raw | ConvertFrom-Json }
         catch { throw "Could not check existing course IDs because '$($existingCourseFile.Name)' is malformed." }
-        if ($existingCourse.id -is [string] -and [string]::Equals($existingCourse.id, $manifest.id, [StringComparison]::OrdinalIgnoreCase)) {
-            throw "Course ID '$($manifest.id)' is already used by '$($existingCourseFile.Name)'. Rename one course before installing."
+        if ($existingCourse.id -is [string] -and $packageCourseIds.Contains([string]$existingCourse.id)) {
+            throw "Course ID '$($existingCourse.id)' is already used by '$($existingCourseFile.Name)'. Rename one course before installing."
         }
         foreach ($imageName in @($existingCourse.courseCardImage, $existingCourse.mapPreviewImage) + @($existingCourse.holes | ForEach-Object { if ($_) { $_.cardImage } })) {
             if ($imageName -is [string] -and [IO.Path]::GetFileName($imageName) -ceq $imageName) {
@@ -218,6 +245,7 @@ try {
         Copy-Item -LiteralPath $targetInfo.Staged -Destination $targetInfo.Target -Force
     }
     Write-Host "Installed '$($manifest.name)' ($($manifest.id) $($manifest.version)) into $contentRoot."
+    if ($stagedCourses.Count -gt 1) { Write-Host "Layouts installed: $(@($stagedCourses | ForEach-Object { $_.Course.id }) -join ', ')." }
     Write-Host "Required Course Studio version: $($manifest.minimumCourseStudioVersion). Imported map files included: $($manifest.importedMap)."
 }
 catch {

@@ -7,6 +7,14 @@ param(
     [string]$Author = '',
     [switch]$IncludeImportedAssets,
     [string]$AssetPermissionReference,
+    # Extra loader-format course JSONs from the same Courses folder - the additional Studio
+    # layouts of one map file. They share the package's map bundles and install together with
+    # -CoursePath as a multi-layout map file (manifest mapFileFormat 1).
+    [string[]]$AdditionalCoursePaths = @(),
+    # Map-file provenance (plans/glideline-any-course-import.md): recorded for attribution and
+    # rebuilds, never loaded by the game.
+    [string]$SourceStudioDocument = '',
+    [string]$AssetStoreVersion = '',
     [switch]$Force
 )
 
@@ -18,23 +26,44 @@ $hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScript
 if ($hashShim) { . $hashShim }
 $pluginRoot = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $PluginDirectory).Path).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
 $coursesRoot = [IO.Path]::GetFullPath((Join-Path $pluginRoot 'Courses')).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
-$courseFullPath = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $CoursePath).Path)
 $coursesPrefix = $coursesRoot + [IO.Path]::DirectorySeparatorChar
-if (-not $courseFullPath.StartsWith($coursesPrefix, [StringComparison]::OrdinalIgnoreCase) -or
-    [IO.Path]::GetExtension($courseFullPath) -ine '.json') {
-    throw 'CoursePath must be a JSON file directly inside the selected plugin Courses folder.'
-}
-if ((Get-Item -LiteralPath $courseFullPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-    throw 'Refusing to package a linked course JSON.'
+
+function Resolve-CourseJsonPath([string]$Path) {
+    $full = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $Path).Path)
+    if (-not $full.StartsWith($coursesPrefix, [StringComparison]::OrdinalIgnoreCase) -or
+        [IO.Path]::GetExtension($full) -ine '.json') {
+        throw 'Course paths must be JSON files directly inside the selected plugin Courses folder.'
+    }
+    if ((Get-Item -LiteralPath $full -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Refusing to package a linked course JSON.'
+    }
+    return $full
 }
 
+$courseFullPath = Resolve-CourseJsonPath $CoursePath
 try { $course = Get-Content -LiteralPath $courseFullPath -Raw | ConvertFrom-Json }
 catch { throw "Could not parse course JSON: $($_.Exception.Message)" }
 if ($course.id -isnot [string] -or $course.id -notmatch '^[A-Za-z0-9_-]{1,48}$') { throw 'Course ID must contain 1-48 ASCII letters, digits, underscores, or hyphens.' }
 if ($course.name -isnot [string] -or [string]::IsNullOrWhiteSpace($course.name)) { throw 'Course name is missing.' }
 if ($course.holes -isnot [array] -or $course.holes.Count -lt 1 -or $course.holes.Count -gt 18) { throw 'Course must contain between 1 and 18 holes.' }
 
-$imported = $null -ne $course.mapScene
+# The additional Studio layouts of one map file: same validation, unique IDs, each installed as
+# Courses/<its own id>.json next to the primary course.
+$courseEntries = @([pscustomobject]@{ Path = $courseFullPath; Course = $course })
+$seenIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+[void]$seenIds.Add([string]$course.id)
+foreach ($additionalPath in @($AdditionalCoursePaths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })) {
+    $full = Resolve-CourseJsonPath $additionalPath
+    try { $extra = Get-Content -LiteralPath $full -Raw | ConvertFrom-Json }
+    catch { throw "Could not parse course JSON: $($_.Exception.Message)" }
+    if ($extra.id -isnot [string] -or $extra.id -notmatch '^[A-Za-z0-9_-]{1,48}$') { throw 'Additional course ID must contain 1-48 ASCII letters, digits, underscores, or hyphens.' }
+    if ($extra.name -isnot [string] -or [string]::IsNullOrWhiteSpace($extra.name)) { throw "Additional course '$($extra.id)' has no name." }
+    if ($extra.holes -isnot [array] -or $extra.holes.Count -lt 1 -or $extra.holes.Count -gt 18) { throw "Additional course '$($extra.id)' must contain between 1 and 18 holes." }
+    if (-not $seenIds.Add($extra.id)) { throw "Duplicate course ID in the package: $($extra.id)." }
+    $courseEntries += [pscustomobject]@{ Path = $full; Course = $extra }
+}
+
+$imported = @($courseEntries | Where-Object { $null -ne $_.Course.mapScene }).Count -gt 0
 if ($imported -and -not $IncludeImportedAssets) {
     throw 'This course references an imported map. Pass -IncludeImportedAssets and a permission source in -AssetPermissionReference only if you are allowed to redistribute those bundles.'
 }
@@ -70,14 +99,18 @@ function Add-PackageFile([string]$RelativePath, [string]$SourcePath) {
     }
     if (-not $files.ContainsKey($normalized)) { $files.Add($normalized, $fullSource) }
 }
-
-Add-PackageFile ("Courses/" + [string]$course.id + '.json') $courseFullPath
-$imageNames = [System.Collections.Generic.List[string]]::new()
-foreach ($candidate in @($course.courseCardImage, $course.mapPreviewImage)) {
-    if ($candidate -is [string] -and -not [string]::IsNullOrWhiteSpace($candidate)) { $imageNames.Add($candidate) }
+foreach ($entry in $courseEntries) {
+    Add-PackageFile ("Courses/" + [string]$entry.Course.id + '.json') $entry.Path
 }
-foreach ($hole in $course.holes) {
-    if ($null -ne $hole -and $hole.cardImage -is [string] -and -not [string]::IsNullOrWhiteSpace($hole.cardImage)) { $imageNames.Add($hole.cardImage) }
+
+$imageNames = [System.Collections.Generic.List[string]]::new()
+foreach ($entry in $courseEntries) {
+    foreach ($candidate in @($entry.Course.courseCardImage, $entry.Course.mapPreviewImage)) {
+        if ($candidate -is [string] -and -not [string]::IsNullOrWhiteSpace($candidate)) { $imageNames.Add($candidate) }
+    }
+    foreach ($hole in @($entry.Course.holes)) {
+        if ($null -ne $hole -and $hole.cardImage -is [string] -and -not [string]::IsNullOrWhiteSpace($hole.cardImage)) { $imageNames.Add($hole.cardImage) }
+    }
 }
 foreach ($imageName in ($imageNames | Sort-Object -Unique)) {
     if ([IO.Path]::GetFileName($imageName) -cne $imageName -or [IO.Path]::GetExtension($imageName) -ine '.png') {
@@ -89,12 +122,19 @@ foreach ($imageName in ($imageNames | Sort-Object -Unique)) {
 }
 
 if ($imported) {
-    $scene = $course.mapScene
-    $bundlePaths = @($scene.bundlePath) + @($scene.dependencyBundlePaths)
-    if ([string]::IsNullOrWhiteSpace([string]$scene.scenePath) -or
-        [IO.Path]::IsPathRooted([string]$scene.scenePath) -or
-        -not ([string]$scene.scenePath).Replace('\', '/').EndsWith('.unity', [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Imported map scenePath must be a relative .unity asset path.'
+    $bundlePaths = @()
+    foreach ($entry in $courseEntries) {
+        if ($null -eq $entry.Course.mapScene) { continue }
+        $bundlePaths += @($entry.Course.mapScene.bundlePath) + @($entry.Course.mapScene.dependencyBundlePaths)
+    }
+    foreach ($entry in $courseEntries) {
+        $scene = $entry.Course.mapScene
+        if ($null -eq $scene) { continue }
+        if ([string]::IsNullOrWhiteSpace([string]$scene.scenePath) -or
+            [IO.Path]::IsPathRooted([string]$scene.scenePath) -or
+            -not ([string]$scene.scenePath).Replace('\', '/').EndsWith('.unity', [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Imported map scenePath must be a relative .unity asset path.'
+        }
     }
     foreach ($bundlePath in ($bundlePaths | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Sort-Object -Unique)) {
         $relative = ([string]$bundlePath).Replace('\', '/')
@@ -123,11 +163,15 @@ if ($imported) {
         finally { $bundleStream.Dispose() }
         Add-PackageFile $relative $bundleFile
     }
-    if (-not $scene.bundlePath -or $bundlePaths.Count -lt 1) { throw 'Imported course does not declare its scene bundle.' }
+    if ($bundlePaths.Count -lt 1 -or @($bundlePaths | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count -lt 1) {
+        throw 'Imported course does not declare its scene bundle.'
+    }
 }
 
 $validator = Join-Path $PSScriptRoot 'ValidateCoursePackage.ps1'
-& $validator -CoursePath $courseFullPath -PluginDirectory $pluginRoot
+foreach ($entry in $courseEntries) {
+    & $validator -CoursePath $entry.Path -PluginDirectory $pluginRoot
+}
 
 $outputFull = [IO.Path]::GetFullPath($OutputPath)
 $outputDirectory = Split-Path -Parent $outputFull
@@ -168,6 +212,15 @@ try {
         assetPermissionReference = if ($imported) { $AssetPermissionReference.Trim() } else { '' }
         files = $manifestFiles.ToArray()
     }
+    if ($courseEntries.Count -gt 1 -or -not [string]::IsNullOrWhiteSpace($SourceStudioDocument) -or -not [string]::IsNullOrWhiteSpace($AssetStoreVersion)) {
+        # Map-file format (plans/glideline-any-course-import.md): the manifest stays schemaVersion 1
+        # so old runtimes keep their checks; mapFileFormat marks the multi-course/provenance
+        # extensions and an old runtime that meets an unknown value refuses the file.
+        $manifest.mapFileFormat = 1
+        $manifest.courseIds = @($courseEntries | ForEach-Object { [string]$_.Course.id })
+        if (-not [string]::IsNullOrWhiteSpace($SourceStudioDocument)) { $manifest.sourceStudioDocument = $SourceStudioDocument.Trim() }
+        if (-not [string]::IsNullOrWhiteSpace($AssetStoreVersion)) { $manifest.assetStoreVersion = $AssetStoreVersion.Trim() }
+    }
     [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
     Copy-Item -LiteralPath $installerSource -Destination (Join-Path $temporaryRoot 'Install-CourseModPackage.ps1')
     $readme = @"
@@ -204,7 +257,7 @@ Imported map bundles are included only when the package author has recorded a re
     Copy-Item -LiteralPath $stagedSidecar -Destination ($outputFull + '.sha256') -Force
     Write-Host "Created course mod package: $outputFull"
     Write-Host "SHA-256: $hash"
-    Write-Host "Files: $($manifestFiles.Count); imported map assets included: $imported"
+    Write-Host "Files: $($manifestFiles.Count); courses: $($courseEntries.Count); imported map assets included: $imported"
 }
 finally {
     $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
