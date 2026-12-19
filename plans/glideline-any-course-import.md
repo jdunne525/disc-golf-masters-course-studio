@@ -85,6 +85,16 @@ Properties:
   instead of half-loading it.
 - **Provenance, not dependencies.** `assetStoreVersion` and `sourceStudioDocument` are recorded for
   attribution and rebuilds (AGPL bookkeeping, `docs/PORTING_GUIDE.md`), never loaded by the game.
+- **Self-contained, not a shared model file.** Measured: Thunder Hollow's `scene.bundle` is ~90 MB,
+  while the *entire* GlideLine `public/` tree is 24 MB and only ~9 MB of it (ground/building/sky
+  scans, sign graphics, ez models, tree atlases) ever enters a bundle. A map's size is dominated by
+  per-course content — grown tree meshes (1 122 for Thunder Hollow), baked terrain, per-course
+  geometry — and the tree protos are course-specific anyway (grown from the document's own seeds).
+  A shared "common models" bundle would therefore save only a few MB of texture duplication per
+  extra map, while adding a second download, install ordering, and a version-coupling failure mode
+  (a map built against store v3 misbehaving on store v2). The format already has
+  `mapScene.dependencyBundlePaths` for genuinely shared large content, so the option stays open if a
+  future shared payload ever earns it — but today the map file ships whole.
 - **Licensing gate stays.** Packaging an imported map already requires
   `-IncludeImportedAssets -AssetPermissionReference <source>`; the map file inherits that rule —
   a creator publishing a GlideLine-derived map records the Studio source, and the release/package
@@ -256,6 +266,10 @@ invalidating every installed map, and building several courses from one Studio g
 - **Map file = the existing course package, extended** (manifest provenance + format version)
   rather than a new container: the installer, library pointer and validation rules already work and
   are already tested.
+- **Map files are self-contained; the shared model store lives on the creator side only.** The
+  shared payload is ~9 MB of textures against a ~90 MB bundle dominated by per-course geometry, so
+  sharing buys little per map and costs version coupling; the asset store exists to make *building*
+  cheap, not to make *downloads* smaller.
 - **Separate installers**: runtime stays light and Unity-free (the runtime never needed Unity —
   verified: the loader consumes prebuilt bundles through the game's engine); the creator artifact
   carries the heavy, optional build dependency so players never see it.
