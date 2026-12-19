@@ -218,7 +218,7 @@ for (const layout of selected) {
     const course = buildCourse(layout);
     const file = path.join(outDir, `${course.id}.json`);
     fs.writeFileSync(file, JSON.stringify(course, null, 2) + '\n');
-    emitted.push({ id: course.id, name: course.name, layout: layout.id, file, holes: course.holes.length });
+    emitted.push({ courseId: course.id, name: course.name, layoutId: layout.id, file: path.basename(file), holes: course.holes.length });
     console.log(`${course.id}.json: ${course.holes.length} holes, layout ${layout.name || layout.id} (tee ${layout.tee}, pin ${layout.pin})`);
 }
 
@@ -228,6 +228,7 @@ const provenance = Object.assign({
     holeOrder: holesNumbered ? 'document-number' : 'document-order',
     layouts: selected.map((l) => ({ id: l.id, name: l.name || '', tee: l.tee, pin: l.pin })),
     activeLayout: doc.activeLayout || '',
+    files: emitted,
 }, (() => { try { return JSON.parse(argValue('--provenance') || '{}'); } catch (e) { console.error('--provenance is not valid JSON'); process.exit(2); } })());
 fs.writeFileSync(path.join(outDir, 'provenance.json'), JSON.stringify(provenance, null, 2) + '\n');
 

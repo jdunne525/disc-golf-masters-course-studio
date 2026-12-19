@@ -26,6 +26,9 @@ const storeRoot = path.resolve((storeIdx >= 0 && argv[storeIdx + 1]) || process.
 const studio = path.resolve(positional[0] || 'G:/work/git/GlideLine');
 const assets = path.resolve(positional[1] || path.join(repo, '_sandbox/thunder-unity/Assets'));
 const doc = positional[2] || path.join(repo, 'maps/thunder-hollow.dgcourse (1).json');
+// Optional 4th positional: the course id gen-unity-data records in course-build.json (the
+// builder's GameObject prefix and owned Assets/ folder); Thunder Hollow re-imports pass ThunderHollow.
+const courseId = positional[3] || null;
 const crypto = require('crypto');
 
 // public/ subfolder or file -> destination name under Assets/Data. Null keeps Studio's own name.
@@ -113,6 +116,8 @@ for (const [folder, dst] of [['rocks', 'Data/rocks'], ['ez', 'Data/ez']]) {
     }
 }
 
-const gen = spawnSync(process.execPath, [path.join(repo, 'Tools/UnitySceneBuild/gen-unity-data.cjs'), doc, path.join(assets, 'Data')], { stdio: 'inherit' });
+const genArgs = [path.join(repo, 'Tools/UnitySceneBuild/gen-unity-data.cjs'), doc, path.join(assets, 'Data')];
+if (courseId) genArgs.push('--course-id', courseId);
+const gen = spawnSync(process.execPath, genArgs, { stdio: 'inherit' });
 if (gen.status !== 0) process.exit(gen.status || 1);
 console.log(`import: ${copied} Studio files copied, ${missing} missing; data regenerated into ${path.join(assets, 'Data')}`);

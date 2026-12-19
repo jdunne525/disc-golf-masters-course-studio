@@ -83,16 +83,21 @@ const items = doc.items || [];
 const teeOf = (holeId) => items.find((i) => i.type === 'tee' && i.holeId === holeId && i.level === layout.tee);
 const basketOf = (holeId) => items.find((i) => i.type === 'basket' && i.holeId === holeId && i.position === layout.pin);
 
+// A layout course covers only the holes this layout actually places pads and pins for (Dellwood's
+// Blue layout carries one pad); those unpaired holes are reported, not failures.
+const pairedHoles = holes.filter((h) => teeOf(h.id) && basketOf(h.id));
+const unpairedHoles = holes.length - pairedHoles.length;
+
 const installed = course.holes || [];
 let failures = 0;
 const note = (msg) => { console.log(`FAIL ${msg}`); failures++; };
 
-console.log(`document: ${doc.name} layout=${layout.id} tee=${layout.tee} pin=${layout.pin} holes=${holes.length}${holesNumberedNote(docHoles)}`);
+console.log(`document: ${doc.name} layout=${layout.id} tee=${layout.tee} pin=${layout.pin} holes=${pairedHoles.length}${unpairedHoles ? ` of ${holes.length} (${unpairedHoles} without a ${layout.tee}/${layout.pin} pair)` : ''}${holesNumberedNote(docHoles)}`);
 function holesNumberedNote(list) { return list.every((h) => Number.isFinite(h.number)) ? '' : ' (holes numbered by document order)'; }
 console.log(`package:  ${course.name || coursePath} holes=${installed.length} id=${course.id || '?'}`);
 
-if (installed.length !== holes.length)
-  note(`hole count: document ${holes.length}, package ${installed.length}`);
+if (installed.length !== pairedHoles.length)
+  note(`hole count: document ${pairedHoles.length} paired, package ${installed.length}`);
 
 // World bounds vs the plan canvas, in metres.
 if (course.mapWorldBounds) {
@@ -103,7 +108,7 @@ if (course.mapWorldBounds) {
   else console.log(`bounds ok: ${w.toFixed(2)} x ${l.toFixed(2)} m`);
 }
 
-holes.forEach((hole, index) => {
+pairedHoles.forEach((hole, index) => {
   const got = installed[index];
   if (!got) { note(`hole ${hole.number}: missing from package`); return; }
   const tee = teeOf(hole.id);
