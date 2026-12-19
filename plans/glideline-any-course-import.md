@@ -65,7 +65,8 @@ and the library pointer logic already work:
                               assetStoreVersion (creator build metadata; provenance only)
   Install-CourseModPackage.ps1
   Payload/
-    Courses/<id>.json          loader-format course definition (schemaVersion 2)
+    Courses/<id>.json          loader-format course definition (schemaVersion 2);
+                               one per Studio layout when the document carries several
     Courses/<id>-card.png      card image
     Maps/<id>-map/scene.bundle
     Maps/<id>-map/trees-manifest.json
@@ -212,8 +213,20 @@ invalidating every installed map, and building several courses from one Studio g
 4. **Tree fidelity** — per-item `leaf`/`variant` where the export harness honours them; decide
    whether `lidar.trees` should seed placed trees when a course places few (investigate what online
    Studio renders in 3D first).
-5. **Multi-layout** — first cut: import `activeLayout` only; a layout picker in the creator tool
-   later (one loader course per Studio layout is the extension).
+5. **Multi-layout — settled design.** Studio layouts are first-class: a layout is
+   `{name, tee: TeeLevel, pin: PinPosition}` (six tee levels, pins A–D), Studio auto-generates one
+   per placed tee level, and Dellwood ships three (Blue/White/Red) with all 25 tee pads and 27
+   baskets in the document. The per-layout difference in the scene is only the tee furniture (pads
+   and signs at that level's pads); terrain, trees, scenery and fairways are identical, and basket
+   placement is runtime data (`mapTeePosition`/`mapBasketPosition` in the course JSON). So a map
+   file carries **all of the document's layouts as multiple course records over one shared map
+   folder**: the builder emits one scene per layout's tee furniture into a single bundle
+   (`scene-<layout>` asset paths — `mapScene.scenePath` selects the scene inside the bundle), the
+   package holds one course JSON per Studio layout (`<course>-<blue>`, `<course>-<white>`, …, each
+   with its own tee/basket positions and a shared `trees-manifest.json`), and the player sees one
+   selector card per layout, like Studio's own layout list. If multi-scene-per-bundle proves flaky
+   in the runtime, the fallback is one map folder per layout inside the same ZIP (still one
+   download, no runtime change), and the last resort stays activeLayout-only.
 
 ### Phase 5 — Creator toolchain front end + creator installer
 
@@ -267,9 +280,10 @@ invalidating every installed map, and building several courses from one Studio g
    course (`baseCourse`), so every generated course must name one. Default: the creator tool offers
    a dropdown of the game's original courses (MinokaSprings, CanonPark, …) and records the choice in
    the map-file manifest; no silent global default.
-2. **Mirror axis per course.** Default: the creator tool tries `x` (Thunder Hollow's axis), runs
-   `VerifyWorldMapping`, and shows the person a one-glance top-down render of hole 1 against the
-   Studio document to confirm before packaging. Chirality is a visual call; never inherit silently.
+2. ~~Mirror axis per course.~~ **Settled:** GlideLine exports are chirality-consistent, so every
+   course mirrors about **x** by default — Thunder Hollow's approach. No user-facing switch. The
+   per-course `mirrorAxis` config key stays in the builder for safety, and `VerifyWorldMapping`
+   still runs as an automated check, but nothing asks the person.
 3. **Course card image.** Default: derive the card from the document's embedded background photo
    (every document carries one); the existing editor card flow stays available for replacement.
 4. **Course id / name collisions in a library.** Default: refuse to overwrite an installed map with
@@ -308,6 +322,10 @@ investigation item inside Phase 4, decided from what online Studio actually rend
   Studio updates cheap.
 - **Studio's repo is the only model source** — no hand-authored stand-ins; fidelity and attribution
   both come from vendoring `public/` verbatim.
-- **`activeLayout` only** for the first multi-layout cut; a layout picker comes later.
+- **All Studio layouts ship in one map file** as multiple course records over one shared map
+  folder (one scene per layout's tee furniture in a single bundle), because the layouts already
+  exist in the document, the per-layout scene difference is only tee furniture, and one download
+  keeps the player path simple. Fallbacks: per-layout map folders in the same ZIP, then
+  activeLayout-only.
 - **Hole order = document order** when `number` is absent, matching what stage 1b already does, and
   recorded in the generated course JSON so the card order is reproducible.
