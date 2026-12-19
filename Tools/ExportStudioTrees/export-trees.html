@@ -305,6 +305,9 @@ function brushProtoFor(shape, variant) {
     leafTris: countOf(proto.leaves),
     treeCount: 0,
     brushProto: true,
+    // The ez-shapes bush variant this proto is (BRUSH_VARIANTS: briars 6-7, weeds 8-9,
+    // thicket 10-11); the builder reads the weeds protos off it for the fairway cover.
+    brushVariant: variant,
     _bark: proto.bark, _leaves: proto.leaves,
   };
   protos.set(key, p);

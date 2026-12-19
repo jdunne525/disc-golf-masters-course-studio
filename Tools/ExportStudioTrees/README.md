@@ -85,6 +85,10 @@ the export grew a second phase for it:
   ft — the builder samples its own terrain instead), `h`, `sx`, `lean`, `turn` (radians) and `tint`.
   The underbrush's own protos (briars, weeds, thicket shrubs — bush variants 6–11) are appended to
   `protos` with `brushProto: true`; variants a drawn tree already grew are deduped by geometry uuid.
+- Each brush proto records `brushVariant` (the ez-shapes bush variant: briars 6–7, weeds 8–9,
+  thicket 10–11); the builder picks the weeds protos off it to scatter little weeds on the mown
+  fairway cover. Manifests written before this field fall back to the lean-spread read described in
+  `ThunderHollowBuilder.FindWeedProtos`.
 - The builder (`BuildUnderbrush`) places them mirrored about X on the scene's terrain grid, with no
   colliders (Studio's underbrush is walk-through; the runtime foliage volumes stay tree-only) and
   GPU-instanced materials: tints quantize into hue/saturation/value buckets (the spread is narrow —

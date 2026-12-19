@@ -243,3 +243,45 @@ still passes with 0 mismatches on the extended `holes.json`. The rebuilt bundle 
 `C:\Games\DiscGolfMasters_Courses\Maps\thunder-hollow-map\scene.bundle` (previous bundle kept as
 `scene.bundle.bak-pre-fairway`). In-game confirmation of the mown corridors is pending the
 consolidated acceptance pass.
+
+## Status of the fairway-cover pass (2026-12-19)
+
+Task: glideline's normal fairway is mown but living - short grass and the little weeds and
+drifts show up on it - while the fairway-override pass had left the imported corridors bare
+(the tuft scatter skipped every corridor). The fairways now carry their own cover, looks only.
+
+- **Corridor scatter.** `BuildTufts` gained a second pass inside every hole's fairway corridor -
+  the same tee-to-basket corridor the ground bake overrides and the underbrush keeps out of.
+  It skips the lines, the tee pads and every special surface (greens, water, parking, nogo and
+  the rest, via the new `FairwayCoverKeeps` - deliberately not the bake's
+  `FairwaySurfaceKeeps`, which would also exclude the document's own drawn fairway areas), and
+  takes the tufts patchy in drifts (`Noise2` > 0.38, sparser than the rough's 0.35 clumping).
+- **The grass.** The same grass photo card as the rough tufts at a mown scale - 0.38x of the
+  1.6 ft Studio size, about 0.2-0.35 m clumps where the rough's stand 0.5-0.8 m - merged into one
+  static mesh sharing the tuft material. 4000 cards is one tuft per 3-4 square metres on the
+  corridors' ~4% of the map; at 6 triangles a card the density is cheap.
+- **The little weeds.** Studio's own weeds protos from the tree export (the underbrush growth
+  "weeds" - goldenrod, ironweed, pokeweed, broomsedge; ez-shapes bush variants 8 and 9), at a
+  quarter of the height Studio grew them under the brush (2-6 ft grows to a 0.5-1.5 ft weed).
+  Each weed reuses one of the export's own weeds records - Studio's height, spread ratio, lean,
+  turn and quantized tint - with only the spot new, rendered like `BuildUnderbrush`: bark and
+  leaf meshes on the shared cutout materials, no colliders. `FindWeedProtos` reads the protos off
+  the manifest's `brushVariant` when the export records it (`export-trees.html` now does) and
+  falls back to the lean spread on an older manifest - the ported `createUnderbrush` leans weeds
+  by (r-0.5)*0.2 rad and every other growth by *0.08, so |lean| > 0.06 identifies them; on the
+  current manifest that picks protos 117 and 120, matching the export log's v8/v9. No weeds protos
+  means short grass only, with a warning.
+- **Unchanged.** The rough/lawn tuft and flower scatter still keeps out of the corridors, the
+  underbrush still skips them (8,179 placed / 487 skipped), the trees, colliders, course JSON and
+  the validators are untouched. The runtime foliage scan stands down on this map's manifest, so
+  the new fairway cover drags no discs, like the underbrush.
+
+Verification: Unity 6000.3.27f1 batch build clean (build137.log: 3,296 fairway tufts and 300
+little weeds placed, 2 weeds protos found); the sandbox-only `FairwayCoverRender` probe renders
+hole 1's and hole 4's corridors at eye height with the tufts standing in drifts on the mown turf
+(`_sandbox/thunder-unity/fairway-cover-*.png`; the magenta foliage is the probe camera's missing
+URP setup, not the bundle). `VerifyWorldMapping.cjs` and `VerifyGlideLineHoles.cjs` pass unchanged
+(18 holes, 1,122 trees, worst plan offset 0.0070 m). The rebuilt bundle (89,638 KB) replaced
+`C:\Games\DiscGolfMasters_Courses\Maps\thunder-hollow-map\scene.bundle`, previous kept as
+`scene.bundle.bak-pre-fairwaycover`. In-game confirmation of the fairway cover is pending the
+consolidated acceptance pass.

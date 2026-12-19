@@ -67,6 +67,13 @@ public class StudioProtoEntry
     public float[] barkOffset;
     public string barkMesh;
     public string leavesMesh;
+    // The underbrush-only fields (manifest version 2). A brush proto is auto-grown brush, not a
+    // drawn course tree. Newer exports also record the ez-shapes brush variant, so the builder can
+    // identify the weeds protos (BRUSH_VARIANTS.weeds = variants 8 and 9) exactly; an older
+    // manifest leaves brushVariant at -1 and FindWeedProtos falls back to the lean-spread read.
+    public int treeCount;
+    public bool brushProto;
+    public int brushVariant = -1;
 }
 
 [Serializable]
@@ -267,7 +274,7 @@ public static class ThunderHollowBuilder
                 BuildAmenities(terrainJson, sceneryJson);
             }
             if (holesJson != null) BuildTeeFurniture(terrainJson, holesJson);
-            if (groundJson != null && holesJson != null) BuildTufts(terrainJson, groundJson, holesJson);
+            if (groundJson != null && holesJson != null) BuildTufts(terrainJson, groundJson, holesJson, treesJson);
             BuildLighting(terrainJson);
 
             EditorSceneManager.MarkSceneDirty(scene);
@@ -1265,11 +1272,14 @@ public static class ThunderHollowBuilder
     // Studio's tufts: grass clumps and wildflowers in the lawn and the rough, none on fairways,
     // greens, tees or paths - "fairway" here means the document's fairway areas plus every hole's
     // fairway corridor (the tee-to-basket throw line widened by its fairway width), so the mown
-    // override carries through to the 3D cover as well as the baked ground. Studio's own ez models
-    // are converted to OBJ by Tools/GlbToObj.cjs (this project has no glTF importer), so the tufts
-    // are Studio's grass photo card and flower
-    // meshes scattered by Studio's own rules and merged into a few static meshes.
-    static void BuildTufts(TerrainDataJson t, GroundJson g, HolesJson holes)
+    // override carries through to the 3D cover as well as the baked ground. The fairways are not
+    // left bare either: GlideLine shows a normal fairway as living mown ground - short grass with
+    // little weeds and drifts - so each corridor also gets the fairway-cover scatter below: the
+    // same grass photo card at a mown scale plus Studio's own exported weeds protos shrunk to
+    // weed height. Studio's own ez models are converted to OBJ by Tools/GlbToObj.cjs (this
+    // project has no glTF importer), so the tufts are Studio's grass photo card and flower meshes
+    // scattered by Studio's own rules and merged into a few static meshes.
+    static void BuildTufts(TerrainDataJson t, GroundJson g, HolesJson holes, TreesJson trees)
     {
         var grassMesh = LoadMeshFromModel("Assets/Data/ez-obj/grass.obj");
         if (grassMesh == null)
@@ -1319,7 +1329,8 @@ public static class ThunderHollowBuilder
 
         var root = new GameObject("ThunderHollowTufts");
         root.isStatic = true;
-        AddTuftRenderer(root, "grass", MergeInstances(grassMesh, grassSpots), TuftMaterial(grassTex));
+        var tuftMat = TuftMaterial(grassTex);
+        AddTuftRenderer(root, "grass", MergeInstances(grassMesh, grassSpots), tuftMat);
         foreach (var color in new[] { "blue", "white", "yellow" })
         {
             var mesh = LoadMeshFromModel($"Assets/Data/ez-obj/flower_{color}.obj");
@@ -1333,8 +1344,154 @@ public static class ThunderHollowBuilder
                 if (i % 3 == ci) subset.Add(flowerSpots[i]);
             AddTuftRenderer(root, $"flower_{color}", MergeInstances(mesh, subset), mat);
         }
+        // The fairway cover: glideline's normal fairway is mown but living - short grass and a
+        // few little weeds in patchy drifts, never the rough's tall clumps and never the special
+        // surfaces. Scatter the same grass photo card at a mown scale and Studio's own weeds
+        // protos shrunk to weed height, patchy in drifts, inside every hole's fairway corridor -
+        // the same corridor the ground bake overrides and the underbrush keeps out of - skipping
+        // the lines, tee pads and special surfaces the fairway paint keeps, exactly as the bake's
+        // keep-mask does. Looks only: no colliders, like every other tuft.
+        var studio = LoadStudioTreesManifest(trees);
+        var weedProtos = FindWeedProtos(studio);
+        var weedTemplateRecords = new List<int>();
+        if (studio != null && studio.brush != null)
+            for (int i = 0; i < studio.brush.Count; i++)
+                if (weedProtos.Contains(studio.brush[i].p)) weedTemplateRecords.Add(i);
+        var fairGrassSpots = new List<(Vector3 pos, float yaw, float scale)>();
+        var weedRecords = new List<StudioBrushEntry>();
+        var weedAt = new List<Vector3>();
+        // The corridors cover ~4% of the map (718,903 of 4096^2 bake texels on Thunder Hollow):
+        // 4000 cards is about one tuft per 3-4 square metres - scattered drifts on the mown turf,
+        // not a carpet - and the grass card is 6 triangles, so the density is cheap geometry.
+        const int fairGrassTarget = 4000;
+        const int weedTarget = 300;
+        int ftries = 0;
+        while ((fairGrassSpots.Count < fairGrassTarget ||
+                (weedTemplateRecords.Count > 0 && weedRecords.Count < weedTarget)) && ftries < 140000)
+        {
+            ftries++;
+            float x = (float)(rnd.NextDouble() * t.widthMeters);
+            float z = (float)(rnd.NextDouble() * t.lengthMeters);
+            float xf = x / ft, zf = z / ft;
+            if (!InFairway(holes, x, z)) continue;
+            // The special surfaces stay clean: greens, water, parking, nogo and the rest keep
+            // their own cover. The drawn fairway areas are fairway too - they get the same mown
+            // cover as the corridor paint over rough and plain ground.
+            if (FairwayCoverKeeps(AreaKindAt(g, xf, zf))) continue;
+            if (NearLine(g, xf, zf)) continue;
+            if (NearTee(holes, x, z)) continue;
+            // Patchy drifts, sparser than the rough's clumping (drift < 0.35 there): mown turf
+            // with the odd tuft standing, the way glideline's fairways read.
+            float drift = Noise2(x * 0.035f, z * 0.035f);
+            if (drift < 0.38f) continue;
+            float jitter = 0.65f + 0.7f * (float)rnd.NextDouble();
+            float yaw = (float)(rnd.NextDouble() * 6.2832f);
+            bool weed = weedTemplateRecords.Count > 0 && weedRecords.Count < weedTarget && rnd.NextDouble() < 0.25f;
+            if (weed)
+            {
+                // A fairway weed reuses one of the export's own weeds records - Studio's height,
+                // spread ratio, lean, turn and tint - shrunk to weed height; only the spot is new.
+                var rec = studio.brush[weedTemplateRecords[rnd.Next(weedTemplateRecords.Count)]];
+                weedRecords.Add(rec);
+                weedAt.Add(new Vector3(x, SampleTerrainMeters(t, x, z) - 0.02f, z));
+            }
+            else
+            {
+                // Mown grass: the same photo card at a low, mown scale - about 0.2-0.35 m clumps,
+                // where the rough's tufts stand 0.5-0.8 m.
+                float s = 1.6f * jitter * 0.38f * ft;
+                fairGrassSpots.Add((new Vector3(x, SampleTerrainMeters(t, x, z) - 0.02f, z), yaw, s));
+            }
+        }
+        AddTuftRenderer(root, "fairway-grass", MergeInstances(grassMesh, fairGrassSpots), tuftMat);
+        // The little weeds stand as Studio's own exported weeds protos at a quarter of the height
+        // Studio grew them under the brush (2-6 ft grows to a 0.5-1.5 ft weed): the same bark and
+        // leaf meshes, quantized-tint leaf materials and no colliders as BuildUnderbrush.
+        int weeds = 0;
+        if (weedRecords.Count > 0)
+        {
+            var barkMeshes = new Dictionary<int, Mesh>();
+            var leafMeshes = new Dictionary<int, Mesh>();
+            var leafMats = new Dictionary<string, Material>();
+            var barkMats = new Dictionary<string, Material>();
+            for (int i = 0; i < weedRecords.Count; i++)
+            {
+                var b = weedRecords[i];
+                var sp = studio.protos[b.p];
+                if (!barkMeshes.TryGetValue(b.p, out var barkMesh) || barkMesh == null)
+                {
+                    barkMesh = ParseStudioObjMesh(Path.Combine(StudioTreesDir, sp.barkMesh));
+                    barkMeshes[b.p] = barkMesh;
+                    leafMeshes[b.p] = ParseStudioObjMesh(Path.Combine(StudioTreesDir, sp.leavesMesh));
+                }
+                float vh = Mathf.Max(b.h * 0.25f * FtToM, 0.08f);
+                var scale = new Vector3(vh * b.sx, vh, vh * b.sx);
+                var rot = Quaternion.Euler(
+                    b.lean * Mathf.Cos(b.turn) * Mathf.Rad2Deg,
+                    b.turn * Mathf.Rad2Deg,
+                    b.lean * Mathf.Sin(b.turn) * Mathf.Rad2Deg);
+                var pos = weedAt[i];
+                var barkGo = new GameObject("fairway_weed_bark");
+                barkGo.transform.parent = root.transform;
+                barkGo.transform.SetPositionAndRotation(pos, rot);
+                barkGo.transform.localScale = scale;
+                barkGo.AddComponent<MeshFilter>().sharedMesh = barkMesh;
+                barkGo.AddComponent<MeshRenderer>().sharedMaterial = StudioBarkMaterial(barkMats, sp);
+                var leavesGo = new GameObject("fairway_weed_leaves");
+                leavesGo.transform.parent = root.transform;
+                leavesGo.transform.SetPositionAndRotation(pos, rot);
+                leavesGo.transform.localScale = scale;
+                leavesGo.AddComponent<MeshFilter>().sharedMesh = leafMeshes[b.p];
+                var tint = QuantizeBrushTint(ParseStudioHex(b.tint));
+                string leafKey = tint.r.ToString("F4") + "_" + tint.g.ToString("F4") + "_" + tint.b.ToString("F4") + "|" + sp.leafTex;
+                if (!leafMats.TryGetValue(leafKey, out var leafMat))
+                {
+                    leafMat = StudioTreeKit.StudioLeafMaterial(tint, StudioTreeTexture(sp.leafTex, true, false), StudioSunDir());
+                    leafMats[leafKey] = leafMat;
+                }
+                leavesGo.AddComponent<MeshRenderer>().sharedMaterial = leafMat;
+                weeds++;
+            }
+        }
         AssetDatabase.SaveAssets();
-        Debug.Log($"ThunderHollow: {grassSpots.Count} grass tufts and {flowerSpots.Count} flowers scattered");
+        Debug.Log($"ThunderHollow: {grassSpots.Count} grass tufts and {flowerSpots.Count} flowers scattered; fairways carry {fairGrassSpots.Count} short grass tufts and {weeds} little weeds");
+    }
+
+    // Studio's weeds protos in the tree export - the underbrush growth "weeds" (goldenrod,
+    // ironweed, pokeweed, broomsedge; the ez-shapes bush variants 8 and 9). A current export
+    // records each brush proto's variant, so the weeds protos read straight off it; an older
+    // manifest carries no variant, so fall back to the lean spread: the ported createUnderbrush
+    // leans weeds by (r-0.5)*0.2 rad and every other growth by (r-0.5)*0.08, so a brush proto
+    // whose own records reach |lean| > 0.06 rad is a weeds proto. Empty when the export is
+    // missing or carries no weeds: the fairways then get their short grass only.
+    static List<int> FindWeedProtos(StudioTreesManifest studio)
+    {
+        var found = new List<int>();
+        if (studio == null || studio.protos == null || studio.brush == null) return found;
+        var maxLean = new float[studio.protos.Count];
+        foreach (var b in studio.brush)
+        {
+            float a = Mathf.Abs(b.lean);
+            if (a > maxLean[b.p]) maxLean[b.p] = a;
+        }
+        for (int i = 0; i < studio.protos.Count; i++)
+        {
+            var sp = studio.protos[i];
+            if (!sp.brushProto) continue;
+            if (sp.brushVariant >= 0)
+            {
+                if (sp.brushVariant == 8 || sp.brushVariant == 9) found.Add(i);
+            }
+            else if (maxLean[i] > 0.06f)
+            {
+                found.Add(i);
+            }
+        }
+        if (found.Count == 0)
+            Debug.LogWarning("ThunderHollow: no weeds protos in the tree export; the fairway cover is short grass only");
+        else
+            Debug.Log($"ThunderHollow: {found.Count} weeds protos for the fairway cover");
+        return found;
     }
 
     static void AddTuftRenderer(GameObject root, string name, Mesh mesh, Material mat)
@@ -2352,6 +2509,24 @@ public static class ThunderHollowBuilder
             case "rough":
             case "woods":
             case "":
+                return false;
+            default:
+                return true;
+        }
+    }
+
+    // The surfaces the mown fairway cover keeps off: every named special surface - greens, water,
+    // parking, nogo, hazards, the rest. Plain ground, rough, woods and the drawn fairway areas
+    // take the cover.
+    static bool FairwayCoverKeeps(string kind)
+    {
+        switch (kind)
+        {
+            case null:
+            case "":
+            case "rough":
+            case "woods":
+            case "fairway":
                 return false;
             default:
                 return true;
