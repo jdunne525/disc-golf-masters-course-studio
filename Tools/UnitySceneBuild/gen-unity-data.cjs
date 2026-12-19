@@ -6,6 +6,10 @@
 //                                painted ground squares (one texel per painted square, as Studio)
 //   Assets/Data/scenery.json   - structure footprints (metres, wall/roof colours, heights) and
 //                                amenity marks, for the scenery pass
+//   Assets/Data/rocks.json     - rock items (metres, mirrored, Studio's stone kind and seed)
+// Hole pairing reads the active layout's tee level and pin position, falls back to document order
+// when holes carry no `number`, and honours each hole's `clearTrees` flag by dropping tree items
+// inside its fairway corridor (data-side; the builder and the runtime manifest follow trees.json).
 //   Assets/Data/background.jpg - the document's embedded site photo, decoded (Studio drapes it on
 //                                the terrain; the Unity bake samples it as the ground albedo)
 // Coordinate mapping: GlideLine x (east, ft) -> Unity x (m); GlideLine y (south, ft) -> Unity z (m).
@@ -88,6 +92,51 @@ fs.mkdirSync(OUT, { recursive: true });
 fs.writeFileSync(path.join(OUT, 'terrain.json'), JSON.stringify(terrain));
 console.log(`terrain.json: ${N}x${N}, ${terrain.widthMeters} x ${terrain.lengthMeters} m, heights ${terrain.minHeightMeters}..${terrain.maxHeightMeters} m`);
 
+// ---- Hole pairing and fairway corridors (needed before the trees: clearTrees drops them) ----
+// Hole order is the document's own number when every hole carries one, and the document order
+// otherwise (Dellwood's holes carry no `number`; Studio plays them in placement order, and stage
+// 1b has always fallen back to it). The pairing filters to the active layout's tee level and pin
+// position; the scene-side coordinates mirror about x like every other scene input.
+const docHoles = doc.holes || [];
+const holesNumbered = docHoles.length > 0 && docHoles.every((h) => Number.isFinite(h.number));
+const holesSorted = holesNumbered ? [...docHoles].sort((a, b) => a.number - b.number) : docHoles;
+const activeLayout = (doc.layouts || []).find(l => l.id === doc.activeLayout) || (doc.layouts || [])[0];
+const teeItems = (doc.items || []).filter(i => i.type === 'tee' && (!activeLayout || !i.level || i.level === activeLayout.tee));
+const basketItems = (doc.items || []).filter(i => i.type === 'basket' && (!activeLayout || !i.position || i.position === activeLayout.pin));
+
+function pointSegmentDistanceFt(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  let t = len2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
+  t = Math.min(Math.max(t, 0), 1);
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+// The corridor a hole's clearTrees flag covers: its throw line (tee, dogleg turns, basket) in
+// document feet widened by half the fairway width - the same definition the builder's grass
+// override uses. null when the hole does not clear trees.
+function clearCorridorFt(hole) {
+  if (!hole || !hole.clearTrees || hole.fairway === false) return null;
+  const width = Number(hole.fairwayWidth);
+  if (!Number.isFinite(width) || width <= 0) return null;
+  const t = teeItems.find(i => i.holeId === hole.id);
+  const b = basketItems.find(i => i.holeId === hole.id);
+  if (!t || !b) return null;
+  const line = [t, ...(Array.isArray(hole.doglegs) ? hole.doglegs : []), b];
+  return { line, halfWidthFt: width / 2 };
+}
+function insideClearCorridor(item) {
+  for (const hole of holesSorted) {
+    const corridor = clearCorridorFt(hole);
+    if (!corridor) continue;
+    for (let i = 0; i + 1 < corridor.line.length; i++) {
+      const a = corridor.line[i], b = corridor.line[i + 1];
+      if (pointSegmentDistanceFt(item.x, item.y, a.x, a.y, b.x, b.y) <= corridor.halfWidthFt) return true;
+    }
+  }
+  return false;
+}
+
 // ---- Trees ----
 // Studio's leaf tint (three/trees' foliageTint): the map colour lifted to a real crown's lightness,
 // varied a little per tree from a seed over the item id, so the Unity canopy reads like Studio's
@@ -148,8 +197,14 @@ function foliageTint(color, rand) {
 
 const trees = [];
 const typeCounts = {};
+let clearTreesDropped = 0;
 for (const item of (doc.items || [])) {
   if (item.type !== 'tree') continue;
+  // clearTrees is a data-side decision (the plan's Phase 4.2): a hole that clears its trees drops
+  // every tree-type item - crowns and placed bushes alike - inside its fairway corridor. The
+  // document keeps them; the scene, the runtime manifest and the validators all read this file,
+  // so dropping here is the one place the flag takes effect.
+  if (insideClearCorridor(item)) { clearTreesDropped++; continue; }
   const type = String(item.treeType || 'deciduous').toLowerCase();
   typeCounts[type] = (typeCounts[type] || 0) + 1;
   // Studio's per-tree seed over the item id (three/trees' create3dTree)
@@ -179,7 +234,7 @@ for (const item of (doc.items || [])) {
   });
 }
 fs.writeFileSync(path.join(OUT, 'trees.json'), JSON.stringify({ trees }));
-console.log(`trees.json: ${trees.length} trees, types ${JSON.stringify(typeCounts)}`);
+console.log(`trees.json: ${trees.length} trees, types ${JSON.stringify(typeCounts)}${clearTreesDropped ? `, ${clearTreesDropped} dropped by clearTrees` : ''}`);
 
 // ---- Ground bake inputs ----
 // Area colours: Studio's per-kind defaults (constants' AREA_KINDS) with the course style's own
@@ -281,23 +336,27 @@ fs.writeFileSync(path.join(OUT, 'scenery.json'), JSON.stringify({ structures, am
 console.log(`scenery.json: ${structures.length} structures, ${amenities.length} amenities`);
 
 // ---- Tee furniture inputs: Studio draws a tee pad and a HOLE sign at every tee ----
-// Hole order must follow the document's hole numbers (the order the course package and the
-// validator use), not the order tee items happen to appear in items[] - pairing by index put
-// every pad on the wrong hole.
-const holesSorted = [...(doc.holes || [])].sort((a, b) => (a.number || 0) - (b.number || 0));
-const activeLayout = (doc.layouts || []).find(l => l.id === doc.activeLayout) || (doc.layouts || [])[0];
-const teeItems = (doc.items || []).filter(i => i.type === 'tee' && (!activeLayout || !i.level || i.level === activeLayout.tee));
-const basketItems = (doc.items || []).filter(i => i.type === 'basket' && (!activeLayout || !i.position || i.position === activeLayout.pin));
+// Hole order must follow the document's hole numbers when they exist (the order the course package
+// and the validator use), and the document order otherwise - never the order tee items happen to
+// appear in items[], which put every pad on the wrong hole.
 const teeHoles = [];
-for (const h of holesSorted) {
+holesSorted.forEach((h, holeIndex) => {
+  const holeNumber = Number.isFinite(h.number) ? h.number : holeIndex + 1;
   const t = teeItems.find(i => i.holeId === h.id);
   const b = basketItems.find(i => i.holeId === h.id);
-  if (!t || !b) { console.warn(`holes.json: hole ${h.number} has no tee/basket pair`); continue; }
+  if (!t || !b) { console.warn(`holes.json: hole ${holeNumber} has no tee/basket pair`); return; }
   const dx = (b.x - t.x) * FT, dz = (b.y - t.y) * FT;
   const tee = {
+    holeNumber,
+    holeId: h.id,
     x: Math.round(mirrorX(t.x) * FT * 100) / 100,
     z: Math.round(t.y * FT * 100) / 100,
     yaw: Math.round(-Math.atan2(dx, dz) * 180 / Math.PI * 10) / 10,
+    basket: {
+      x: Math.round(mirrorX(b.x) * FT * 100) / 100,
+      z: Math.round(b.y * FT * 100) / 100,
+    },
+    clearTrees: !!h.clearTrees,
   };
   // Fairway corridor: the document's throw line - tee, dogleg turns, then basket, in scene
   // metres - with its full width in feet. The builder overrides the tall grass region and the
@@ -312,10 +371,34 @@ for (const h of holesSorted) {
     };
   }
   teeHoles.push(tee);
+});
+fs.writeFileSync(path.join(OUT, 'holes.json'), JSON.stringify({
+  layout: activeLayout ? { id: activeLayout.id, name: activeLayout.name, tee: activeLayout.tee, pin: activeLayout.pin } : null,
+  holes: teeHoles,
+}));
+console.log(`holes.json: ${teeHoles.length} tees${activeLayout ? ` (layout ${activeLayout.name || activeLayout.id})` : ''}`);
+
+// ---- Rocks ----
+// Studio's rock items (boulder/block scans) in scene metres, mirrored like every other scene
+// input. The builder builds them from the Studio rock scans under Assets/Data/rocks; courses
+// without rock items simply write an empty list.
+const rocks = [];
+for (const item of (doc.items || [])) {
+  if (item.type !== 'rock') continue;
+  rocks.push({
+    kind: item.kind || 'boulder',
+    stone: item.stone || '',
+    x: Math.round(mirrorX(item.x) * FT * 100) / 100,
+    z: Math.round(item.y * FT * 100) / 100,
+    rotY: Math.round((item.rotation || 0) * 10) / 10,
+    lengthM: Math.round((item.length || 3) * FT * 100) / 100,
+    widthM: Math.round((item.width || 2.5) * FT * 100) / 100,
+    heightM: Math.round((item.height || 2) * FT * 100) / 100,
+    seed: Number.isFinite(item.seed) ? item.seed : 0,
+  });
 }
-fs.writeFileSync(path.join(OUT, 'holes.json'), JSON.stringify({ holes: teeHoles }));
-console.log(`holes.json: ${teeHoles.length} tees`);
+fs.writeFileSync(path.join(OUT, 'rocks.json'), JSON.stringify({ rocks }));
+console.log(`rocks.json: ${rocks.length} rocks`);
 
 // sanity: tee/basket heights for the world layout (informational)
-const holes = doc.holes || [];
-console.log(`holes: ${holes.length}`);
+console.log(`holes: ${docHoles.length}`);

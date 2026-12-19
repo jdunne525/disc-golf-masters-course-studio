@@ -1,0 +1,179 @@
+// Offline checks for the GlideLine course-JSON generation chain (plans/glideline-any-course-import.md,
+// Phase 3): gen-unity-data.cjs data files, gen-course-json.cjs loader-format output, and both
+// validators over the result - against the synthetic Studio fixture, never a real player map.
+// Covers: multi-layout emission, document-order hole numbering when `number` is absent,
+// document-direct positions, terrain-sampled heights, and the clearTrees data-side drop.
+//
+//   node --test .\Tools\TestGlideLineCourseJson.cjs
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+
+const repo = path.resolve(__dirname, "..");
+const FT = 0.3048;
+const fixtureDoc = path.join(repo, "Tools", "Samples", "glideline-course.example.dgcourse.json");
+
+function run(script, args) {
+    const result = spawnSync(process.execPath, [path.join(repo, "Tools", script), ...args], { encoding: "utf8" });
+    return result;
+}
+
+function readFixture() { return JSON.parse(fs.readFileSync(fixtureDoc, "utf8")); }
+
+function withTempDir(fn) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dgm-glideline-json-"));
+    try { return fn(dir); }
+    finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+function writeDoc(dir, doc, name) {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, JSON.stringify(doc));
+    return file;
+}
+
+test("gen-unity-data emits hole numbers, basket positions and rocks", () => withTempDir((dir) => {
+    const result = run("UnitySceneBuild/gen-unity-data.cjs", [fixtureDoc, dir]);
+    assert.strictEqual(result.status, 0, result.stderr || result.stdout);
+    const holes = JSON.parse(fs.readFileSync(path.join(dir, "holes.json"), "utf8"));
+    assert.strictEqual(holes.layout.id, "layout-blue");
+    assert.strictEqual(holes.holes.length, 3);
+    for (const [index, hole] of holes.holes.entries()) {
+        assert.strictEqual(hole.holeNumber, index + 1, "holes keep document order and numbers");
+        assert.ok(hole.basket && Number.isFinite(hole.basket.x) && Number.isFinite(hole.basket.z), "every hole records its basket");
+    }
+    // Scene-side coordinates mirror about the grid's x centre: gen-unity-data's mirrorX is
+    // (minX + maxX) - x, in feet, then to metres.
+    const fixture = readFixture();
+    let gxMin = Infinity, gxMax = -Infinity;
+    for (const key of Object.keys(fixture.terrainHeights)) {
+        const [x] = key.split(',').map(Number);
+        if (x < gxMin) gxMin = x; if (x > gxMax) gxMax = x;
+    }
+    const first = holes.holes[0];
+    assert.ok(Math.abs(first.x - (gxMin + gxMax - 100) * FT) < 0.02, `tee x ${first.x}`);
+    assert.ok(Math.abs(first.z - 100 * FT) < 0.02, `tee z ${first.z}`);
+    const rocks = JSON.parse(fs.readFileSync(path.join(dir, "rocks.json"), "utf8"));
+    assert.ok(Array.isArray(rocks.rocks) && rocks.rocks.length === 0, "the fixture has no rock items");
+}));
+
+test("gen-unity-data honours hole numbers and document order fallback", () => withTempDir((dir) => {
+    const doc = readFixture();
+    // Reorder and renumber so a naive items-order pairing would put pads on the wrong holes.
+    doc.holes = [
+        { ...doc.holes[2], number: 3 },
+        { ...doc.holes[0], number: 1 },
+        { ...doc.holes[1], number: 2 },
+    ];
+    const file = writeDoc(dir, doc, "renumbered.dgcourse.json");
+    const result = run("UnitySceneBuild/gen-unity-data.cjs", [file, dir]);
+    assert.strictEqual(result.status, 0, result.stderr || result.stdout);
+    const holes = JSON.parse(fs.readFileSync(path.join(dir, "holes.json"), "utf8"));
+    assert.deepStrictEqual(holes.holes.map((h) => h.holeNumber), [1, 2, 3]);
+
+    // No numbers at all: document order decides.
+    const unnumbered = readFixture();
+    unnumbered.holes = unnumbered.holes.map(({ number, ...rest }) => rest);
+    const file2 = writeDoc(dir, unnumbered, "unnumbered.dgcourse.json");
+    const result2 = run("UnitySceneBuild/gen-unity-data.cjs", [file2, dir]);
+    assert.strictEqual(result2.status, 0, result2.stderr || result2.stdout);
+    const holes2 = JSON.parse(fs.readFileSync(path.join(dir, "holes.json"), "utf8"));
+    assert.deepStrictEqual(holes2.holes.map((h) => h.holeNumber), [1, 2, 3]);
+    assert.deepStrictEqual(holes2.holes.map((h) => h.holeId), ["hole-1", "hole-2", "hole-3"]);
+}));
+
+test("gen-course-json emits one record per Studio layout with document-direct positions", () => withTempDir((dir) => {
+    const gen = run("UnitySceneBuild/gen-course-json.cjs", [fixtureDoc, "--base-course", "MinokaSprings", "--out", dir, "--scene-id", "SampleMeadow"]);
+    assert.strictEqual(gen.status, 0, gen.stderr || gen.stdout);
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".json") && f !== "provenance.json").sort();
+    // The fixture document is named "Synthetic Hollow Three"; without --id the slugged name decides.
+    assert.deepStrictEqual(files, ["synthetic-hollow-three-blue.json", "synthetic-hollow-three-gold.json"], "multi-layout documents get one suffixed record each");
+
+    const doc = readFixture();
+    const blue = JSON.parse(fs.readFileSync(path.join(dir, "synthetic-hollow-three-blue.json"), "utf8"));
+    assert.strictEqual(blue.schemaVersion, 2);
+    assert.strictEqual(blue.baseCourse, "MinokaSprings");
+    assert.strictEqual(blue.holes.length, 3);
+    assert.strictEqual(blue.mapScene.scenePath, "Assets/Scenes/SampleMeadow.unity");
+    assert.strictEqual(blue.mapScene.bundlePath, "Maps/synthetic-hollow-three-map/scene.bundle");
+    assert.strictEqual(blue.mapLighting.experimentalFoliageInteractions, true);
+    assert.ok(blue.mapWorldBounds.maxX > 0 && blue.mapWorldBounds.maxZ > 0);
+
+    // The active layout's tee (blue) and pin (A) pair every hole; positions stay document-direct.
+    for (const [index, hole] of blue.holes.entries()) {
+        const docHole = doc.holes.find((h) => h.id === hole.holeId || h.number === index + 1);
+        const tee = doc.items.find((i) => i.type === "tee" && i.level === "blue" && i.holeId === docHole.id);
+        const basket = doc.items.find((i) => i.type === "basket" && i.position === "A" && i.holeId === docHole.id);
+        assert.ok(Math.abs(hole.mapTeePosition.x - tee.x * FT) < 0.011, `hole ${index + 1} tee x`);
+        assert.ok(Math.abs(hole.mapTeePosition.z - tee.y * FT) < 0.011, `hole ${index + 1} tee z`);
+        assert.ok(Math.abs(hole.mapBasketPosition.z - basket.y * FT) < 0.011, `hole ${index + 1} basket z`);
+        assert.ok(Number.isFinite(hole.mapTeePosition.y), "heights come from the document terrain");
+        assert.ok(hole.par >= 1 && hole.par <= 8 && hole.lengthMeters >= 1, "par and length stay in loader range");
+    }
+
+    // Hole 2 has a dogleg turn at (260,300); its playing distance must exceed the straight line.
+    const hole2 = blue.holes[1];
+    const straight = Math.hypot(200 - 200, 500 - 100) * FT;
+    assert.ok(hole2.lengthMeters > Math.round(straight), "dogleg distance grows the hole length");
+
+    const gold = JSON.parse(fs.readFileSync(path.join(dir, "synthetic-hollow-three-gold.json"), "utf8"));
+    assert.strictEqual(gold.holes.length, 3);
+    const provenance = JSON.parse(fs.readFileSync(path.join(dir, "provenance.json"), "utf8"));
+    assert.strictEqual(provenance.sourceStudioDocument.version, 1);
+    assert.strictEqual(provenance.layouts.length, 2);
+}));
+
+test("both validators pass over the generated courses", () => withTempDir((dir) => {
+    const dataDir = path.join(dir, "data");
+    assert.strictEqual(run("UnitySceneBuild/gen-unity-data.cjs", [fixtureDoc, dataDir]).status, 0);
+    assert.strictEqual(run("UnitySceneBuild/gen-course-json.cjs", [fixtureDoc, "--base-course", "MinokaSprings", "--out", dir]).status, 0);
+    for (const [file, layout] of [["synthetic-hollow-three-blue.json", "Blue"], ["synthetic-hollow-three-gold.json", "Gold"]]) {
+        const verify = run("VerifyGlideLineHoles.cjs", [fixtureDoc, path.join(dir, file), path.join(dataDir, "trees.json"), "--layout", layout]);
+        assert.strictEqual(verify.status, 0, `${file}: ${verify.stdout}\n${verify.stderr}`);
+        assert.match(verify.stdout, /VALIDATION PASSED/);
+    }
+    const world = run("VerifyWorldMapping.cjs", [
+        fixtureDoc, path.join(dataDir, "trees.json"), path.join(dataDir, "holes.json"),
+        path.join(dataDir, "scenery.json"), path.join(dir, "synthetic-hollow-three-blue.json"), "x",
+    ]);
+    assert.strictEqual(world.status, 0, world.stdout + world.stderr);
+    assert.match(world.stdout, /VALIDATION PASSED/);
+}));
+
+test("clearTrees drops trees inside the fairway corridor and the validators follow", () => withTempDir((dir) => {
+    const doc = readFixture();
+    // Hole 1 (blue tee 100,100 -> A basket 100,300, 30 ft wide, half-width 15): the five trees
+    // near the tee column all sit inside the corridor; (500,700) is far away and stays.
+    doc.holes[0].clearTrees = true;
+    doc.holes[0].fairwayWidth = 30;
+    const file = writeDoc(dir, doc, "cleartrees.dgcourse.json");
+    assert.strictEqual(run("UnitySceneBuild/gen-unity-data.cjs", [file, dir]).status, 0);
+    const trees = JSON.parse(fs.readFileSync(path.join(dir, "trees.json"), "utf8")).trees;
+    assert.ok(!trees.some((t) => Math.abs(t.x - 99 * FT) < 0.02 && Math.abs(t.z - 280 * FT) < 0.02), "tree inside the corridor is dropped");
+    assert.ok(trees.some((t) => Math.abs(t.x - 500 * FT) < 0.02), "trees outside stay");
+    assert.strictEqual(trees.length, 1, `only the far tree survives, got ${trees.length}`);
+
+    // gen-course-json and both validators agree with the filtered tree set.
+    assert.strictEqual(run("UnitySceneBuild/gen-course-json.cjs", [file, "--base-course", "MinokaSprings", "--out", path.join(dir, "courses")]).status, 0);
+    const verify = run("VerifyGlideLineHoles.cjs", [file, path.join(dir, "courses", "synthetic-hollow-three-blue.json"), path.join(dir, "trees.json")]);
+    assert.strictEqual(verify.status, 0, verify.stdout + verify.stderr);
+    assert.match(verify.stdout, /VALIDATION PASSED/);
+}));
+
+test("gen-course-json refuses documents without a base course or with a foreign schema", () => withTempDir((dir) => {
+    const missing = run("UnitySceneBuild/gen-course-json.cjs", [fixtureDoc, "--out", dir]);
+    assert.strictEqual(missing.status, 2);
+    assert.match(missing.stderr, /--base-course/);
+
+    const doc = readFixture();
+    doc.version = 99;
+    const file = writeDoc(dir, doc, "future.dgcourse.json");
+    const refused = run("UnitySceneBuild/gen-course-json.cjs", [file, "--base-course", "MinokaSprings", "--out", dir]);
+    assert.strictEqual(refused.status, 1);
+    assert.match(refused.stderr, /Document probe failed/);
+}));

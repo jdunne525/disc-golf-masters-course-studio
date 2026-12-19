@@ -3,11 +3,15 @@
 // heights bilinear-sampled the way Studio's terrainGrid does), so this checks the conversion rather
 // than trusting either side's stored numbers.
 //
-// Usage: node Tools/VerifyGlideLineHoles.cjs <courseDocument.json> <installedCourse.json> [trees.json] [--log <bepInExLog>]
+// Usage: node Tools/VerifyGlideLineHoles.cjs <courseDocument.json> <installedCourse.json> [trees.json] [--log <bepInExLog>] [--layout <id|name>]
 // With --log, the loader's own "Placed hole N ..." lines (the transforms the game's tee pad and
 // basket objects ended at in game) are compared against the document as well, so placement in the
 // running game is verified hole by hole, not just the stored package numbers.
-// Exit code 1 on any mismatch beyond tolerance.
+// --layout validates a non-active Studio layout (by id or name); multi-layout map files carry one
+// course record per layout over the same document.
+// Hole numbers fall back to document order when the document carries none (Dellwood), and trees
+// inside a clearTrees hole's fairway corridor are expected to be absent, as gen-unity-data drops
+// them. Exit code 1 on any mismatch beyond tolerance.
 const fs = require('fs');
 
 const FT = 0.3048;
@@ -18,7 +22,9 @@ const DIST_TOL_M = 0.05;
 const argv = process.argv.slice(2);
 const logIdx = argv.indexOf('--log');
 const logPath = logIdx >= 0 ? argv[logIdx + 1] : null;
-const positional = argv.filter((a, i) => !a.startsWith('--') && !(logIdx >= 0 && i === logIdx + 1));
+const layoutIdx = argv.indexOf('--layout');
+const layoutArg = layoutIdx >= 0 ? argv[layoutIdx + 1] : null;
+const positional = argv.filter((a, i) => !a.startsWith('--') && !(logIdx >= 0 && i === logIdx + 1) && !(layoutIdx >= 0 && i === layoutIdx + 1));
 const [docPath, coursePath, treesPath] = positional;
 if (!docPath || !coursePath) {
   console.error('usage: node Tools/VerifyGlideLineHoles.cjs <courseDocument.json> <installedCourse.json> [trees.json] [--log <bepInExLog>]');
@@ -60,10 +66,19 @@ function heightAt(xf, yf) {
   return h00 * (1 - tx) * (1 - ty) + h10 * tx * (1 - ty) + h01 * (1 - tx) * ty + h11 * tx * ty;
 }
 
-const layout = doc.layouts.find((l) => l.id === doc.activeLayout) || doc.layouts[0];
+const layout = (layoutArg && (doc.layouts || []).find((l) => l.id === layoutArg || l.name === layoutArg))
+  || (doc.layouts || []).find((l) => l.id === doc.activeLayout) || (doc.layouts || [])[0];
 if (!layout) { console.error('document has no layouts'); process.exit(1); }
+if (layoutArg && !doc.layouts.some((l) => l.id === layoutArg || l.name === layoutArg)) {
+  console.error(`document has no layout '${layoutArg}'`); process.exit(2);
+}
 
-const holes = [...(doc.holes || [])].sort((a, b) => a.number - b.number);
+// Hole order: the document's numbers when every hole carries one, document order otherwise. The
+// fallback numbers are assigned here so every message and the in-game log check share them.
+const docHoles = doc.holes || [];
+const holes = (docHoles.every((h) => Number.isFinite(h.number))
+  ? [...docHoles].sort((a, b) => a.number - b.number)
+  : docHoles).map((h, index) => (Number.isFinite(h.number) ? h : { ...h, number: index + 1 }));
 const items = doc.items || [];
 const teeOf = (holeId) => items.find((i) => i.type === 'tee' && i.holeId === holeId && i.level === layout.tee);
 const basketOf = (holeId) => items.find((i) => i.type === 'basket' && i.holeId === holeId && i.position === layout.pin);
@@ -72,7 +87,8 @@ const installed = course.holes || [];
 let failures = 0;
 const note = (msg) => { console.log(`FAIL ${msg}`); failures++; };
 
-console.log(`document: ${doc.name} layout=${layout.id} tee=${layout.tee} pin=${layout.pin} holes=${holes.length}`);
+console.log(`document: ${doc.name} layout=${layout.id} tee=${layout.tee} pin=${layout.pin} holes=${holes.length}${holesNumberedNote(docHoles)}`);
+function holesNumberedNote(list) { return list.every((h) => Number.isFinite(h.number)) ? '' : ' (holes numbered by document order)'; }
 console.log(`package:  ${course.name || coursePath} holes=${installed.length} id=${course.id || '?'}`);
 
 if (installed.length !== holes.length)
@@ -118,9 +134,29 @@ holes.forEach((hole, index) => {
   else console.log(`hole ${String(hole.number).padStart(2)} ok: tee (${expTee.x.toFixed(2)}, ${expTee.z.toFixed(2)}, h ${expTee.y.toFixed(2)}) basket (${expBasket.x.toFixed(2)}, ${expBasket.z.toFixed(2)}, h ${expBasket.y.toFixed(2)}) length ${docDist.toFixed(1)} m par ${got.par ?? '?'}`);
 });
 
-// Trees, when a trees sidecar is given: same plan positions, in metres.
+// Trees, when a trees sidecar is given: same plan positions, in metres. Tree-type items inside a
+// clearTrees hole's fairway corridor are expected absent - gen-unity-data drops them, so the
+// document side of this comparison drops them the same way.
 if (treesPath) {
-  const treesDoc = (doc.items || []).filter((i) => i.type === 'tree');
+  const segDist = (px, py, ax, ay, bx, by) => {
+    const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+    let t = len2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
+    t = Math.min(Math.max(t, 0), 1);
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  };
+  const inClearedCorridor = (item) => holes.some((hole) => {
+    if (!hole.clearTrees || hole.fairway === false) return false;
+    const width = Number(hole.fairwayWidth);
+    if (!Number.isFinite(width) || width <= 0) return false;
+    const t = teeOf(hole.id), b = basketOf(hole.id);
+    if (!t || !b) return false;
+    const line = [t, ...(Array.isArray(hole.doglegs) ? hole.doglegs : []), b];
+    for (let i = 0; i + 1 < line.length; i++) {
+      if (segDist(item.x, item.y, line[i].x, line[i].y, line[i + 1].x, line[i + 1].y) <= width / 2) return true;
+    }
+    return false;
+  });
+  const treesDoc = (doc.items || []).filter((i) => i.type === 'tree' && !inClearedCorridor(i));
   const treesJson = JSON.parse(fs.readFileSync(treesPath, 'utf8')).trees || [];
   if (treesJson.length !== treesDoc.length)
     note(`tree count: document ${treesDoc.length}, sidecar ${treesJson.length}`);

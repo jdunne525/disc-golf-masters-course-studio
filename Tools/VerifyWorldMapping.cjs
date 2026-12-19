@@ -19,8 +19,11 @@ const ASPECT = 1920 / 1080;
 const TOL = 0.02;
 
 const argv = process.argv.slice(2);
-const [docPath, treesPath, holesPath, sceneryPath, coursePath, mirrorArg] = argv;
-const holeNr = parseInt(argv[6] || '1', 10);
+const layoutIdx = argv.indexOf('--layout');
+const layoutArg = layoutIdx >= 0 ? argv[layoutIdx + 1] : null;
+const positional = argv.filter((a, i) => !a.startsWith('--') && !(layoutIdx >= 0 && i === layoutIdx + 1));
+const [docPath, treesPath, holesPath, sceneryPath, coursePath, mirrorArg] = positional;
+const holeNr = parseInt(positional[6] || '1', 10);
 if (!docPath || !treesPath || !holesPath || !sceneryPath || !coursePath || !mirrorArg) {
     console.log('usage: VerifyWorldMapping.cjs <doc> <trees> <holes> <scenery> <course> <mirror:none|x|z> [hole]');
     process.exit(2);
@@ -34,17 +37,33 @@ const holesJson = JSON.parse(fs.readFileSync(holesPath, 'utf8'));
 const sceneryJson = JSON.parse(fs.readFileSync(sceneryPath, 'utf8'));
 const course = JSON.parse(fs.readFileSync(coursePath, 'utf8'));
 
-const holes = [...(doc.holes || [])].sort((a, b) => a.number - b.number);
+// Hole numbers fall back to document order when the document carries none (Dellwood); the same
+// numbering gen-unity-data and gen-course-json use.
+const holes = (doc.holes || []).every((h) => Number.isFinite(h.number))
+    ? [...(doc.holes || [])].sort((a, b) => a.number - b.number)
+    : (doc.holes || []).map((h, index) => (Number.isFinite(h.number) ? h : { ...h, number: index + 1 }));
 const hole = holes.find((h) => h.number === holeNr);
 if (!hole) { console.log(`FAIL: no hole ${holeNr}`); process.exit(1); }
 const items = doc.items || [];
-const layout = (doc.layouts || []).find((l) => l.id === doc.activeLayout) || (doc.layouts || [])[0];
+const layout = (layoutArg && (doc.layouts || []).find((l) => l.id === layoutArg || l.name === layoutArg))
+    || (doc.layouts || []).find((l) => l.id === doc.activeLayout) || (doc.layouts || [])[0];
+if (layoutArg && !doc.layouts.some((l) => l.id === layoutArg || l.name === layoutArg)) {
+    console.log(`FAIL: document has no layout '${layoutArg}'`); process.exit(2);
+}
 const teeItem = items.find((i) => i.type === 'tee' && i.holeId === hole.id && (!layout || !i.level || i.level === layout.tee));
 const basketItem = items.find((i) => i.type === 'basket' && i.holeId === hole.id && i.position === layout.pin);
 if (!teeItem || !basketItem) { console.log('FAIL: hole has no tee/basket item'); process.exit(1); }
 
 // terrain extent in metres, from the data the builder uses for its mirror centre
-const terrainW = 610.21, terrainL = 546.81;
+// The mirror runs about the scene's own terrain centre, so the world size comes from the course
+// JSON's mapWorldBounds - never a per-course literal (Thunder Hollow's 610.21 x 546.81 was the
+// old hardcoded pair; every course mirrors about its own centre).
+const terrainW = course.mapWorldBounds ? course.mapWorldBounds.maxX - course.mapWorldBounds.minX : NaN;
+const terrainL = course.mapWorldBounds ? course.mapWorldBounds.maxZ - course.mapWorldBounds.minZ : NaN;
+if (!Number.isFinite(terrainW) || !Number.isFinite(terrainL) || terrainW <= 0 || terrainL <= 0) {
+    console.log('FAIL: the course JSON has no usable mapWorldBounds; the mirror check needs the scene world size');
+    process.exit(1);
+}
 
 // ---- mirror in world (metre) space ----
 function applyMirror(p, m) {
@@ -164,15 +183,23 @@ if (mirror === 'x') {
     // builder mirror identity: terrainW - x == applyMirror('x') about terrain centre
     if (Math.abs((terrainW - 0) - terrainW) > 1e-9) note('mirror identity broken');
 }
+// The scene-side files carry the grid-centre mirror gen-unity-data writes: x = (minX + maxX - docX) ft.
+// For real courses the grid starts at 0, so this equals the terrain-centre mirror above; deriving
+// the centre from the document keeps the check honest for any grid origin.
+let gridMinX = Infinity, gridMaxX = -Infinity;
+for (const key of Object.keys(doc.terrainHeights || {})) {
+    const [gx] = key.split(',').map(Number);
+    if (gx < gridMinX) gridMinX = gx; if (gx > gridMaxX) gridMaxX = gx;
+}
+const sceneX = (docXft) => (mirror === 'none' ? docXft * FT : (gridMinX + gridMaxX - docXft) * FT);
 for (const h of (holesJson.holes || holesJson.tees || [])) {
-    const src = (doc.items || []).find((i) => i.type === 'tee' && Math.abs(i.x * FT - (mirror === 'none' ? h.x : applyMirror({ x: h.x, y: 0, z: h.z }, mirror).x)) < 0.05
+    const src = (doc.items || []).find((i) => i.type === 'tee' && Math.abs(sceneX(i.x) - h.x) < 0.05
         && Math.abs(i.y * FT - h.z) < 0.05);
     if (!src) { note(`holes.json entry (${h.x},${h.z}) does not match document under mirror '${mirror}'`); break; }
 }
 for (const a of (sceneryJson.amenities || [])) {
     const src = (doc.items || []).find((i) => i.type === 'amenity' &&
-        Math.abs(applyMirror({ x: i.x * FT, y: 0, z: i.y * FT }, mirror).x - a.x) < 0.05 &&
-        Math.abs(applyMirror({ x: i.x * FT, y: 0, z: i.y * FT }, mirror).z - a.z) < 0.05);
+        Math.abs(sceneX(i.x) - a.x) < 0.05 && Math.abs(i.y * FT - a.z) < 0.05);
     if (!src) { note(`amenity ${a.kind} (${a.x},${a.z}) does not match document under mirror '${mirror}'`); break; }
 }
 // course JSON stays document-direct (VerifyGlideLineHoles reads it); the loader mirrors at placement.
