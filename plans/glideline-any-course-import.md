@@ -1,167 +1,271 @@
 # Plan: import any GlideLine Studio course through Course Studio
 
-Written 2026-12-19 at `X0.(main).129` (`5957f00`). Companion to
+Written 2026-12-19 at `X0.(main).129` (`5957f00`); revised the same day to add the map-file format,
+the GUI import path, and the runtime/creator installer split. Companion to
 `docs/GLIDELINE_IMPORT_PROCESS.md`, which inventories the current pipeline stage by stage; this plan
-is what changes so that a stranger can do the whole thing:
+is what changes so that the workflow splits cleanly into two kinds of user:
 
-> Build a course in the online GlideLine Studio → export it with Studio's export tool → drop the
-> `.dgcourse` file into Course Studio → get a fully detailed, playable map with all the right models,
-> using only Course Studio.
-
-The Canyons at Dellwood document (`maps/The Canyons at Dellwood-disc-golf-disc-golf-course.dgcourse (5).json`)
-is the worked example: it is a real-world LiDAR-scanned course whose document is richer than
-Thunder Hollow's, and its gaps are the ones an arbitrary course will hit.
+- **A player** downloads a **map file** from whoever built a course, and installs it through Course
+  Studio's existing web interface. No Unity, no Node toolchain, no GlideLine checkout — just the
+  runtime Course Studio install they already have.
+- **A creator** takes a `.dgcourse` export from the online GlideLine Studio, runs the **creator
+  toolchain** (a separate installer that carries the assets and the Unity dependency), and produces
+  that map file.
 
 ## Goals and non-goals
 
-**Goal.** One documented, repeatable import path from a Studio `.dgcourse` export to an installed
-map, driven by a tool inside Course Studio, with per-course fidelity to Studio's own 3D view
-(terrain, trees, underbrush, fairways, paths/roads, buildings, signs) verified by the existing
-validators.
+**Goal.** One documented, repeatable path from a Studio `.dgcourse` export to a downloadable map
+file, and one clean GUI step from map file to playable in-game map — with per-course fidelity to
+Studio's own 3D view (terrain, trees, underbrush, fairways, paths/roads, buildings, signs) verified
+by the existing validators.
 
-**Non-goals for the first cut.** Publishing/sharing courses between players (the course library and
-`New-CourseModPackage.ps1` already cover packaging); importing non-Studio formats; editing a Studio
-course inside Course Studio; LOD or streaming work.
+**Non-goals for the first cut.** A course-sharing site or catalog (map files can be hosted anywhere
+a ZIP can); importing non-Studio formats; editing a Studio course inside Course Studio; LOD or
+streaming work; mobile/remote play.
 
-## Where the data lives (the storage decision)
+## The boundary between Course Studio and the GlideLine tooling
+
+Decision: **the two never merge into one program.** They meet at files, and only at files:
+
+```
+online GlideLine Studio --export--> .dgcourse document
+        |  (creator machine only)
+        v
+creator toolchain: assets + gen-unity-data + tree export + Unity builder + course-JSON generator
+        |
+        v
+map file (.zip)  ----downloaded, anywhere---->  Course Studio web GUI  ->  course library  ->  game
+```
+
+Why not merge them into the editor:
+
+- The Course Editor is the *player-facing* tool: loopback-only server, classic scripts, no build
+  step, installed on machines that only play. Pulling Unity, headless Chromium, npm and a GlideLine
+  checkout into it would bloat every player install and turn the editor server into a build server.
+- The GlideLine tooling is a *build* toolchain with heavy, occasionally-broken dependencies
+  (Unity editor, Playwright, esbuild). Wiring it into the editor server means every editor bug can
+  take down a build, and every build failure surfaces in player UI.
+- The file boundary is already proven: the editor today *exports* course packages and the loader
+  *installs* them; nothing else crosses the seam.
+
+What **does** combine, safely: the creator toolchain's front end can be a small local script (or a
+later creator-mode page in the editor, gated off by default) that shells out to the same scripts in
+`Tools/` — but the player-facing editor gains exactly one new thing: **import a map file**.
+
+## The map file format
+
+The map file is the existing **course package** format (`Tools/New-CourseModPackage.ps1` output),
+extended rather than replaced, because the runtime install path (`Install-CourseModPackage.ps1`)
+and the library pointer logic already work:
+
+```
+<dellwood-blue.zip>
+  manifest.json               name, version, author, min Course Studio version,
+                              mapFileFormat: 1, sourceStudioDocument (name + Studio version),
+                              assetStoreVersion (creator build metadata; provenance only)
+  Install-CourseModPackage.ps1
+  Payload/
+    Courses/<id>.json          loader-format course definition (schemaVersion 2)
+    Courses/<id>-card.png      card image
+    Maps/<id>-map/scene.bundle
+    Maps/<id>-map/trees-manifest.json
+```
+
+Properties:
+
+- **Everything needed to play is inside.** Bundle, manifest, course JSON, card — the game reads
+  only these; nothing is fetched at play time.
+- **Unity is not needed to play or to install.** Confirmed against the current code: the runtime
+  consumes the prebuilt AssetBundle through the game's own engine (`Runtime/MapSceneRuntime.cs`,
+  BepInEx loader); the Unity *editor* is only ever needed to produce the bundle. The runtime
+  installer therefore stays exactly what it is today (`Setup-CourseStudio.ps1` / release archive)
+  and gains nothing heavy.
+- **Version gate.** `manifest.json`'s minimum Course Studio version uses the mechanism
+  `New-CourseModPackage.ps1` already writes, so an old runtime refuses a map file it cannot load
+  instead of half-loading it.
+- **Provenance, not dependencies.** `assetStoreVersion` and `sourceStudioDocument` are recorded for
+  attribution and rebuilds (AGPL bookkeeping, `docs/PORTING_GUIDE.md`), never loaded by the game.
+- **Licensing gate stays.** Packaging an imported map already requires
+  `-IncludeImportedAssets -AssetPermissionReference <source>`; the map file inherits that rule —
+  a creator publishing a GlideLine-derived map records the Studio source, and the release/package
+  audits keep checking attribution.
+
+## Two installers
+
+### 1. Runtime installer (players) — unchanged in substance
+
+`Setup-CourseStudio.ps1` / the release archive, exactly as today: game folder detection, shared
+mod loader, course library, Course Editor. **No Unity, no Node toolchain, no Studio assets.** The
+only addition in this plan is the GUI map-file import (below) and its validation endpoint.
+
+### 2. Creator installer (new) — `Setup-CourseStudioCreator.ps1`
+
+A separate installer/artifact that layers the build capability on top of a normal Course Studio
+install. What it must provide and how, cheapest first:
+
+| Dependency | Needed for | How the creator installer gets it |
+| --- | --- | --- |
+| GlideLine `public/` assets (scan sheets, sign graphics, sky plates, ez models, tree atlases) | ground, scenery, signs, foliage look | **Vendored asset store** (Phase 1), shipped beside the creator installer or fetched once into `<library-root>/studio-assets/<studio-version>/` with a hash manifest. The AGPL text and `public/ez/LICENSE.txt` + `SOURCES.md` travel with it verbatim. |
+| GlideLine app code (`create3dTree`, `@dgreenheck/ez-tree`) + esbuild + Playwright/Chromium | exact tree-mesh export (stage 1c) | Clone the public GlideLine repo at install time and `npm install` (recorded in the asset-store manifest), **or** pre-bake the tree protos for a course at authoring time so player builds never need it. Chromium comes from Playwright's own installer or `--chromium`. |
+| Unity Editor 6000.3.27f1 (batchmode) | AssetBundle build (stage 2) | **Not redistributable as bytes.** The installer checks for a matching editor and, if absent, drives the official Unity Hub/download installer with the user's own Unity license — it cannot bundle the editor into the artifact. If this is unacceptable to users, the fallback is Phase 5's hand-off mode (see Risks). |
+| Node.js | the generator scripts | Already a hard dependency of the Course Editor server; the creator installer reuses the same requirement. |
+
+The creator installer writes a `creator` marker beside the plugin so the editor UI can show
+creator-only affordances without changing player behavior.
+
+## The GUI path (Course Studio web interface)
+
+Yes — add it to the existing Course Editor; that is the right home and there are no blocking
+issues, four things to respect:
+
+1. **Loopback only.** `server.js` binds loopback by design and must stay that way. Consequence:
+   importing happens on the machine running Course Studio; a map file received on a phone or
+   another PC must be copied over first (or the editor re-run there). Acceptable, and the honest
+   constraint.
+2. **Read-only gate.** `DGM_COURSE_EDITOR_READ_ONLY=1` must block the new endpoint exactly as it
+   blocks `/api/install` today.
+3. **Validation.** The new endpoint reuses the existing rules: destination path allowlist inside
+   `contentRoot` (the library), archive path-traversal rejection, refuse accidental overwrites
+   without an explicit confirm, and only clean up its own staging directories — the same import
+   safety rules the project's import tools follow.
+4. **Restart to play.** Installing a map file does not hot-load; the editor already tells the user
+   to restart the game after an install, and the new flow says the same.
+
+The UI addition is small, in the existing file/import area (`app-files.js`):
+
+- An **"Install map file…"** button: file picker for the `.zip`, show manifest summary (name,
+  version, holes, min Course Studio version), validate, then `PUT` the package to a new
+  `/api/install-package` endpoint that extracts into the library and reports per-file results.
+- Failure states name the problem (bad manifest, unknown format version, id collision) instead of
+  a generic error — matching the existing toast/error patterns.
+
+This is additive: nothing in the existing export/install flows changes, and a player who prefers
+scripts can still extract and run `Install-CourseModPackage.ps1` by hand (documented today in the
+player guide).
+
+## Where the data lives (storage decision, unchanged)
 
 The runtime game never reads GlideLine data: the loader consumes the built `scene.bundle` plus
 `trees-manifest.json` from the course library. Everything Studio-derived is needed only at **build
-time**. That settles the task's open question — generic model data should be **separate from
-per-course data**, in two stores:
+time**, so generic model data stays **separate from per-course data**, in two stores:
 
-1. **Studio asset store (shared, generic).** Course-independent assets Studio publishes: the
-   ground/road/building scan sheets, sign graphics, sky/backdrop plates, ez grass/flower models,
-   bark/leaf atlases, and the exported tree-mesh protos. Stored once per machine, content-addressed
-   by Studio version (a small `manifest.json` recording source repo/commit + file hashes), under
-   the course library's parent or a sibling folder — proposed:
-   `<library-root>/studio-assets/<studio-version>/…`. Most users only *play* courses, so they never
-   need this store at all; only whoever builds a map does. It is never committed to this repo
-   (AGPL derivative assets; see `docs/PORTING_GUIDE.md` and `THIRD_PARTY_NOTICES.md`).
-2. **Per-course data (specific).** Everything derived from one `.dgcourse` document: the
-   `gen-unity-data` outputs (`terrain/trees/ground/scenery/holes.json`), the tree manifest, the
-   built bundle, the loader course JSON, the card. These stay exactly where they are today:
-   course library `Courses/` and `Maps/<id>-map/`, plus a git-ignored build workspace per course
-   (`_sandbox/<course-id>/` until a stable build folder is defined).
+1. **Studio asset store (shared, generic).** Course-independent assets Studio publishes, stored
+   once per machine, content-addressed by Studio version (a `manifest.json` with source
+   repo/commit + per-file hashes), under `<library-root>/studio-assets/<studio-version>/…`. Players
+   never download it; only creators do. Never committed to this repository.
+2. **Per-course data (specific).** Everything derived from one `.dgcourse`: the `gen-unity-data`
+   outputs, tree manifest, built bundle, loader course JSON, card — today's course library
+   `Courses/` and `Maps/<id>-map/`, plus a git-ignored per-course build workspace
+   (`_sandbox/<course-id>/` until a stable creator build folder is defined).
 
-Keeping them separate means updating Studio's textures or the tree exporter invalidates one store
-version, not every installed map, and a shared asset store makes building five Dellwood-layout
-courses cheap.
-
-## Tools necessary, and where the models come from
-
-| Tool | Status | Source of its inputs |
-| --- | --- | --- |
-| `Tools/ImportGlideLineAssets.cjs` | exists, generic | A local GlideLine Studio checkout's `public/` tree (AGPL-3.0). Models/textures come **only** from there — Studio's repo is the single source; nothing is hand-authored. |
-| `Tools/UnitySceneBuild/gen-unity-data.cjs` | exists, generic (verified on 2 documents) | The `.dgcourse` document itself. |
-| `Tools/ExportStudioTrees` | exists, argument-driven | Studio's own `create3dTree` (`@dgreenheck/ez-tree`) run headless; needs the Studio checkout + npm install + Playwright. |
-| `Tools/UnitySceneBuild/ThunderHollowBuilder.cs` | Thunder-named literals | The generated data files + exported tree meshes. |
-| Course-JSON assembly | **manual today** | The document + a base course's layout ids. |
-| `Tools/VerifyGlideLineHoles.cjs`, `VerifyWorldMapping.cjs` | exist, generic | The document + installed course JSON. |
-| Unity (headless batchmode) | external | The game's Unity version (6000.3.27f1 per builder header); interop stubs per `docs/AI_PROJECT_GUIDE.md`. |
-| Node + a headless Chromium | external | Studio checkout's Playwright, or any Chromium via `--chromium`. |
-
-The two external dependencies that block "Course Studio only" are **the Studio checkout** (asset
-store source + the tree export harness) and **Unity** (bundle build). Phase 1 below removes the
-checkout by vendoring the asset store; the Unity dependency is the hard one and is addressed in
-Phase 3 options.
+Separation means updating Studio textures or the tree exporter bumps one store version instead of
+invalidating every installed map, and building several courses from one Studio generation is cheap.
 
 ## Phases
 
-### Phase 1 — Vendor the Studio asset store (kills the checkout dependency for assets)
+### Phase 1 — Vendor the Studio asset store (creator side)
 
-- Add `Tools/VendorStudioAssets.ps1` (or extend `ImportGlideLineAssets.cjs`): given a Studio
-  checkout, copy the full `public/` allowlist (already enumerated in that script, plus
-  `parts/trees-*` atlases and `looks/`) into `<library-root>/studio-assets/<studio-version>/` and
-  write a `manifest.json` (source URL/commit, date, per-file SHA-256).
-- Extend the license bookkeeping: the store's manifest records provenance; a release that ships any
-  of these files must carry the AGPL text and `public/ez/LICENSE.txt` + `SOURCES.md` verbatim, per
-  `docs/PORTING_GUIDE.md`. Building locally needs no sign-off.
-- Point `ImportGlideLineAssets.cjs` at the store instead of the checkout when a matching store
-  version exists; the checkout remains the fallback and the refresh source.
+- `Tools/VendorStudioAssets.ps1`: given a Studio checkout, copy the `public/` allowlist (as
+  enumerated in `ImportGlideLineAssets.cjs`, plus `parts/trees-*` atlases and `looks/`) into the
+  asset store and write the hash/provenance manifest.
+- Point `ImportGlideLineAssets.cjs` at the store when a matching version exists; the checkout
+  remains the refresh source.
+- License bookkeeping: AGPL text + `public/ez/LICENSE.txt` + `SOURCES.md` verbatim in the store and
+  in any release that ships Studio-derived files (`docs/PORTING_GUIDE.md`, release audit).
 
-### Phase 2 — Parameterize the builder (one `CourseMapBuilder`, N courses)
+### Phase 2 — Parameterize the builder (one builder, N courses)
 
-Rename/extend `ThunderHollowBuilder.cs` into a config-driven builder; a small
-`course-build.json` per course replaces the literals:
+- Config-driven `course-build.json` per course replaces the Thunder literals: scene path, course
+  id, GameObject prefixes (which also lets `CourseScenePatch.cs` stop matching the literal
+  `"ThunderHollowTeeFurniture"`), mirror axis (default `x`; the validator decides per course), and
+  sun azimuth read from the document's `style.sunAngle` / `look3d.sunFrom`.
+- Keep the stale-bundle guard: delete `build/scene*` before building; fail loudly on empty output.
 
-- `scenePath`, `courseId`, GameObject name prefixes (also fixes the runtime's
-  `"ThunderHollowTeeFurniture"` check — emit a stable `<id>TeeFurniture` or read the name from the
-  course JSON instead of matching a literal in `CourseScenePatch.cs`).
-- `mirrorAxis` (default `x`; the validator decides, never assume) and `sunAzimuthDeg` read from the
-  document's `style.sunAngle` / `look3d.sunFrom` in `gen-unity-data.cjs` and passed through, so
-  Dellwood's `sunFrom: 240` lands instead of Thunder's baked `-250`.
-- Keep the stale-bundle guard: delete `build/scene*` before building, and fail loudly if
-  `BuildPipeline` produced nothing.
+### Phase 3 — Course-JSON generator (removes the most error-prone manual step)
 
-### Phase 3 — Close the Dellwood fidelity gaps (in the order they bite)
+- `Tools/UnitySceneBuild/gen-course-json.cjs`: document + base course + mirror axis →
+  loader-format `Courses/<id>.json` (schemaVersion 2, `mapScene`, `mapWorldBounds` from terrain
+  size, `mapLighting` with `experimentalFoliageInteractions: true`, hole numbers from document
+  order when `number` is absent, `par` from the document when present, `lengthMeters` from the
+  tee→basket playing distance with dogleg turns, yaws from the tee/basket pair).
+- Wire it into the packaging flow so `New-CourseModPackage.ps1 -IncludeImportedAssets` packages a
+  generated map file with its provenance fields.
 
-1. **Course-JSON generator** — `Tools/UnitySceneBuild/gen-course-json.cjs`: document + base course
-   + mirror axis → loader-format `Courses/<id>.json` (schemaVersion 2, `mapScene`,
-   `mapWorldBounds` from terrain size, `mapLighting` with `experimentalFoliageInteractions: true`,
-   hole numbers from document order when `number` is absent, `par` from the document when present,
-   `lengthMeters` computed from the tee→basket playing distance with dogleg turns, yaws from the
-   tee/basket pair). This removes the most error-prone manual step.
-2. **Rocks** — export `rock` items (`boulder`/`block`) in `gen-unity-data.cjs` and build them in
-   the builder from Studio's `public/rocks/` scans.
-3. **`clearTrees`** — honour the hole flag by dropping trees inside the fairway corridor at build
+### Phase 4 — Close the Dellwood fidelity gaps (in the order they bite)
+
+1. **Rocks** — export `rock` items in `gen-unity-data.cjs`; build them from Studio's
+   `public/rocks/` scans (already copied by the asset import).
+2. **`clearTrees`** — honour the hole flag by dropping trees inside the fairway corridor at build
    time (data-side; no runtime change).
-4. **Shaped fairways** — consume `fairwayShape`/`fairwayShift`/`fairwayStations` for the grass
-   override and corridor definition; check Studio's own 3D fairway geometry first so the definition
-   matches what players saw in Studio.
-5. **Tree fidelity** — use per-item `leaf`/`variant` where the export harness can honour them;
-   decide whether `lidar.trees` should seed placed trees when a course places few (investigate what
-   the online Studio actually renders in 3D first).
-6. **Multi-layout** — decision: emit one loader course per Studio layout (each with its own
-   `baseLayout`/tee level) or import `activeLayout` only. Recommendation: `activeLayout` only for
-   the first cut; a "layout" picker in the import tool later.
+3. **Shaped fairways** — consume `fairwayShape`/`fairwayShift`/`fairwayStations`; check Studio's own
+   3D fairway geometry first so the definition matches what players saw in Studio.
+4. **Tree fidelity** — per-item `leaf`/`variant` where the export harness honours them; decide
+   whether `lidar.trees` should seed placed trees when a course places few (investigate what online
+   Studio renders in 3D first).
+5. **Multi-layout** — first cut: import `activeLayout` only; a layout picker in the creator tool
+   later (one loader course per Studio layout is the extension).
 
-### Phase 4 — The Course Studio import tool ("import any course" button)
+### Phase 5 — Creator toolchain front end + creator installer
 
-A Course Studio feature (editor page + `server.js` endpoint) that runs the whole chain for a chosen
-`.dgcourse` file and reports each stage:
+- `Setup-CourseStudioCreator.ps1` per the table above (asset store, Studio repo/npm/Playwright,
+  Unity editor check-or-drive, creator marker).
+- A `Tools/ImportStudioCourse.ps1` (or thin Node orchestrator) that runs the whole chain for a
+  `.dgcourse` file — validate document → resolve asset store → gen-unity-data → tree export →
+  builder → gen-course-json → package — and reports each stage. When Unity or the tree harness is
+  unavailable it emits everything up to the data files and prints the documented hand-off command
+  instead of failing silently (honest boundary, per Risks).
 
-1. Validate the document (schema probe: version, canvas, gridSize, terrainHeights, holes with
-   tee/basket pairs in the active layout; refuse with a readable message otherwise).
-2. Resolve the Studio asset store (Phase 1), vendoring from a configured checkout path if missing.
-3. Run `gen-unity-data.cjs`, then `ExportStudioTrees` (headless; falls back to `StudioTreeKit`
-   shapes with a visible warning if no Chromium/Studio harness is available).
-4. Run the parameterized builder (Phase 2) in headless Unity; on any Unity absence, the tool can
-   emit everything up to the data files and hand off a documented "build on a machine with Unity"
-   command — honest about the boundary rather than pretending.
-5. Generate the course JSON (Phase 3.1), assemble the library layout (`Courses/`, `Maps/<id>-map/`),
-   and run both validators, reporting results in the editor UI.
+### Phase 6 — Runtime GUI import (the player path)
 
-### Phase 5 — Acceptance
+- `POST/PUT /api/install-package` in `server.js`: receive the map-file ZIP, validate manifest and
+  format version, extract through the existing allowlist/staging rules, honour
+  `DGM_COURSE_EDITOR_READ_ONLY=1`, report per-file results.
+- "Install map file…" button and flow in `app-files.js` / `index.html` per the GUI section above;
+  `node --check` and `node --test` for the new server route alongside `TestCourseEditorExport.cjs`.
 
-- Import Dellwood end-to-end through the tool; both validators pass; in-game: terrain reads, trees
+### Phase 7 — Acceptance
+
+- Import Dellwood end-to-end: creator toolchain produces the map file; install it on a second
+  machine's Course Studio through the GUI; both validators pass; in-game the terrain reads, trees
   stand on ground, holes play, foliage drags.
-- Re-import Thunder Hollow to prove no regression (its numbers are the validators' baseline:
-  1 122 trees, worst plan offset 0.0070 m, mirror x).
-- A stranger-test: the process document plus the tool must be enough without this repo's history.
+- Re-import Thunder Hollow to prove no regression (baseline: 1 122 trees, worst plan offset
+  0.0070 m, mirror x).
+- A stranger-test: player guide + creator guide written from this plan alone must be enough
+  without this repo's history.
 
 ## Risks
 
-- **Unity is the irreducible dependency** for bundle building. Options if "Course Studio only" must
-  hold on a machine without Unity: (a) a prebuilt-bundle service (out of scope here), (b) an
-  in-browser glTF→bundle path (large, uncertain), (c) ship the builder as a documented remote step.
-  Phase 4's hand-off mode is the honest first answer.
-- **Studio export schema drift** — the documents carry `version: 1` but no validated schema; the
-  tool's step-1 probe is the guard, and a schema-failure message must name the missing field.
-- **AGPL scope** — anything distributed that contains Studio `public/` files or exported tree meshes
-  is derivative; the asset-store manifest and the release audit (`Tools/TestReleasePackage.ps1`)
-  must keep telling the truth about what shipped.
-- **Mirror/chirality** is per-course; the tool must run `VerifyWorldMapping` per import, not inherit
+- **Unity is the irreducible dependency for building.** The editor cannot be redistributed as bytes
+  in the creator installer; the installer can only check-for-or-drive the official installer with
+  the user's own license. If a creator-less path is ever required, the options are (a) a
+  prebuilt-bundle build service, (b) an in-browser glTF→bundle path (large, uncertain), or (c) the
+  documented hand-off mode of Phase 5. The runtime is and stays Unity-free.
+- **Studio export schema drift** — documents carry `version: 1` but no validated schema; the
+  creator tool's document probe must refuse with a readable message naming the missing field.
+- **AGPL scope** — anything distributed containing Studio `public/` files, exported tree meshes, or
+  map files derived from them is derivative work; the asset-store manifest, the packaging
+  `-AssetPermissionReference` gate, and `Tools/TestReleasePackage.ps1` must keep telling the truth
+  about what shipped.
+- **Mirror/chirality** is per-course; every import runs `VerifyWorldMapping`, never inherits
   Thunder Hollow's `x`.
+- **GUI import surface** is small but it is new write access to the library: it must pass the same
+  overwrite-refusal and traversal tests as the existing install path before it ships.
 
 ## Explicit decisions made here (and why)
 
-- **Separate stores** (generic assets vs per-course data) because the game never touches Studio data
-  at runtime, most users only play, and a shared versioned store makes multi-course builds cheap
-  and Studio updates cheap to roll forward.
+- **Map file = the existing course package, extended** (manifest provenance + format version)
+  rather than a new container: the installer, library pointer and validation rules already work and
+  are already tested.
+- **Separate installers**: runtime stays light and Unity-free (the runtime never needed Unity —
+  verified: the loader consumes prebuilt bundles through the game's engine); the creator artifact
+  carries the heavy, optional build dependency so players never see it.
+- **No merger of the two toolchains**; they meet at the `.dgcourse` file (creator input) and the
+  map file (player input). The editor gains exactly one import button.
+- **Separate stores** (generic assets vs per-course data) because the game never touches Studio
+  data at runtime, most users only play, and a shared versioned store makes multi-course builds and
+  Studio updates cheap.
 - **Studio's repo is the only model source** — no hand-authored stand-ins; fidelity and attribution
   both come from vendoring `public/` verbatim.
-- **`activeLayout` only** for the first multi-layout cut: the loader format is one record per
-  layout set, and a layout picker is a UX problem best solved after one course plays in game.
+- **`activeLayout` only** for the first multi-layout cut; a layout picker comes later.
 - **Hole order = document order** when `number` is absent, matching what stage 1b already does, and
   recorded in the generated course JSON so the card order is reproducible.
