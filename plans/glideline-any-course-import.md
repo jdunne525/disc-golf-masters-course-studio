@@ -228,6 +228,13 @@ invalidating every installed map, and building several courses from one Studio g
    in the runtime, the fallback is one map folder per layout inside the same ZIP (still one
    download, no runtime change), and the last resort stays activeLayout-only.
 
+   Mixed layouts — a round that alternates pads and pins hole by hole — are **not** a Studio layout
+   (Studio's layout is one tee+pin for every hole) and are authored in **Course Studio**: the
+   loader format is per-hole (`mapTeePosition`/`mapBasketPosition`/`teeVariant`/`pinVariant` per
+   hole, editable in the editor). For any mix to have geometry, the builder puts **every** pad and
+   pin the document places into the shared scene, not just the selected layout's furniture; the
+   uniform per-layout records above then become a convenience on top, not a restriction.
+
 ### Phase 5 — Creator toolchain front end + creator installer
 
 - `Setup-CourseStudioCreator.ps1` per the table above (asset store, Studio repo/npm/Playwright,
