@@ -817,10 +817,15 @@ internal static partial class CourseScenePatcher
                 if (variantTee != null) variantTee.transform.SetPositionAndRotation(teePosition, teeRotation);
             }
 
-            // The baked furniture keeps the document yaw, which points the pad and sign sideways to
-            // the play line; turn the whole node to the same rotation the game grounds the player on.
+            // The baked furniture's own yaw already aims its +Z - the pad's depth and the sign
+            // face - from the tee at the basket, so the sign meets the walking player head-on.
+            // The game's tee-pad object needs the extra quarter-turn above because the game
+            // grounds the player on the pad's left axis; the free-standing furniture does not.
+            // Handing it teeRotation turned every sign 90 degrees onto its edge, invisible from
+            // the tee, so it takes aimRotation: the same play-line direction the pad is grounded
+            // towards, without the quarter-turn.
             var furniture = FindTeeFurniture(mapScene, i + 1);
-            if (furniture != null) furniture.transform.rotation = teeRotation;
+            if (furniture != null) furniture.transform.rotation = aimRotation;
             if (autoHoles != null)
             {
                 try

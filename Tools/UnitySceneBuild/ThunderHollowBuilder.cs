@@ -1143,13 +1143,30 @@ public static class ThunderHollowBuilder
         Debug.Log($"ThunderHollow: {built} structures placed (visual only, no colliders)");
     }
 
-    // Studio's tee furniture: a white tee pad with the hole's blue number panel and a HOLE sign on
-    // a post, at every tee, turned down the fairway. Visual only, like the amenity marks.
+    // Studio's tee furniture: a white tee pad with the hole's blue number panel and Studio's own
+    // tee sign behind it, at every tee, turned down the fairway. Visual only, like the amenity
+    // marks. The sign follows Studio's createTeePad model (three/courseModels.ts): the node's +Z
+    // is the throw direction, so the sign stands behind the pad's back edge and a little to its
+    // side, its board facing the walking player (-Z), on two wood posts. The board and post
+    // dimensions are Studio's feet values converted to metres.
     static void BuildTeeFurniture(TerrainDataJson terrainJson, HolesJson holes)
     {
         var root = new GameObject("ThunderHollowTeeFurniture");
         root.isStatic = true;
         const float ft = 0.3048f;
+        // Studio's tee-sign offsets from the pad centre (courseModels' createTeePad): 2.5 ft
+        // behind the pad along the throw axis and 1.5 ft outside its side edge; the board is
+        // 1.8 x 1.2 ft on posts 4.15 ft tall with the face centred 3.6 ft up.
+        const float signSideM = 1.2f + 1.5f * ft;
+        const float signBehindM = 1.8f + 2.5f * ft;
+        const float postR = 0.12f * ft;
+        const float postH = 4.15f * ft;
+        const float postSpread = 0.7f * ft;
+        const float postBehindBoard = 0.19f * ft;
+        const float boardW = 1.8f * ft;
+        const float boardH = 1.2f * ft;
+        const float boardT = 0.12f * ft;
+        const float boardY = 3.6f * ft;
         for (int i = 0; i < holes.holes.Count; i++)
         {
             var h = holes.holes[i];
@@ -1162,8 +1179,31 @@ public static class ThunderHollowBuilder
             // Dimensions are metres, not feet: the feet-scaled pad read as a shoebox from the tee.
             AddProp(node, PrimitiveType.Cube, 2.4f, 0.06f, 3.6f, "#f8fafc", new Vector3(0f, 0.03f, 0f));
             AddProp(node, PrimitiveType.Cube, 1.2f, 0.07f, 1.8f, "#3b82f6", new Vector3(0f, 0.035f, 0f));
-            AddProp(node, PrimitiveType.Cube, 0.08f, 1.6f, 0.08f, "#52525b", new Vector3(0.9f, 0.8f, 0f));
-            AddProp(node, PrimitiveType.Cube, 1.2f, 0.7f, 0.06f, "#ffffff", new Vector3(0.9f, 1.45f, 0f), $"tee-sign-{i + 1}.png");
+            // The sign stands on its own ground a couple of metres behind the pad: sample the
+            // terrain under its offset (rotated by the node's yaw) so sloping tees neither float
+            // nor swallow the posts.
+            float yawRad = h.yaw * Mathf.Deg2Rad;
+            float lx = signSideM, lz = -signBehindM;
+            float signWorldX = h.x + lx * Mathf.Cos(yawRad) + lz * Mathf.Sin(yawRad);
+            float signWorldZ = h.z - lx * Mathf.Sin(yawRad) + lz * Mathf.Cos(yawRad);
+            float signBaseY = SampleTerrainMeters(terrainJson, signWorldX, signWorldZ) - baseY;
+            for (int s = -1; s <= 1; s += 2)
+                AddProp(node, PrimitiveType.Cylinder, postR * 2f, postH, postR * 2f, "#5b4636",
+                    new Vector3(signSideM + s * postSpread, signBaseY + postH * 0.5f, -signBehindM - postBehindBoard));
+            AddProp(node, PrimitiveType.Cube, boardW, boardH, boardT, "#14532d",
+                new Vector3(signSideM, signBaseY + boardY, -signBehindM));
+            // The sign reads from both sides, the way Studio's board does on the walk-in: a textured
+            // face on each side of the thin board. Unity's cube shows the texture mirrored on one
+            // of its Z faces, so the faces are quads instead - each turned to read from its own
+            // side - a hair clear of the board so nothing z-fights through it. Measured in the
+            // scene render: a Unity quad's drawn face looks towards -Z, so the face for the tee
+            // side (+Z of the board) carries the 180-degree turn.
+            var faceTeeSide = AddProp(node, PrimitiveType.Quad, boardW, boardH, 1f, "#14532d",
+                new Vector3(signSideM, signBaseY + boardY, -signBehindM + boardT * 0.5f + 0.004f), $"tee-sign-{i + 1}.png");
+            var faceWalkInSide = AddProp(node, PrimitiveType.Quad, boardW, boardH, 1f, "#14532d",
+                new Vector3(signSideM, signBaseY + boardY, -signBehindM - boardT * 0.5f - 0.004f), $"tee-sign-{i + 1}.png");
+            faceTeeSide.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+            faceWalkInSide.transform.localRotation = Quaternion.identity;
         }
         Debug.Log($"ThunderHollow: {holes.holes.Count} tee pads and signs placed");
     }
@@ -1444,11 +1484,16 @@ public static class ThunderHollowBuilder
     }
 
     // A unit primitive scaled to size (metres), its collider removed, at a local offset.
-    static void AddProp(GameObject parent, PrimitiveType type, float sx, float sy, float sz, string colorHex, Vector3 localPos, string texFile = null)
+    static GameObject AddProp(GameObject parent, PrimitiveType type, float sx, float sy, float sz, string colorHex, Vector3 localPos, string texFile = null)
     {
         var go = GameObject.CreatePrimitive(type);
         go.name = "prop";
         go.transform.parent = parent.transform;
+        // Reparenting preserves the world pose, so a fresh primitive under an already-rotated node
+        // kept the node's yaw inverted as its local rotation - every prop stood at world identity
+        // no matter which way its tee faced, and the tee signs ended up 90 degrees across the
+        // play line. The local frame is what the offsets above mean, so pin it.
+        go.transform.localRotation = Quaternion.identity;
         go.transform.localPosition = localPos;
         // Unity primitives: cube is 1 m, cylinder is 1 m across and 2 m tall
         go.transform.localScale = type == PrimitiveType.Cylinder
@@ -1458,12 +1503,25 @@ public static class ThunderHollowBuilder
         if (col != null) UnityEngine.Object.DestroyImmediate(col);
         go.isStatic = true;
         var mr = go.GetComponent<MeshRenderer>();
-        mr.sharedMaterial = GetOrBuildMaterial($"Assets/ThunderHollow/Materials/prop_{colorHex.Trim('#')}.mat", "ThunderHollowProp_" + colorHex, ParseColor(colorHex), 0.4f);
         if (texFile != null)
         {
+            // A textured prop gets a material of its own, named after its texture: sharing the
+            // colour's material and setting _BaseMap on it left every prop of that colour showing
+            // the last texture built, which made all eighteen tee signs read "HOLE 18".
+            var texKey = Path.GetFileNameWithoutExtension(texFile);
+            // White base colour: URP Lit multiplies _BaseColor into the texture, so a tinted base
+            // darkened the sign graphic into near-black.
+            mr.sharedMaterial = GetOrBuildMaterial(
+                $"Assets/ThunderHollow/Materials/prop_{colorHex.Trim('#')}_{texKey}.mat",
+                "ThunderHollowProp_" + colorHex + "_" + texKey, Color.white, 0.4f);
             var tex = LoadDataTexture(texFile);
             if (tex != null) mr.sharedMaterial.SetTexture("_BaseMap", tex);
         }
+        else
+        {
+            mr.sharedMaterial = GetOrBuildMaterial($"Assets/ThunderHollow/Materials/prop_{colorHex.Trim('#')}.mat", "ThunderHollowProp_" + colorHex, ParseColor(colorHex), 0.4f);
+        }
+        return go;
     }
 
     // The terrain's own matte shader: Studio's ground has no sheen at any angle, so the terrain
