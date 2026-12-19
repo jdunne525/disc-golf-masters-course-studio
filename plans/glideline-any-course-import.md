@@ -261,6 +261,34 @@ invalidating every installed map, and building several courses from one Studio g
 - **GUI import surface** is small but it is new write access to the library: it must pass the same
   overwrite-refusal and traversal tests as the existing install path before it ships.
 
+## Open questions to settle before implementing (person's calls; defaults proposed)
+
+1. **Base course/layout for generated courses.** The loader clones a runtime layout from a real game
+   course (`baseCourse`), so every generated course must name one. Default: the creator tool offers
+   a dropdown of the game's original courses (MinokaSprings, CanonPark, …) and records the choice in
+   the map-file manifest; no silent global default.
+2. **Mirror axis per course.** Default: the creator tool tries `x` (Thunder Hollow's axis), runs
+   `VerifyWorldMapping`, and shows the person a one-glance top-down render of hole 1 against the
+   Studio document to confirm before packaging. Chirality is a visual call; never inherit silently.
+3. **Course card image.** Default: derive the card from the document's embedded background photo
+   (every document carries one); the existing editor card flow stays available for replacement.
+4. **Course id / name collisions in a library.** Default: refuse to overwrite an installed map with
+   a different content hash; require an explicit `--Overwrite`-style confirm, matching the project's
+   existing overwrite-refusal rule. Same-name different-content is an error, not a merge.
+5. **Unity version tolerance in the creator installer.** Default: require exactly the builder's
+   tested version (6000.3.27f1) and refuse others, because interop/URP behaviour has bitten before;
+   widening the range is a later, tested change.
+6. **Where the creator toolchain lives.** Default: in this repository under `Tools/` (the scripts
+   are already here), with the creator installer as an extra release artifact — not a separate repo,
+   to keep one review and one history.
+7. **Acceptance course.** Default: Dellwood (Blue layout, `activeLayout`) is the end-to-end acceptance
+   course, with Thunder Hollow re-imported as the no-regression baseline. In-game verification needs
+   a person at the keyboard for the consolidated pass.
+
+Things that do **not** need a decision: document schema probing details, asset-store hashing,
+endpoint safety rules (all follow existing project rules), and the `lidar.trees` question (an
+investigation item inside Phase 4, decided from what online Studio actually renders).
+
 ## Explicit decisions made here (and why)
 
 - **Map file = the existing course package, extended** (manifest provenance + format version)
