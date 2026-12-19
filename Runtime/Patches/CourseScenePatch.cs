@@ -1082,9 +1082,12 @@ internal static partial class CourseScenePatcher
     {
         if (_teeFurnitureRoot == null)
         {
+            // Any builder course names its furniture root "<CourseId>TeeFurniture" (the UnitySceneBuild
+            // builder prefixes with its course id); matching the suffix keeps imported scenes from
+            // other courses working without another literal per course.
             foreach (var root in mapScene.GetRootGameObjects())
             {
-                if (root.name == "ThunderHollowTeeFurniture")
+                if (root.name.EndsWith("TeeFurniture", StringComparison.Ordinal))
                 {
                     _teeFurnitureRoot = root.transform;
                     break;

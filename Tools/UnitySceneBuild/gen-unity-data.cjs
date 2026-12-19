@@ -400,5 +400,25 @@ for (const item of (doc.items || [])) {
 fs.writeFileSync(path.join(OUT, 'rocks.json'), JSON.stringify({ rocks }));
 console.log(`rocks.json: ${rocks.length} rocks`);
 
+// ---- course-build.json ----
+// The Unity builder's per-course configuration (plans/glideline-any-course-import.md, Phase 2):
+// the course id is the GameObject prefix and the owned Assets/ folder, the sun comes from the
+// document's own style block, and the mirror axis is the x mirror every validator proves. Pass
+// --course-id to name the build (Thunder Hollow re-imports use ThunderHollow); without it the
+// slugged document name decides.
+const courseIdArg = (() => { const i = process.argv.indexOf('--course-id'); return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : null; })();
+const courseId = courseIdArg || String(doc.name || doc.id || 'course').toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 24) || 'Course';
+const sunAngle = Number.isFinite(style.sunAngle) ? style.sunAngle
+  : (Number.isFinite(LOOK3D.sunFrom) ? LOOK3D.sunFrom : 250);
+const sunHeight = Number.isFinite(style.sunHeight) ? style.sunHeight : 80;
+fs.writeFileSync(path.join(OUT, 'course-build.json'), JSON.stringify({
+  courseId,
+  sceneId: courseId,
+  sunAzimuthDegrees: sunAngle,
+  sunElevationDegrees: sunHeight,
+  mirrorAxis: 'x',
+}, null, 2) + '\n');
+console.log(`course-build.json: ${courseId}, sun ${sunAngle}/${sunHeight}, mirror x`);
+
 // sanity: tee/basket heights for the world layout (informational)
 console.log(`holes: ${docHoles.length}`);

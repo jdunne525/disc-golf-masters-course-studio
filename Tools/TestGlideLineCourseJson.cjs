@@ -60,6 +60,13 @@ test("gen-unity-data emits hole numbers, basket positions and rocks", () => with
     assert.ok(Math.abs(first.z - 100 * FT) < 0.02, `tee z ${first.z}`);
     const rocks = JSON.parse(fs.readFileSync(path.join(dir, "rocks.json"), "utf8"));
     assert.ok(Array.isArray(rocks.rocks) && rocks.rocks.length === 0, "the fixture has no rock items");
+    // The builder's per-course config records the sun from the document and the x mirror.
+    const buildConfig = JSON.parse(fs.readFileSync(path.join(dir, "course-build.json"), "utf8"));
+    assert.strictEqual(buildConfig.mirrorAxis, "x");
+    // The fixture carries no style block, so the documented defaults apply.
+    const fixtureStyle = readFixture().style || {};
+    assert.strictEqual(buildConfig.sunAzimuthDegrees, fixtureStyle.sunAngle !== undefined ? fixtureStyle.sunAngle : 250);
+    assert.strictEqual(buildConfig.sunElevationDegrees, fixtureStyle.sunHeight !== undefined ? fixtureStyle.sunHeight : 80);
 }));
 
 test("gen-unity-data honours hole numbers and document order fallback", () => withTempDir((dir) => {

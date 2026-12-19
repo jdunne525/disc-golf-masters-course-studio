@@ -237,7 +237,45 @@ public class SceneryJson
 
 public static class ThunderHollowBuilder
 {
-    const string ScenePath = "Assets/Scenes/ThunderHollow.unity";
+    // Per-course build configuration (plans/glideline-any-course-import.md, Phase 2). gen-unity-data.cjs
+    // writes course-build.json into the data folder from the Studio document: the course id doubles
+    // as the GameObject prefix and the owned Assets/ folder, the scene id names Assets/Scenes/<id>.unity,
+    // and the sun comes from the document's style.sunAngle / style.sunHeight (look3d.sunFrom as the
+    // fallback gen-unity-data records). Absent config means the Thunder Hollow defaults, so the
+    // historic single-course flow keeps building unchanged. The class name stays ThunderHollowBuilder:
+    // the documented -executeMethod entry point must not move.
+    [System.Serializable]
+    public class CourseBuildConfig
+    {
+        public string courseId = "ThunderHollow";
+        public string sceneId = "";
+        public float sunAzimuthDegrees = 250f;
+        public float sunElevationDegrees = 80f;
+        public string mirrorAxis = "x";
+    }
+
+    static CourseBuildConfig _cfg;
+    static CourseBuildConfig Cfg
+    {
+        get
+        {
+            if (_cfg == null)
+            {
+                var fromData = LoadOptionalJson<CourseBuildConfig>("Assets/Data/course-build.json");
+                _cfg = fromData ?? new CourseBuildConfig();
+                if (string.IsNullOrWhiteSpace(_cfg.courseId)) _cfg.courseId = "ThunderHollow";
+                if (string.IsNullOrWhiteSpace(_cfg.sceneId)) _cfg.sceneId = _cfg.courseId;
+                // The scene data, validators and CourseScenePatch all mirror about X. A z mirror
+                // would need the builders and both validators re-derived together; refuse loudly.
+                if (!string.Equals(_cfg.mirrorAxis, "x", StringComparison.OrdinalIgnoreCase))
+                    throw new NotSupportedException($"mirrorAxis '{_cfg.mirrorAxis}' is not implemented; the builder, the validators and the loader placement all mirror about X today.");
+            }
+            return _cfg;
+        }
+    }
+
+    static string ScenePath => "Assets/Scenes/" + Cfg.sceneId + ".unity";
+    static string AssetRoot => "Assets/" + Cfg.courseId;
     const string BuildDir = "build";
     // The headless export of Studio's own tree meshes (Tools/ExportStudioTrees): when the Unity
     // project carries studio-tree-export/manifest.json the builder instantiates those exact meshes
@@ -260,7 +298,7 @@ public static class ThunderHollowBuilder
             var groundJson = LoadOptionalJson<GroundJson>("Assets/Data/ground.json");
             var sceneryJson = LoadOptionalJson<SceneryJson>("Assets/Data/scenery.json");
             var holesJson = LoadOptionalJson<HolesJson>("Assets/Data/holes.json");
-            Debug.Log($"ThunderHollow: terrain {terrainJson.sizeX}x{terrainJson.sizeZ}, {terrainJson.widthMeters}x{terrainJson.lengthMeters} m, {treesJson.trees.Count} trees, ground areas {(groundJson?.areas?.Count ?? 0)}, scenery {(sceneryJson?.structures?.Count ?? 0)} structures");
+            Debug.Log($"{Cfg.courseId}: terrain {terrainJson.sizeX}x{terrainJson.sizeZ}, {terrainJson.widthMeters}x{terrainJson.lengthMeters} m, {treesJson.trees.Count} trees, ground areas {(groundJson?.areas?.Count ?? 0)}, scenery {(sceneryJson?.structures?.Count ?? 0)} structures");
 
             EnsureFolders();
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -279,16 +317,16 @@ public static class ThunderHollowBuilder
 
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene, ScenePath);
-            Debug.Log($"ThunderHollow: scene saved to {ScenePath}");
+            Debug.Log($"{Cfg.courseId}: scene saved to {ScenePath}");
 
             MatteEverything();
             AddSceneToBuildSettings();
             BuildBundle();
-            Debug.Log("ThunderHollow: BUILD COMPLETE");
+            Debug.Log($"{Cfg.courseId}: BUILD COMPLETE");
         }
         catch (Exception e)
         {
-            Debug.LogError("ThunderHollow build failed: " + e);
+            Debug.LogError($"{Cfg.courseId} build failed: " + e);
             throw;
         }
     }
@@ -311,9 +349,9 @@ public static class ThunderHollowBuilder
     {
         // Clean slate: the builder owns everything under Assets/ThunderHollow, and a stale leaf or
         // terrain material from an earlier look would otherwise survive into the bundle.
-        if (AssetDatabase.IsValidFolder("Assets/ThunderHollow"))
-            AssetDatabase.DeleteAsset("Assets/ThunderHollow");
-        foreach (var folder in new[] { "Assets/Data", "Assets/Scenes", "Assets/ThunderHollow", "Assets/ThunderHollow/Meshes", "Assets/ThunderHollow/Materials", "Assets/ThunderHollow/Textures" })
+        if (AssetDatabase.IsValidFolder(AssetRoot))
+            AssetDatabase.DeleteAsset(AssetRoot);
+        foreach (var folder in new[] { "Assets/Data", "Assets/Scenes", AssetRoot, $"{AssetRoot}/Meshes", $"{AssetRoot}/Materials", $"{AssetRoot}/Textures" })
         {
             if (!AssetDatabase.IsValidFolder(folder))
             {
@@ -325,7 +363,7 @@ public static class ThunderHollowBuilder
 
     static GameObject BuildTerrain(TerrainDataJson data, GroundJson ground, TreesJson trees, HolesJson holes)
     {
-        var go = new GameObject("ThunderHollowTerrain");
+        var go = new GameObject($"{Cfg.courseId}Terrain");
         // Unity's terrain surface grows from the transform's position in +X/+Z (local 0..size), it is
         // not centred on the transform: a top-down probe render showed the surface anchored at the
         // transform, offset half a map from the trees and holes. Keep the transform at the origin so
@@ -354,9 +392,9 @@ public static class ThunderHollowBuilder
             albedo = MakeNoiseTexture("terrain-layer", new Color(0.30f, 0.45f, 0.22f), new Color(0.24f, 0.38f, 0.17f));
             groundNormal = null;
         }
-        AssetDatabase.CreateAsset(albedo, "Assets/ThunderHollow/Textures/ground-albedo.tex");
+        AssetDatabase.CreateAsset(albedo, $"{AssetRoot}/Textures/ground-albedo.tex");
         if (groundNormal != null)
-            AssetDatabase.CreateAsset(groundNormal, "Assets/ThunderHollow/Textures/ground-normal.tex");
+            AssetDatabase.CreateAsset(groundNormal, $"{AssetRoot}/Textures/ground-normal.tex");
 
         // The visible surface: the same grid as the collider at full resolution, carrying Studio's
         // baked albedo and normals under the matte shader. The Terrain component is gone: its
@@ -364,14 +402,14 @@ public static class ThunderHollowBuilder
         // ground with a specular term; a mesh renderer with a runtime material is the path the leaf,
         // bark and structure materials proved carries textures and custom shaders through the
         // bundle, and the matte shader has no specular term at all, so no sheen at any angle.
-        var groundGo = new GameObject("ThunderHollowGround");
+        var groundGo = new GameObject($"{Cfg.courseId}Ground");
         // The ground mesh vertices are authored centred on their own local origin, so the ground
         // object carries the half-size offset itself.
         groundGo.transform.position = new Vector3(data.widthMeters * 0.5f, 0f, data.lengthMeters * 0.5f);
         groundGo.layer = 0;
         groundGo.isStatic = true;
         var groundMesh = BuildGroundMesh(data, heightRange, data.sizeX);
-        AssetDatabase.CreateAsset(groundMesh, "Assets/ThunderHollow/Meshes/ground.mesh");
+        AssetDatabase.CreateAsset(groundMesh, $"{AssetRoot}/Meshes/ground.mesh");
         var mf = groundGo.AddComponent<MeshFilter>();
         mf.sharedMesh = groundMesh;
         var mr = groundGo.AddComponent<MeshRenderer>();
@@ -380,7 +418,7 @@ public static class ThunderHollowBuilder
         // Studio normal sheet rides the same way the albedo does (a runtime texture on a renderer
         // material - the path proven through the bundle), at a modest scale so the surface reads
         // grainy up close without catching the sun.
-        var groundMat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ThunderHollowGroundMaterial" };
+        var groundMat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = $"{Cfg.courseId}GroundMaterial" };
         groundMat.SetTexture("_BaseMap", albedo);
         if (groundNormal != null)
         {
@@ -396,7 +434,7 @@ public static class ThunderHollowBuilder
         mc.sharedMesh = groundMesh;
         mc.convex = false;
         AssetDatabase.SaveAssets();
-        Debug.Log("ThunderHollow: ground mesh built with baked albedo and scan-row normals under URP Lit");
+        Debug.Log($"{Cfg.courseId}: ground mesh built with baked albedo and scan-row normals under URP Lit");
 
         return go;
     }
@@ -442,12 +480,12 @@ public static class ThunderHollowBuilder
     }
     static void BuildTrees(GameObject terrainGo, TerrainDataJson terrainJson, TreesJson treesJson, HolesJson holesJson)
     {
-        var trunkMesh = GetOrBuildMesh("Assets/ThunderHollow/Meshes/trunk.mesh", () => MakeTrunkMesh());
-        var domeMesh = GetOrBuildMesh("Assets/ThunderHollow/Meshes/dome4.mesh", () => MakeDomeMesh());
-        var coneMesh = GetOrBuildMesh("Assets/ThunderHollow/Meshes/cone.mesh", () => MakeConeMesh());
-        var quadMesh = GetOrBuildMesh("Assets/ThunderHollow/Meshes/quad.mesh", () => MakeQuadMesh());
+        var trunkMesh = GetOrBuildMesh($"{AssetRoot}/Meshes/trunk.mesh", () => MakeTrunkMesh());
+        var domeMesh = GetOrBuildMesh($"{AssetRoot}/Meshes/dome4.mesh", () => MakeDomeMesh());
+        var coneMesh = GetOrBuildMesh($"{AssetRoot}/Meshes/cone.mesh", () => MakeConeMesh());
+        var quadMesh = GetOrBuildMesh($"{AssetRoot}/Meshes/quad.mesh", () => MakeQuadMesh());
         var leafCards = new Dictionary<string, Material>();
-        System.IO.Directory.CreateDirectory("Assets/ThunderHollow/Meshes/crowns");
+        System.IO.Directory.CreateDirectory($"{AssetRoot}/Meshes/crowns");
 
         // Studio's own exported tree meshes win when the export is present in the project; the
         // classic StudioTreeKit shapes stay as the documented fallback for an export-less build.
@@ -459,11 +497,11 @@ public static class ThunderHollowBuilder
 
         // look3d.trees is #7a4b26; under the warm sun it read salmon, so the trunk sits a shade
         // darker than the palette entry while staying the same hue family.
-        var trunkMat = GetOrBuildMaterial("Assets/ThunderHollow/Materials/trunk.mat", "ThunderHollowTrunk", new Color(0.35f, 0.22f, 0.12f), 0.9f);
-        trunkMat.SetTexture("_BaseMap", GetOrBuildTexture("Assets/ThunderHollow/Textures/bark-noise.tex", () => MakeNoiseTexture("bark-noise", new Color(0.42f, 0.30f, 0.18f), new Color(0.24f, 0.16f, 0.10f))));
+        var trunkMat = GetOrBuildMaterial($"{AssetRoot}/Materials/trunk.mat", $"{Cfg.courseId}Trunk", new Color(0.35f, 0.22f, 0.12f), 0.9f);
+        trunkMat.SetTexture("_BaseMap", GetOrBuildTexture($"{AssetRoot}/Textures/bark-noise.tex", () => MakeNoiseTexture("bark-noise", new Color(0.42f, 0.30f, 0.18f), new Color(0.24f, 0.16f, 0.10f))));
         // A little grain over the canopy colours so crowns do not read as flat blobs; the colours
         // themselves are the document's, lifted the way Studio lifts them (see gen-unity-data.cjs).
-        var canopyNoise = GetOrBuildTexture("Assets/ThunderHollow/Textures/canopy-noise.tex", () => MakeCanopyNoise());
+        var canopyNoise = GetOrBuildTexture($"{AssetRoot}/Textures/canopy-noise.tex", () => MakeCanopyNoise());
         var leafMaterials = new Dictionary<string, Material>();
 
         // The baked tree geometry is gone: its solid foliage colliders made discs bounce off
@@ -472,8 +510,8 @@ public static class ThunderHollowBuilder
         // Baked Studio trees stay in the bundle while the game's own foliage templates are still
         // being identified; the swap replaces them once the templates are proven reachable.
         const bool BakeTreesIntoScene = true;
-        var treesRoot = new GameObject("ThunderHollowTrees");
-        Debug.Log("ThunderHollow: tree base heights computed bilinearly from terrain.json");
+        var treesRoot = new GameObject($"{Cfg.courseId}Trees");
+        Debug.Log($"{Cfg.courseId}: tree base heights computed bilinearly from terrain.json");
         var dumpPos = new System.Text.StringBuilder();
         var manifest = new System.Text.StringBuilder();
         int index = 0;
@@ -650,7 +688,7 @@ public static class ThunderHollowBuilder
         System.IO.File.WriteAllText(System.IO.Path.GetFullPath(BuildDir) + "/tree-dump.json", dumpPos.ToString());
         System.IO.File.WriteAllText("Assets/Data/trees-manifest.json", "[" + manifest.ToString().TrimEnd(',') + "]");
         AssetDatabase.SaveAssets();
-        Debug.Log($"ThunderHollow: {index} trees placed");
+        Debug.Log($"{Cfg.courseId}: {index} trees placed");
     }
 
     // Studio's underbrush: the bushes, briars, weeds and thicket shrubs Studio auto-grows in its
@@ -668,7 +706,7 @@ public static class ThunderHollowBuilder
     static void BuildUnderbrush(StudioTreesManifest studio, TerrainDataJson terrainJson, HolesJson holesJson,
         Mesh[] barkMeshes, Mesh[] leafMeshes, Dictionary<string, Material> leafMats, Dictionary<string, Material> barkMats)
     {
-        var root = new GameObject("ThunderHollowUnderbrush");
+        var root = new GameObject($"{Cfg.courseId}Underbrush");
         int placed = 0;
         int skipped = 0;
         foreach (var b in studio.brush)
@@ -714,7 +752,7 @@ public static class ThunderHollowBuilder
             placed++;
         }
         root.isStatic = true;
-        Debug.Log($"ThunderHollow: {placed} underbrush instances from Studio's own export ({skipped} inside fairway corridors skipped)");
+        Debug.Log($"{Cfg.courseId}: {placed} underbrush instances from Studio's own export ({skipped} inside fairway corridors skipped)");
     }
 
     // The fairway region of a point: true when it sits inside any hole's fairway corridor - the
@@ -769,7 +807,7 @@ public static class ThunderHollowBuilder
         string path = Path.Combine(StudioTreesDir, "manifest.json");
         if (!File.Exists(path))
         {
-            Debug.Log("ThunderHollow: no " + path + "; trees use the classic StudioTreeKit shapes (run Tools/ExportStudioTrees/run-export.cjs for the exact ones)");
+            Debug.Log($"{Cfg.courseId}: no " + path + "; trees use the classic StudioTreeKit shapes (run Tools/ExportStudioTrees/run-export.cjs for the exact ones)");
             return null;
         }
         var manifest = JsonUtility.FromJson<StudioTreesManifest>(File.ReadAllText(path));
@@ -799,9 +837,9 @@ public static class ThunderHollowBuilder
             foreach (var b in manifest.brush)
                 if (b.p < 0 || b.p >= manifest.protos.Count)
                     throw new InvalidOperationException($"{path} brush references missing proto {b.p}");
-            Debug.Log($"ThunderHollow: {manifest.brush.Count} underbrush spots in the export");
+            Debug.Log($"{Cfg.courseId}: {manifest.brush.Count} underbrush spots in the export");
         }
-        Debug.Log($"ThunderHollow: trees use Studio's exported meshes ({manifest.protos.Count} protos, {manifest.trees.Count} trees)");
+        Debug.Log($"{Cfg.courseId}: trees use Studio's exported meshes ({manifest.protos.Count} protos, {manifest.trees.Count} trees)");
         return manifest;
     }
 
@@ -1016,7 +1054,7 @@ public static class ThunderHollowBuilder
     {
         string key = LeafKey(color);
         if (cache.TryGetValue(key, out var existing)) return existing;
-        var mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ThunderHollowFoliage" };
+        var mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = $"{Cfg.courseId}Foliage" };
         mat.SetColor("_BaseColor", color);
         mat.SetFloat("_Smoothness", 0.05f);
         mat.SetFloat("_Cull", 0f);
@@ -1031,7 +1069,7 @@ public static class ThunderHollowBuilder
         // Saved as an asset: a runtime material's shader keywords do not survive the bundle the
         // way an asset's do, and without them the alpha test never runs and the cards render as
         // opaque black rectangles.
-        string path = "Assets/ThunderHollow/Materials/leaf-" + key + ".mat";
+        string path = $"{AssetRoot}/Materials/leaf-" + key + ".mat";
         var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
         if (mat != null && mat.shader.name != "Universal Render Pipeline/Lit")
         {
@@ -1042,12 +1080,12 @@ public static class ThunderHollowBuilder
         }
         if (mat == null)
         {
-            mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ThunderHollowLeafCard" };
+            mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = $"{Cfg.courseId}LeafCard" };
             AssetDatabase.CreateAsset(mat, path);
         }
         // The atlas has to be a real imported texture: a runtime texture referenced by an asset
         // material is not bundled, and the card then renders as flat _BaseColor white.
-        string texPath = "Assets/ThunderHollow/Textures/leaf-" + key + ".png";
+        string texPath = $"{AssetRoot}/Textures/leaf-" + key + ".png";
         var atlas = MakeLeafAtlas(color);
         File.WriteAllBytes(texPath, atlas.EncodeToPNG());
         UnityEngine.Object.DestroyImmediate(atlas);
@@ -1091,7 +1129,7 @@ public static class ThunderHollowBuilder
             Mathf.Round(color.r * 16) / 16f,
             Mathf.Round(color.g * 16) / 16f,
             Mathf.Round(color.b * 16) / 16f);
-        var material = GetOrBuildMaterial($"Assets/ThunderHollow/Materials/leaf_{key}.mat", "ThunderHollowLeaf_" + key, bucket, 0.15f);
+        var material = GetOrBuildMaterial($"{AssetRoot}/Materials/leaf_{key}.mat", $"{Cfg.courseId}Leaf_" + key, bucket, 0.15f);
         material.SetTexture("_BaseMap", noise);
         cache[key] = material;
         return material;
@@ -1103,7 +1141,7 @@ public static class ThunderHollowBuilder
 
     static void BuildStructures(TerrainDataJson terrainJson, SceneryJson scenery)
     {
-        var root = new GameObject("ThunderHollowStructures");
+        var root = new GameObject($"{Cfg.courseId}Structures");
         root.isStatic = true;
         int built = 0;
         foreach (var s in scenery.structures)
@@ -1150,7 +1188,7 @@ public static class ThunderHollowBuilder
                 wallTris.Add(v0); wallTris.Add(v0 + 3); wallTris.Add(v0 + 2);
             }
             var wallMesh = MakeMeshUV($"th-structure-{built}-walls", wallVerts, wallTris, wallUvs);
-            AssetDatabase.CreateAsset(wallMesh, $"Assets/ThunderHollow/Meshes/structure_{built}_walls.mesh");
+            AssetDatabase.CreateAsset(wallMesh, $"{AssetRoot}/Meshes/structure_{built}_walls.mesh");
 
             // Roof: a flat cap, or a low pyramid/hip apex over the centroid
             var roofVerts = new List<Vector3>();
@@ -1177,7 +1215,7 @@ public static class ThunderHollowBuilder
             }
             var roofMesh = MakeMeshUV($"th-structure-{built}-roof", roofVerts, roofTris,
                 roofVerts.ConvertAll(p => new Vector2(p.x / 4f, p.z / 4f)));
-            AssetDatabase.CreateAsset(roofMesh, $"Assets/ThunderHollow/Meshes/structure_{built}_roof.mesh");
+            AssetDatabase.CreateAsset(roofMesh, $"{AssetRoot}/Meshes/structure_{built}_roof.mesh");
 
             var node = new GameObject($"structure_{s.kind}_{built}");
             node.transform.parent = root.transform;
@@ -1186,7 +1224,7 @@ public static class ThunderHollowBuilder
             wallGo.transform.parent = node.transform;
             var wmf = wallGo.AddComponent<MeshFilter>(); wmf.sharedMesh = wallMesh;
             var wmr = wallGo.AddComponent<MeshRenderer>();
-            var wallMat = GetFaceMaterial($"Assets/ThunderHollow/Materials/structure_{built}_wall.mat", $"ThunderHollowStructure{built}Wall", s.wallColor);
+            var wallMat = GetFaceMaterial($"{AssetRoot}/Materials/structure_{built}_wall.mat", $"{Cfg.courseId}Structure{built}Wall", s.wallColor);
             var wallTex = LoadDataTexture("bld-lap.jpg");
             if (wallTex != null) wallMat.SetTexture("_BaseMap", wallTex);
             wmr.sharedMaterial = wallMat;
@@ -1194,14 +1232,14 @@ public static class ThunderHollowBuilder
             roofGo.transform.parent = node.transform;
             var rmf = roofGo.AddComponent<MeshFilter>(); rmf.sharedMesh = roofMesh;
             var rmr = roofGo.AddComponent<MeshRenderer>();
-            var roofMat = GetFaceMaterial($"Assets/ThunderHollow/Materials/structure_{built}_roof.mat", $"ThunderHollowStructure{built}Roof", s.roofColor);
+            var roofMat = GetFaceMaterial($"{AssetRoot}/Materials/structure_{built}_roof.mat", $"{Cfg.courseId}Structure{built}Roof", s.roofColor);
             var roofTex = LoadDataTexture(roof == "pyramid" ? "bld-roofmetal.jpg" : roof == "hip" ? "bld-shakes.jpg" : "bld-slate.jpg");
             if (roofTex != null) roofMat.SetTexture("_BaseMap", roofTex);
             rmr.sharedMaterial = roofMat;
             built++;
         }
         AssetDatabase.SaveAssets();
-        Debug.Log($"ThunderHollow: {built} structures placed (visual only, no colliders)");
+        Debug.Log($"{Cfg.courseId}: {built} structures placed (visual only, no colliders)");
     }
 
     // Studio's tee furniture: a white tee pad with the hole's blue number panel and Studio's own
@@ -1212,7 +1250,7 @@ public static class ThunderHollowBuilder
     // dimensions are Studio's feet values converted to metres.
     static void BuildTeeFurniture(TerrainDataJson terrainJson, HolesJson holes)
     {
-        var root = new GameObject("ThunderHollowTeeFurniture");
+        var root = new GameObject($"{Cfg.courseId}TeeFurniture");
         root.isStatic = true;
         const float ft = 0.3048f;
         // Studio's tee-sign offsets from the pad centre (courseModels' createTeePad): 2.5 ft
@@ -1266,7 +1304,7 @@ public static class ThunderHollowBuilder
             faceTeeSide.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
             faceWalkInSide.transform.localRotation = Quaternion.identity;
         }
-        Debug.Log($"ThunderHollow: {holes.holes.Count} tee pads and signs placed");
+        Debug.Log($"{Cfg.courseId}: {holes.holes.Count} tee pads and signs placed");
     }
 
     // Studio's tufts: grass clumps and wildflowers in the lawn and the rough, none on fairways,
@@ -1284,7 +1322,7 @@ public static class ThunderHollowBuilder
         var grassMesh = LoadMeshFromModel("Assets/Data/ez-obj/grass.obj");
         if (grassMesh == null)
         {
-            Debug.LogWarning("ThunderHollow: grass model missing; tufts skipped");
+            Debug.LogWarning($"{Cfg.courseId}: grass model missing; tufts skipped");
             return;
         }
         var grassTex = ForceAlphaTexture("Assets/Data/ez-obj/grass-0.png");
@@ -1327,7 +1365,7 @@ public static class ThunderHollowBuilder
             }
         }
 
-        var root = new GameObject("ThunderHollowTufts");
+        var root = new GameObject($"{Cfg.courseId}Tufts");
         root.isStatic = true;
         var tuftMat = TuftMaterial(grassTex);
         AddTuftRenderer(root, "grass", MergeInstances(grassMesh, grassSpots), tuftMat);
@@ -1336,7 +1374,7 @@ public static class ThunderHollowBuilder
             var mesh = LoadMeshFromModel($"Assets/Data/ez-obj/flower_{color}.obj");
             if (mesh == null) continue;
             var tex = ForceAlphaTexture($"Assets/Data/ez-obj/flower_{color}-0.png");
-            var mat = GetFaceMaterial($"Assets/ThunderHollow/Materials/flower_{color}.mat", $"ThunderHollowFlower{color}", "#ffffff");
+            var mat = GetFaceMaterial($"{AssetRoot}/Materials/flower_{color}.mat", $"{Cfg.courseId}Flower{color}", "#ffffff");
             if (tex != null) mat.SetTexture("_BaseMap", tex);
             var ci = color == "blue" ? 0 : color == "white" ? 1 : 2;
             var subset = new List<(Vector3 pos, float yaw, float scale)>();
@@ -1454,7 +1492,7 @@ public static class ThunderHollowBuilder
             }
         }
         AssetDatabase.SaveAssets();
-        Debug.Log($"ThunderHollow: {grassSpots.Count} grass tufts and {flowerSpots.Count} flowers scattered; fairways carry {fairGrassSpots.Count} short grass tufts and {weeds} little weeds");
+        Debug.Log($"{Cfg.courseId}: {grassSpots.Count} grass tufts and {flowerSpots.Count} flowers scattered; fairways carry {fairGrassSpots.Count} short grass tufts and {weeds} little weeds");
     }
 
     // Studio's weeds protos in the tree export - the underbrush growth "weeds" (goldenrod,
@@ -1488,16 +1526,16 @@ public static class ThunderHollowBuilder
             }
         }
         if (found.Count == 0)
-            Debug.LogWarning("ThunderHollow: no weeds protos in the tree export; the fairway cover is short grass only");
+            Debug.LogWarning($"{Cfg.courseId}: no weeds protos in the tree export; the fairway cover is short grass only");
         else
-            Debug.Log($"ThunderHollow: {found.Count} weeds protos for the fairway cover");
+            Debug.Log($"{Cfg.courseId}: {found.Count} weeds protos for the fairway cover");
         return found;
     }
 
     static void AddTuftRenderer(GameObject root, string name, Mesh mesh, Material mat)
     {
         if (mesh == null || mesh.vertexCount == 0) return;
-        AssetDatabase.CreateAsset(mesh, $"Assets/ThunderHollow/Meshes/{name}.mesh");
+        AssetDatabase.CreateAsset(mesh, $"{AssetRoot}/Meshes/{name}.mesh");
         var go = new GameObject(name);
         go.transform.parent = root.transform;
         go.isStatic = true;
@@ -1515,12 +1553,12 @@ public static class ThunderHollowBuilder
             // ask for it: create it through the kit instead of assuming it is already loaded.
             shader = StudioTreeKit.LeafShader();
         var mat = new Material(shader);
-        mat.name = "ThunderHollowTuft";
+        mat.name = $"{Cfg.courseId}Tuft";
         if (tex != null) mat.SetTexture("_BaseMap", tex);
         mat.SetColor("_Tint", new Color(0.42f, 0.6f, 0.32f));
         mat.SetVector("_SunDir", StudioSunDir());
         // Runtime materials do not survive the bundle path; the tuft material must be an asset.
-        AssetDatabase.CreateAsset(mat, "Assets/ThunderHollow/Materials/tuft.mat");
+        AssetDatabase.CreateAsset(mat, $"{AssetRoot}/Materials/tuft.mat");
         return mat;
     }
 
@@ -1656,7 +1694,7 @@ public static class ThunderHollowBuilder
     // meshes with their colliders removed: they are marks on the ground, not obstacles.
     static void BuildAmenities(TerrainDataJson terrainJson, SceneryJson scenery)
     {
-        var root = new GameObject("ThunderHollowAmenities");
+        var root = new GameObject($"{Cfg.courseId}Amenities");
         root.isStatic = true;
         const float ft = 0.3048f;
         int built = 0;
@@ -1695,7 +1733,7 @@ public static class ThunderHollowBuilder
             }
             built++;
         }
-        Debug.Log($"ThunderHollow: {built} amenity marks placed (visual only, no colliders)");
+        Debug.Log($"{Cfg.courseId}: {built} amenity marks placed (visual only, no colliders)");
     }
 
     // A unit primitive scaled to size (metres), its collider removed, at a local offset.
@@ -1727,14 +1765,14 @@ public static class ThunderHollowBuilder
             // White base colour: URP Lit multiplies _BaseColor into the texture, so a tinted base
             // darkened the sign graphic into near-black.
             mr.sharedMaterial = GetOrBuildMaterial(
-                $"Assets/ThunderHollow/Materials/prop_{colorHex.Trim('#')}_{texKey}.mat",
-                "ThunderHollowProp_" + colorHex + "_" + texKey, Color.white, 0.4f);
+                $"{AssetRoot}/Materials/prop_{colorHex.Trim('#')}_{texKey}.mat",
+                $"{Cfg.courseId}Prop_" + colorHex + "_" + texKey, Color.white, 0.4f);
             var tex = LoadDataTexture(texFile);
             if (tex != null) mr.sharedMaterial.SetTexture("_BaseMap", tex);
         }
         else
         {
-            mr.sharedMaterial = GetOrBuildMaterial($"Assets/ThunderHollow/Materials/prop_{colorHex.Trim('#')}.mat", "ThunderHollowProp_" + colorHex, ParseColor(colorHex), 0.4f);
+            mr.sharedMaterial = GetOrBuildMaterial($"{AssetRoot}/Materials/prop_{colorHex.Trim('#')}.mat", $"{Cfg.courseId}Prop_" + colorHex, ParseColor(colorHex), 0.4f);
         }
         return go;
     }
@@ -1785,8 +1823,8 @@ public static class ThunderHollowBuilder
 
     static Shader TerrainMatteShader()
     {
-        Directory.CreateDirectory("Assets/ThunderHollow/Shaders");
-        string path = "Assets/ThunderHollow/Shaders/TerrainMatte.shader";
+        Directory.CreateDirectory($"{AssetRoot}/Shaders");
+        string path = $"{AssetRoot}/Shaders/TerrainMatte.shader";
         if (!File.Exists(path) || File.ReadAllText(path) != TerrainShaderSource)
         {
             File.WriteAllText(path, TerrainShaderSource);
@@ -1838,8 +1876,8 @@ public static class ThunderHollowBuilder
         // Studio's own line colours for the two kinds (the sheet carries grain, not colour), and
         // the grain sheet's sRGB-decoded mean - the tint compensates for it so the ribbon's mean
         // albedo lands on the Studio colour instead of half as dark.
-        var dirtMat = MakeScanRibbonMaterial("ThunderHollowPathDirtMaterial", 5f, HexColor("#9f8450"));
-        var roadMat = MakeScanRibbonMaterial("ThunderHollowRoadMaterial", 6f, HexColor("#6b7280"));
+        var dirtMat = MakeScanRibbonMaterial($"{Cfg.courseId}PathDirtMaterial", 5f, HexColor("#9f8450"));
+        var roadMat = MakeScanRibbonMaterial($"{Cfg.courseId}RoadMaterial", 6f, HexColor("#6b7280"));
 
         var dirtVerts = new List<Vector3>(); var dirtUvs = new List<Vector2>(); var dirtTris = new List<int>();
         var roadVerts = new List<Vector3>(); var roadUvs = new List<Vector2>(); var roadTris = new List<int>();
@@ -1891,9 +1929,9 @@ public static class ThunderHollowBuilder
             }
         }
 
-        CreateRibbonObject("ThunderHollowPathOverlay", "th-path-overlay-dirt", dirtVerts, dirtUvs, dirtTris, dirtMat);
-        CreateRibbonObject("ThunderHollowRoadOverlay", "th-path-overlay-road", roadVerts, roadUvs, roadTris, roadMat);
-        Debug.Log("ThunderHollow: path overlay ribbons built with Studio scan tiles (dirt paths, asphalt roads)");
+        CreateRibbonObject($"{Cfg.courseId}PathOverlay", "th-path-overlay-dirt", dirtVerts, dirtUvs, dirtTris, dirtMat);
+        CreateRibbonObject($"{Cfg.courseId}RoadOverlay", "th-path-overlay-road", roadVerts, roadUvs, roadTris, roadMat);
+        Debug.Log($"{Cfg.courseId}: path overlay ribbons built with Studio scan tiles (dirt paths, asphalt roads)");
     }
 
     static void CreateRibbonObject(string goName, string meshName, List<Vector3> verts, List<Vector2> uvs, List<int> tris, Material mat)
@@ -1907,8 +1945,8 @@ public static class ThunderHollowBuilder
         for (int i = 0; i < normals.Length; i++) normals[i] = Vector3.up;
         mesh.SetNormals(normals);
         mesh.RecalculateBounds();
-        AssetDatabase.CreateAsset(mesh, $"Assets/ThunderHollow/Meshes/{meshName}.mesh");
-        AssetDatabase.CreateAsset(mat, $"Assets/ThunderHollow/Materials/{mat.name}.mat");
+        AssetDatabase.CreateAsset(mesh, $"{AssetRoot}/Meshes/{meshName}.mesh");
+        AssetDatabase.CreateAsset(mat, $"{AssetRoot}/Materials/{mat.name}.mat");
         var go = new GameObject(goName);
         go.transform.position = Vector3.zero;
         go.layer = 0;
@@ -1983,12 +2021,12 @@ public static class ThunderHollowBuilder
         {
             // Kept as the fallback behind the photo dome: if the dome is ever clipped by a near
             // far-plane, the view still ends in sky instead of the pale void.
-            var skyMat = new Material(skyShader) { name = "ThunderHollowSky" };
+            var skyMat = new Material(skyShader) { name = $"{Cfg.courseId}Sky" };
             skyMat.SetColor("_Tint", new Color(0.42f, 0.56f, 0.72f));
             skyMat.SetFloat("_SunSize", 0.4f);
             skyMat.SetFloat("_Exposure", 0.55f);
             skyMat.SetFloat("_Brightness", 1.0f);
-            AssetDatabase.CreateAsset(skyMat, "Assets/ThunderHollow/Materials/sky.mat");
+            AssetDatabase.CreateAsset(skyMat, $"{AssetRoot}/Materials/sky.mat");
             RenderSettings.skybox = skyMat;
         }
         BuildSkyDome(terrainJson);
@@ -2003,18 +2041,18 @@ public static class ThunderHollowBuilder
     static void BuildSkyDome(TerrainDataJson terrainJson)
     {
         const string skyAssetPath = "Assets/Data/sky-midday.jpg";
-        var texAsset = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/ThunderHollow/Textures/sky-midday.tex");
+        var texAsset = AssetDatabase.LoadAssetAtPath<Texture2D>($"{AssetRoot}/Textures/sky-midday.tex");
         if (texAsset == null)
         {
             if (!File.Exists(skyAssetPath))
             {
-                Debug.LogWarning("ThunderHollow: no sky photo at Assets/Data/sky-midday.jpg; keeping the procedural skybox");
+                Debug.LogWarning($"{Cfg.courseId}: no sky photo at Assets/Data/sky-midday.jpg; keeping the procedural skybox");
                 return;
             }
             var photo = new Texture2D(2, 2, TextureFormat.RGBA32, false);
             if (!photo.LoadImage(File.ReadAllBytes(skyAssetPath)))
             {
-                Debug.LogWarning("ThunderHollow: sky photo failed to decode; keeping the procedural skybox");
+                Debug.LogWarning($"{Cfg.courseId}: sky photo failed to decode; keeping the procedural skybox");
                 return;
             }
             // LoadImage keeps the picture's top row at texture row 0, and the picture runs zenith (top)
@@ -2036,7 +2074,7 @@ public static class ThunderHollowBuilder
             texAsset = new Texture2D(w, h + band, TextureFormat.RGBA32, false) { name = "th-sky-midday" };
             texAsset.SetPixels(dst);
             texAsset.Apply(false);
-            AssetDatabase.CreateAsset(texAsset, "Assets/ThunderHollow/Textures/sky-midday.tex");
+            AssetDatabase.CreateAsset(texAsset, $"{AssetRoot}/Textures/sky-midday.tex");
         }
 
         const float radius = 1200f;
@@ -2079,16 +2117,16 @@ public static class ThunderHollowBuilder
         mesh.uv = uvs.ToArray();
         mesh.triangles = tris.ToArray();
         mesh.RecalculateNormals();
-        AssetDatabase.CreateAsset(mesh, "Assets/ThunderHollow/Meshes/sky-dome.mesh");
+        AssetDatabase.CreateAsset(mesh, $"{AssetRoot}/Meshes/sky-dome.mesh");
 
         var shader = Shader.Find("Universal Render Pipeline/Unlit");
         if (shader == null) throw new InvalidOperationException("URP Unlit shader not found");
-        var mat = new Material(shader) { name = "ThunderHollowSkyDome" };
+        var mat = new Material(shader) { name = $"{Cfg.courseId}SkyDome" };
         mat.SetTexture("_BaseMap", texAsset);
         mat.SetFloat("_Cull", 0f); // seen from inside; winding is not worth trusting across tools
-        AssetDatabase.CreateAsset(mat, "Assets/ThunderHollow/Materials/sky-dome.mat");
+        AssetDatabase.CreateAsset(mat, $"{AssetRoot}/Materials/sky-dome.mat");
 
-        var dome = new GameObject("ThunderHollowSkyDome");
+        var dome = new GameObject($"{Cfg.courseId}SkyDome");
         dome.transform.position = center;
         dome.isStatic = true;
         var mf = dome.AddComponent<MeshFilter>(); mf.sharedMesh = mesh;
@@ -2096,7 +2134,7 @@ public static class ThunderHollowBuilder
         mr.sharedMaterial = mat;
         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         mr.receiveShadows = false;
-        Debug.Log("ThunderHollow: photo sky dome built");
+        Debug.Log($"{Cfg.courseId}: photo sky dome built");
     }
 
     // The sun must not mirror off any imported polygon: every Lit material in the scene gets zero
@@ -2116,7 +2154,7 @@ public static class ThunderHollowBuilder
             m.SetColor(Shader.PropertyToID("_SpecularColor"), Color.black);
             polished++;
         }
-        Debug.Log($"ThunderHollow: {polished} materials made matte against sun reflection");
+        Debug.Log($"{Cfg.courseId}: {polished} materials made matte against sun reflection");
     }
 
     static void AddSceneToBuildSettings()
@@ -2133,8 +2171,8 @@ public static class ThunderHollowBuilder
     // lights crowns from - Studio lights each card from where it sits on the crown.
     static Vector3 StudioSunDir()
     {
-        float az = -250f * Mathf.Deg2Rad; // scene is mirrored about X; the sun mirrors with it
-        float el = 80f * Mathf.Deg2Rad;
+        float az = -Cfg.sunAzimuthDegrees * Mathf.Deg2Rad; // scene is mirrored about X; the sun mirrors with it
+        float el = Cfg.sunElevationDegrees * Mathf.Deg2Rad;
         return new Vector3(Mathf.Cos(el) * Mathf.Sin(az), Mathf.Sin(el), Mathf.Cos(el) * Mathf.Cos(az));
     }
 
@@ -2155,7 +2193,7 @@ public static class ThunderHollowBuilder
         var bundleFile = Path.Combine(outDir, "scene");
         if (!File.Exists(bundleFile))
             throw new InvalidOperationException("AssetBundle build produced no 'scene' bundle file");
-        Debug.Log($"ThunderHollow: bundle written to {bundleFile} ({new FileInfo(bundleFile).Length / 1024f:F0} KB)");
+        Debug.Log($"{Cfg.courseId}: bundle written to {bundleFile} ({new FileInfo(bundleFile).Length / 1024f:F0} KB)");
     }
 
     // ---- ground bake ----
@@ -2179,7 +2217,7 @@ public static class ThunderHollowBuilder
         }
         catch (Exception e)
         {
-            Debug.LogWarning("ThunderHollow: background photo unavailable: " + e.Message);
+            Debug.LogWarning($"{Cfg.courseId}: background photo unavailable: " + e.Message);
             photo = null;
         }
 
@@ -2205,7 +2243,7 @@ public static class ThunderHollowBuilder
         }
         catch (Exception e)
         {
-            Debug.LogWarning("ThunderHollow: ground normals unavailable: " + e.Message);
+            Debug.LogWarning($"{Cfg.courseId}: ground normals unavailable: " + e.Message);
             normalSheet = null;
         }
 
@@ -2332,7 +2370,7 @@ public static class ThunderHollowBuilder
                     }
                 }
             }
-            Debug.Log($"ThunderHollow: fairway corridors override the tall grass on {painted} ground texels");
+            Debug.Log($"{Cfg.courseId}: fairway corridors override the tall grass on {painted} ground texels");
         }
 
         // Paths and roads stamped as ribbons of their Studio width
@@ -2496,7 +2534,7 @@ public static class ThunderHollowBuilder
         normalTex.SetPixels(npx);
         normalTex.Apply(false);
 
-        Debug.Log($"ThunderHollow: ground albedo baked at {T}x{T}, photo {(photo != null ? "yes" : "no")}, normals {(normalSheet != null ? "yes" : "no")}");
+        Debug.Log($"{Cfg.courseId}: ground albedo baked at {T}x{T}, photo {(photo != null ? "yes" : "no")}, normals {(normalSheet != null ? "yes" : "no")}");
         return tex;
     }
 
@@ -2704,7 +2742,7 @@ public static class ThunderHollowBuilder
 
     static string GuidGenerateAssetPath(string folder)
     {
-        // split "Assets/ThunderHollow/Materials" -> parent "Assets/ThunderHollow", folderName "Materials"
+        // split $"{AssetRoot}/Materials" -> parent AssetRoot, folderName "Materials"
         int slash = folder.LastIndexOf('/');
         return slash > 0 ? folder.Substring(0, slash) : "Assets";
     }
