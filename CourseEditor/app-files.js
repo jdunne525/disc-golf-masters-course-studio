@@ -107,6 +107,113 @@ async function exportCourse() {
   state.holeIndex = 0; renderEditor();
   toast(imported ? "Downloaded package files. Place scene bundles at their Maps paths and course files in Courses." : "Downloaded the course JSON and image assets. Keep them together in the Courses folder.");
 }
+async function installMapFile(file) {
+  // The player path of the map-file import: show the manifest summary, validate, then PUT the
+  // package to /api/install-package. Failure states name the problem (bad manifest, unknown
+  // format version, id collision) instead of a generic error.
+  if (!file) return;
+  let summary;
+  try {
+    summary = await readMapPackageSummary(file);
+  } catch (error) {
+    toast(error.message || "That file is not a Course Studio map file.");
+    return;
+  }
+  const courseList = summary.courses.map(function (course) {
+    return course.name + " (" + course.holes + " holes)";
+  }).join(", ");
+  let overwrite = false;
+  try {
+    const response = await fetch("/api/install-package", { method: "PUT", body: file });
+    if (response.status === 409) {
+      const problem = await response.json().catch(function () { return {}; });
+      const message = problem.error || "The map file could not be installed.";
+      if (/already exist/i.test(message) && window.confirm(message + "\n\nReplace the existing files?")) {
+        overwrite = true;
+      } else {
+        toast(message);
+        return;
+      }
+    }
+    if (overwrite) {
+      const retry = await fetch("/api/install-package?overwrite=1", { method: "PUT", body: file });
+      if (!retry.ok) { toast((await retry.json().catch(function () { return {}; })).error || "The map file could not be installed."); return; }
+      const result = await retry.json();
+      toast("Installed " + result.name + " " + result.version + " (" + courseList + "). Restart the game to load it.");
+      await loadInstalledMaps();
+      return;
+    }
+    if (!response.ok) { toast((await response.json().catch(function () { return {}; })).error || "The map file could not be installed."); return; }
+    const result = await response.json();
+    toast("Installed " + result.name + " " + result.version + " (" + courseList + "). Restart the game to load it.");
+    await loadInstalledMaps();
+  } catch (error) {
+    toast("The map file upload failed: " + (error.message || "the Course Studio server is unavailable."));
+  }
+}
+async function readMapPackageSummary(file) {
+  // Parse the ZIP's central directory in the browser to show name/version/holes before install;
+  // a file this cannot read is not a Course Studio map file.
+  const buffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let eocd = -1;
+  const earliest = Math.max(0, bytes.length - 22 - 65535);
+  for (let i = bytes.length - 22; i >= earliest; i--) {
+    if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error("That file is not a ZIP archive.");
+  const view = new DataView(buffer);
+  const entryCount = view.getUint16(eocd + 10, true);
+  const cdOffset = view.getUint32(eocd + 16, true);
+  const wanted = [];
+  let offset = cdOffset;
+  for (let n = 0; n < entryCount; n++) {
+    if (view.getUint32(offset, true) !== 0x02014b50) throw new Error("That file is not a Course Studio map file.");
+    const method = view.getUint16(offset + 10, true);
+    const compressedSize = view.getUint32(offset + 20, true);
+    const nameLength = view.getUint16(offset + 28, true);
+    const extraLength = view.getUint16(offset + 30, true);
+    const commentLength = view.getUint16(offset + 32, true);
+    const localOffset = view.getUint32(offset + 42, true);
+    const name = new TextDecoder().decode(bytes.subarray(offset + 46, offset + 46 + nameLength));
+    if (name === "manifest.json" || /^Payload\/Courses\/[^/]+\.json$/.test(name)) wanted.push({ name, method, compressedSize, localOffset });
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  async function readEntry(entry) {
+    const localNameLength = view.getUint16(entry.localOffset + 26, true);
+    const localExtraLength = view.getUint16(entry.localOffset + 28, true);
+    const data = bytes.subarray(entry.localOffset + 30 + localNameLength + localExtraLength, entry.localOffset + 30 + localNameLength + localExtraLength + entry.compressedSize);
+    if (entry.method === 0) return data;
+    if (typeof DecompressionStream !== "function") throw new Error("This browser cannot read compressed map files; use a current browser.");
+    const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  const manifestEntry = wanted.find(function (entry) { return entry.name === "manifest.json"; });
+  if (!manifestEntry) throw new Error("That file is not a Course Studio map file (no manifest.json).");
+  let manifest;
+  try { manifest = JSON.parse(new TextDecoder().decode(await readEntry(manifestEntry))); }
+  catch (error) { throw new Error("The map file's manifest is damaged."); }
+  if (!manifest || manifest.packageType !== "DiscGolfMastersCourse" || manifest.schemaVersion !== 1) {
+    throw new Error("That file is not a Course Studio map file.");
+  }
+  if (manifest.mapFileFormat != null && Number(manifest.mapFileFormat) !== 1) {
+    throw new Error("This map file uses map file format " + manifest.mapFileFormat + "; this Course Studio reads format 1.");
+  }
+  const courses = [];
+  for (const entry of wanted) {
+    if (entry.name === "manifest.json") continue;
+    try {
+      const course = JSON.parse(new TextDecoder().decode(await readEntry(entry)));
+      if (course && typeof course.id === "string") courses.push({ name: course.name || course.id, holes: Array.isArray(course.holes) ? course.holes.length : 0 });
+    } catch (error) { /* the install reports a damaged course JSON precisely */ }
+  }
+  return {
+    name: manifest.name || manifest.id,
+    version: manifest.version || "?",
+    courses: courses,
+    minimumCourseStudioVersion: manifest.minimumCourseStudioVersion || "",
+  };
+}
 function pathLeaf(path) { return String(path || "").replace(/\\/g, "/").split("/").pop(); }
 async function ensureDirectoryPath(root, relativePath) {
   let directory = root;

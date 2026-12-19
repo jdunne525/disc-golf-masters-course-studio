@@ -17,6 +17,8 @@ function bindEvents() {
   byId("library-installed").addEventListener("click", function () { showMapLibrary("installed"); });
   byId("open-course-from-disk").addEventListener("click", function () { byId("course-file").click(); });
   byId("course-file").addEventListener("change", function (event) { const file = event.target.files && event.target.files[0]; if (file) openCourseFile(file); event.target.value = ""; });
+  byId("install-map-file").addEventListener("click", function () { byId("map-package-file").click(); });
+  byId("map-package-file").addEventListener("change", function (event) { const file = event.target.files && event.target.files[0]; if (file) installMapFile(file); event.target.value = ""; });
   byId("export-course").addEventListener("click", exportCourse);
   byId("add-hole").addEventListener("click", addHole); byId("remove-hole").addEventListener("click", removeCurrentHole);
   byId("course-name").addEventListener("input", function (event) { setCourseName(event.target.value); });

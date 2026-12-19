@@ -2,8 +2,10 @@
 
 const http = require("node:http");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { listInstalledMaps, deleteInstalledMap } = require("./map-catalog");
+const { installMapPackage, PackageImportError, MAX_ZIP_BYTES } = require("./package-import");
 
 const root = path.resolve(__dirname);
 const configuredPluginRoot = process.env.DGM_COURSE_EDITOR_PLUGIN_DIR;
@@ -28,6 +30,85 @@ const courseFiles = path.resolve(contentRoot, "Courses");
 const mapsRoot = path.resolve(contentRoot, "Maps");
 const port = Number(process.env.DGM_COURSE_EDITOR_PORT) || 4170;
 const readOnly = process.env.DGM_COURSE_EDITOR_READ_ONLY === "1";
+// The version a map file's minimumCourseStudioVersion gate is checked against: the release
+// manifest beside the source editor when it is there; an installed plugin folder usually has
+// none, and the gate then reports through the install instead.
+let serverVersion = "";
+for (const candidate of [path.resolve(root, "..", "package-manifest.json"), path.resolve(pluginRoot, "package-manifest.json")]) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(candidate, "utf8"));
+    if (parsed && typeof parsed.pluginVersion === "string") { serverVersion = parsed.pluginVersion; break; }
+  } catch (error) { /* no readable manifest here */ }
+}
+
+function respondJson(response, status, value) {
+  response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  response.end(JSON.stringify(value));
+}
+
+// POST/PUT /api/install-package — the player path of the map-file import: the request body is the
+// map-file ZIP. Staged in its own temporary file (cleaned up here, only this file), validated and
+// extracted through the package rules, then installed into the course library. Read-only mode
+// blocks it exactly like /api/install; overwriting existing files needs ?overwrite=1, which the
+// UI only sends after the player confirms.
+function handleInstallPackage(request, response, url) {
+  if (readOnly) {
+    respondJson(response, 403, { error: "Course Studio server is in read-only mode." });
+    return;
+  }
+  const overwrite = url.searchParams.get("overwrite") === "1" || request.headers["x-dgm-overwrite"] === "1";
+  const stagingDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "dgm-editor-map-import-"));
+  const stagingFile = path.join(stagingDirectory, "map-file.zip");
+  const output = fs.createWriteStream(stagingFile);
+  let received = 0;
+  let oversized = false;
+  const cleanup = () => {
+    try { output.destroy(); } catch (error) { /* already closed */ }
+    try { fs.rmSync(stagingDirectory, { recursive: true, force: true }); } catch (error) { /* best effort */ }
+  };
+  output.on("error", function () {
+    cleanup();
+    if (!response.headersSent) respondJson(response, 500, { error: "Could not stage the map file." });
+  });
+  request.on("data", function (chunk) {
+    received += chunk.length;
+    if (received > MAX_ZIP_BYTES) {
+      oversized = true;
+      cleanup();
+      respondJson(response, 413, { error: "The map file is too large." });
+      request.destroy();
+    }
+  });
+  request.on("error", function () {
+    cleanup();
+    if (!response.headersSent) respondJson(response, 400, { error: "Could not read the map file upload." });
+  });
+  request.on("end", function () {
+    if (oversized || response.headersSent) return;
+    output.end(function () {
+      let result;
+      try {
+        result = installMapPackage({
+          zipPath: stagingFile,
+          contentRoot: contentRoot,
+          courseFiles: courseFiles,
+          overwrite: overwrite,
+          currentVersion: serverVersion,
+        });
+      } catch (error) {
+        const status = error instanceof PackageImportError ? error.statusCode : 500;
+        respondJson(response, status, { error: error.message || "The map file could not be installed." });
+        return;
+      } finally {
+        cleanup();
+      }
+      respondJson(response, 200, Object.assign({
+        message: "Map file installed. Restart the game to load it.",
+      }, result));
+    });
+  });
+  request.pipe(output);
+}
 const contentTypes = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -134,8 +215,13 @@ const server = http.createServer(function (request, response) {
     return;
   }
 
+  if ((request.method === "PUT" || request.method === "POST") && pathname === "/api/install-package") {
+    handleInstallPackage(request, response, new URL(request.url, "http://127.0.0.1"));
+    return;
+  }
+
   if (request.method !== "GET" && request.method !== "HEAD") {
-    response.writeHead(405, { "Allow": "GET, HEAD, PUT, DELETE" }).end("Method not allowed");
+    response.writeHead(405, { "Allow": "GET, HEAD, PUT, POST, DELETE" }).end("Method not allowed");
     return;
   }
 

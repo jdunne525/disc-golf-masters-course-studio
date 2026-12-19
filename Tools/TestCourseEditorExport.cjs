@@ -18,6 +18,7 @@ function createServerHarness(editorHostRoot, dataRoot = editorHostRoot, readOnly
   fs.mkdirSync(path.join(dataRoot, "Maps"), { recursive: true });
   fs.copyFileSync(path.join(editorSource, "server.js"), path.join(editorRoot, "server.js"));
   fs.copyFileSync(path.join(editorSource, "map-catalog.js"), path.join(editorRoot, "map-catalog.js"));
+  fs.copyFileSync(path.join(editorSource, "package-import.js"), path.join(editorRoot, "package-import.js"));
   let requestHandler;
   const httpStub = {
     createServer(handler) {
@@ -32,6 +33,7 @@ function createServerHarness(editorHostRoot, dataRoot = editorHostRoot, readOnly
     require: function (name) {
       if (name === "node:http") return httpStub;
       if (name === "./map-catalog") return require(path.join(editorRoot, "map-catalog.js"));
+      if (name === "./package-import") return require(path.join(editorRoot, "package-import.js"));
       return require(name);
     },
     __dirname: editorRoot,

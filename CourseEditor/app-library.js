@@ -11,6 +11,7 @@ function renderLibrary() {
   byId("library-title").textContent = installed ? "Installed maps" : "Choose a course map";
   byId("course-search").placeholder = installed ? "Find an installed map" : "Find an original course";
   byId("new-imported-map").hidden = !installed;
+  byId("install-map-file").hidden = !installed;
   byId("open-course-from-disk").hidden = !installed;
   byId("refresh-installed-maps").hidden = !installed;
   byId("refresh-installed-maps").disabled = state.installedMapsLoading;
