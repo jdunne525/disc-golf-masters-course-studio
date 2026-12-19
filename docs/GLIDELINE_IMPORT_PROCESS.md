@@ -1,37 +1,71 @@
 # GlideLine Studio course import process
 
-This document describes exactly how the **Thunder Hollow** course was imported from a GlideLine
-Studio course document, and what it would take to import a *different* Studio course with the
-current code. It is written for the state of the repository as it stands now (commit `9614635`,
-`X0.(main).105`). Generalizing the pipeline into a turnkey "import any Studio course" tool is
-deferred; this note is the honest inventory of what exists, what is hardcoded, and what extra work
-a second course would need.
+This document describes how a GlideLine Studio course document becomes an in-game map today, what a
+second course needs with the current code, and where the pieces live. It is written for the state
+of the repository as it stands now (commit `5957f00`, `X0.(main).129`). The previous revision was
+pinned to `.105`; everything that changed since (the course library, the Studio tree-mesh export as
+the primary tree path, path/road overlays, hole signs, underbrush, fairway grass, the generalized
+autostart gate) is folded in below.
+
+The forward-looking plan — what to change so someone can import *any* Studio course through Course
+Studio alone — is `plans/glideline-any-course-import.md`. This document is the honest inventory of
+what exists now.
 
 ## The shape of the import
 
-A Studio course becomes an in-game map through five stages:
+A Studio course becomes an in-game map through six stages:
 
-1. **Document → data files.** A Node script reads the Studio `.dgcourse` document and emits the
-   geometry/colour data the Unity builder consumes.
-1b. **Document → Studio's exact tree meshes.** A headless browser grows every course tree through
-   Studio's own `create3dTree` code path and exports the near-detail meshes, textures and a per-tree
-   manifest (`Tools/ExportStudioTrees`).
+1. **Document → Studio's public assets.** A Node script copies the texture scans, sign graphics,
+   sky plates and ez models from a local GlideLine Studio checkout into the Unity project
+   (`Tools/ImportGlideLineAssets.cjs`).
+1b. **Document → data files.** A Node script reads the Studio `.dgcourse` document and emits the
+   geometry/colour data the Unity builder consumes (`Tools/UnitySceneBuild/gen-unity-data.cjs`).
+1c. **Document → Studio's exact tree meshes.** A headless browser grows every course tree through
+   Studio's own `create3dTree` code path and exports the near-detail meshes, textures and a
+   per-tree manifest (`Tools/ExportStudioTrees`).
 2. **Data files → Unity scene + asset bundle.** A C# Unity builder constructs the terrain, trees,
-   ground, scenery and tee furniture, saves a `.unity` scene, and builds an AssetBundle. When the
-   Studio tree export is present the builder instantiates Studio's own meshes instead of the
-   classic look-alike shapes.
+   ground, path/road overlays, underbrush, fairway grass, scenery, tee furniture and hole signs,
+   saves a `.unity` scene, and builds an AssetBundle (`Tools/UnitySceneBuild/ThunderHollowBuilder.cs`).
 3. **Scene + bundle → installed map package.** The bundle, the tree manifest, the course JSON and a
-   card image are placed under the loader's plugin data folder.
-4. **Loader runtime → in-game round.** The BepInEx loader loads the bundle, places the holes, spawns
-   the player, repairs rendering, and (since `.105`) builds foliage-slowdown volumes from the tree
+   card image are placed in the player's **course library** (see stage 3 below).
+4. **Loader runtime → in-game round.** The BepInEx loader loads the bundle, places the holes,
+   spawns the player, repairs rendering, and builds foliage-slowdown volumes from the map's tree
    manifest.
+5. **Validation.** Two parameterized validators check placement and chirality against the document.
 
-Stages 1 and 1b produce the data; stage 2 turns it into everything visual and geometric. Stage 3 is
-file placement. Stage 4 is the runtime that makes it playable.
+Stages 1, 1b and 5 are course-agnostic and run against any Studio document with the standard export
+schema today. Stage 1c is parameterized by arguments. Stages 2 and 3 are Thunder-Hollow-specific in
+named constants and manual assembly; stage 4 is generic apart from two literals.
 
 ---
 
-## Stage 1 — Document → data files (generalizes)
+## Stage 1 — Document → Studio's public assets
+
+Tool: `Tools/ImportGlideLineAssets.cjs`
+
+```
+node Tools/ImportGlideLineAssets.cjs [studioRoot] [unityAssetsDir] [courseDocument]
+```
+
+- **Source of every model and texture:** a local checkout of the GlideLine Studio repo
+  (`G:\work\git\GlideLine` by default), specifically its `public/` tree — the ground colour/normal
+  scan sheets, building siding/roofing scans (`board`, `brick`, `clay`, `lap`, `metal`,
+  `roofmetal`, `shakes`, `shingles`, `slate`, `stone`, `stucco`), sign graphics (`classic`,
+  `fieldguide`, `openview`, `trailhead`), sky plates, backdrop plates, the chainlink fence texture,
+  and the ez grass/flower models. Every copied file is one Studio publishes in its `public/` tree,
+  byte for byte.
+- **Destination:** `<unity project>/Assets/Data`, under git-ignored paths. Nothing from `public/`
+  is ever committed to this repository.
+- The script also re-runs `gen-unity-data.cjs` afterwards, so ground/tree colours come from the
+  document's own `style` and `style.look3d` blocks.
+
+**Licensing:** GlideLine Studio is AGPL-3.0, and `public/ez` and `public/ground/SOURCES.md` carry
+their own notices. Anything pulled from Studio into a distributable bundle is derivative work; see
+`docs/PORTING_GUIDE.md` and `THIRD_PARTY_NOTICES.md` for the attribution requirements.
+
+---
+
+## Stage 1b — Document → data files (generalizes, verified on two courses)
 
 Tool: `Tools/UnitySceneBuild/gen-unity-data.cjs`
 
@@ -39,69 +73,95 @@ Tool: `Tools/UnitySceneBuild/gen-unity-data.cjs`
 node Tools/UnitySceneBuild/gen-unity-data.cjs <courseDocument.json> <outputDirectory>
 ```
 
-- **Input:** any GlideLine Studio `.dgcourse` document (Thunder Hollow's is
-  `maps/thunder-hollow.dgcourse (1).json`, ~8.2 MB).
+- **Input:** any GlideLine Studio `.dgcourse` document using the standard export schema.
 - **Output directory** receives:
-  - `terrain.json` — heightmap grid (Thunder Hollow: 257×257) in metres, plus size and height range.
-  - `trees.json` — every tree in metres with `{x, z, height, radius, color, type, rotY}`
-    (Thunder Hollow: 1122 trees; types `deciduous` / `conifer` / `bush`).
-  - `ground.json` — ground-bake inputs: plan bounds and area polygons with their colours.
+  - `terrain.json` — heightmap grid (always resampled to 257×257) in metres, plus size and height
+    range. The document's `terrainHeights` may be any grid spacing (Thunder Hollow: 13 ft, Dellwood:
+    20 ft) and any density; the script samples bilinearly with nearest-cell fallback.
+  - `trees.json` — every tree in metres with `{x, z, height, radius, color, type, rotY}`. Crown
+    colours are Studio's own `look3d.treeMix` (or the script's autumn-mix default) picked per tree
+    from a seed over the item id, matching Studio's `foliageTint`.
+  - `ground.json` — ground-bake inputs: plan bounds, area polygons (all `area` kinds, with Studio's
+    per-kind default colours under the course's own `style` colours), path/road/stream lines, and
+    the document's painted `groundPaint` squares.
   - `scenery.json` — structure footprints (wall/roof colours, heights) and amenity marks.
-  - `holes.json` — the 18 tees/baskets with yaw and positions.
-  - `background.jpg` — the card/backdrop image.
+  - `holes.json` — per-hole tee position and yaw, basket pairing filtered to the active layout's
+    tee level and pin position, and the fairway corridor (throw line widened by half the hole's
+    fairway width) for the builder's grass override.
+  - `background.jpg` — the document's embedded site photo, decoded.
 
 This step is **course-agnostic by design**: it takes the document path and output directory as
-arguments and contains no Thunder Hollow specifics. It will run against a different Studio course
-provided that course uses the same Studio export schema (same tree/terrain/hole field names).
+arguments and contains no course specifics. It has been run clean on both courses in `maps/`:
+
+| | Thunder Hollow | Canyons at Dellwood |
+| --- | --- | --- |
+| Document size | 8.4 MB | 4.4 MB |
+| Canvas / grid | 2002×1794 ft, 13 ft grid | 3200×1540 ft, 20 ft grid |
+| Terrain height samples | dense grid | 12 557 sparse samples |
+| Trees in `items` | 1 122 | 160 (93 deciduous, 47 conifer, 20 bush) |
+| Areas / lines | baked | 94 areas, 46 lines |
+| Structures / amenities | baked | 151 structures, 5 amenities |
+| Holes with tee+basket in active layout | 18 | 18 |
+| Background photo | decoded | decoded (2.9 MB JPEG) |
 
 > Caveat: the Studio document schema is not versioned or validated here. A course exported by a
 > different Studio version, or one with unusual tree types or a different canvas convention, may
-> produce data the builder mis-reads. The validators in Stage 5 are the safety net.
+> produce data the builder mis-reads. The validators in stage 5 are the safety net.
 
 ---
 
-## Stage 1b — Studio's exact tree meshes (headless export)
+## Stage 1c — Studio's exact tree meshes (headless export)
 
 Tool: `Tools/ExportStudioTrees` (see its README for setup and arguments)
 
 ```
-node Tools\ExportStudioTrees\serve-doc.cjs "maps\thunder-hollow.dgcourse (1).json"   # + vite on 5199
-node Tools\ExportStudioTrees\run-export.cjs
+node Tools\ExportStudioTrees\serve-doc.cjs "<course document>"        # + vite on 5199 in the Studio repo
+node Tools\ExportStudioTrees\run-export.cjs --doc "<course document>" --unity <project> --glideline <studio repo>
 ```
 
-A headless Chromium grows all 1122 course trees through Studio's real `create3dTree` path
+A headless Chromium grows all course trees through Studio's real `create3dTree` path
 (`@dgreenheck/ez-tree`) and writes, per unique tree proto (Thunder Hollow: 117 protos):
 `tree_N_{bark,leaves}.obj` (positions, normals, UVs), the 12 runtime textures as vertically
 flipped PNGs into the Unity project's `Assets/Data/studio-trees/textures/`, and
-`studio-tree-export/manifest.json` mapping every course tree to its proto, tint, height, spread and
-lean. The run cross-checks its OBJ writer against three's `GLTFExporter` + `Tools/GlbToObj.cjs`
-before writing the manifest.
+`studio-tree-export/manifest.json` mapping every course tree (and its underbrush spots) to its
+proto, tint, height, spread and lean. The run cross-checks its OBJ writer against three's
+`GLTFExporter` + `Tools/GlbToObj.cjs` before writing the manifest.
+
+All four paths are arguments (`--doc`, `--unity`, `--glideline`, `--chromium`); nothing here is
+Thunder Hollow-specific in code, only in defaults. **It requires a working local GlideLine Studio
+checkout** (`npm install` + Playwright + esbuild in that repo) — this is the one stage that cannot
+run from the Course Studio release alone today.
 
 The builder consumes the manifest when present (`ThunderHollow: trees use Studio's exported meshes`)
 and falls back to the classic `StudioTreeKit` shapes when absent. Visual scale follows the manifest;
-colliders, `tree-dump.json` and the runtime tree manifest keep the Stage 1 `trees.json` numbers, so
-the Stage 5 validators are unaffected. Known fidelity limits (leaf `onBeforeCompile` tint, no LOD
-ladder, unwired bark AO) are listed in `Tools/ExportStudioTrees/README.md`.
+colliders, `tree-dump.json` and the runtime tree manifest keep the stage-1b `trees.json` numbers,
+so the validators are unaffected. Known fidelity limits (leaf `onBeforeCompile` tint, no LOD ladder,
+unwired bark AO) are listed in `Tools/ExportStudioTrees/README.md`.
 
 ---
 
-## Stage 2 — Data files → Unity scene + bundle (Thunder-specific)
+## Stage 2 — Data files → Unity scene + bundle (Thunder-specific names)
 
-Tool: `Tools/UnitySceneBuild/ThunderHollowBuilder.cs`, run headless through Unity:
+Tool: `Tools/UnitySceneBuild/ThunderHollowBuilder.cs` (2 954 lines), run headless through Unity:
 
 ```
 Unity.exe -batchmode -nographics -projectPath <unity-project> \
   -executeMethod ThunderHollowBuilder.Run -logFile <log> -quit
 ```
 
-The builder reads `Assets/Data/{terrain,trees,ground,scenery,holes}.json`, constructs the scene, and
-writes:
+The builder reads `Assets/Data/{terrain,trees,ground,scenery,holes}.json` and the Studio tree
+export, constructs the scene, and writes:
 
 - `Assets/Scenes/ThunderHollow.unity` — the scene.
 - `build/scene` — the AssetBundle (`assetBundleName = "scene"`, `assetNames = { ScenePath }`).
 - `Assets/Data/trees-manifest.json` — `{x, z, y, h, t}` per tree, written beside the data so the
   runtime can read it as a plain file (streamed scene bundles refuse `LoadAsset`).
 - `build/tree-dump.json` — computed tree positions, used only by the validators.
+
+Beyond terrain, trees and ground, the current builder also produces: path/road ribbon overlays with
+Studio's scan tiles, instanced cutout underbrush bushes, fairway grass override (tall grass region
+replaced by mown tufts and weeds along each hole's corridor), tee pads, HOLE signs on Studio's sign
+model, and scenery structures from `scenery.json`.
 
 **What is hardcoded to Thunder Hollow here:**
 
@@ -111,13 +171,13 @@ writes:
 | Class / log names | `ThunderHollowBuilder`, `"ThunderHollow: …"` | throughout |
 | GameObject names | `ThunderHollowTerrain`, `ThunderHollowTrees`, `ThunderHollowTeeFurniture` | builder |
 | Bundle name | `scene` | `AssetBundleBuild.assetBundleName` |
-| Sun azimuth | `-250°` (mirrored with the scene) | builder |
-| Mirror axis | about **X** (engine handedness) | builder + validators |
+| Sun azimuth | `-250°`, hardcoded (should read the document's `style.sunAngle` / `look3d.sunFrom`) | builder leaf-shader setup |
+| Mirror axis | about **X**, applied unconditionally | builder + validators |
 
-The *geometry logic* (terrain sampling, tree construction from Studio's ez-tree species, ground
-bake, scenery, tee furniture in metres) reads the JSON and is therefore data-driven — but the class
-name, scene path, GameObject names and mirror/sun constants are Thunder Hollow literals. A second
-course needs either a parameterized builder or a duplicated/renamed one.
+The *geometry logic* (terrain sampling, tree construction from Studio's exported meshes, ground
+bake, overlays, scenery, tee furniture in metres) reads the JSON and is data-driven — but the class
+name, scene path, GameObject names, sun constant and mirror axis are Thunder Hollow literals. A
+second course needs either a parameterized builder or a duplicated/renamed one.
 
 > Build pitfall (recorded in the runbook): `BuildPipeline.BuildAssetBundles` success is reported from
 > `File.Exists`, so a **stale** `build/scene` from a failed build silently passes and gets deployed.
@@ -131,19 +191,22 @@ course needs either a parameterized builder or a duplicated/renamed one.
 
 ## Stage 3 — Assemble and install the map package (manual today)
 
-The installed layout under the loader's plugin data folder
-(`BepInEx/plugins/CustomCourseLoader/`) is:
+Since `X0.(main).115` player content lives in the **course library**: a folder outside the game and
+mod folders, named by `course-library.txt` beside the plugin dll (default
+`C:\Games\DiscGolfMasters_Courses`, or `Documents\Disc Golf Masters Courses`; with no pointer,
+content stays in `BepInEx/plugins/CustomCourseLoader/` as before — see the player guide's "Where
+your custom courses and maps live"). The installed layout is:
 
 ```
-Courses/<id>.json          loader-format course definition (schemaVersion 2)
-Courses/<id>-card.png      card image
-Maps/<id>-map/scene.bundle        the AssetBundle
-Maps/<id>-map/trees-manifest.json the tree manifest (plain file)
+<library>/Courses/<id>.json          loader-format course definition (schemaVersion 2)
+<library>/Courses/<id>-card.png      card image
+<library>/Maps/<id>-map/scene.bundle        the AssetBundle
+<library>/Maps/<id>-map/trees-manifest.json the tree manifest (plain file)
 ```
 
 **The course JSON is hand-assembled, not generated.** There is no script that turns the Studio
-document into the loader-format `Courses/<id>.json`. The Thunder Hollow file was reconstructed from
-the `_sandbox/pkg-test` backup. Its required fields (from `Domain/CourseDefinition.cs`):
+document into the loader-format `Courses/<id>.json`. Its required fields (from
+`Domain/CourseDefinition.cs`):
 
 - `schemaVersion` — must be `1` or `2` (the loader rejects anything else with
   `Unsupported schemaVersion`). **This is the field most often broken by hand-editing.**
@@ -154,8 +217,8 @@ the `_sandbox/pkg-test` backup. Its required fields (from `Domain/CourseDefiniti
   `mapTeePosition`, `mapBasketPosition`.
 - `mapScene` — `{ scenePath, bundlePath, dependencyBundlePaths }`.
 - `mapWorldBounds` — `{ minX, maxX, minZ, maxZ, groundY }`.
-- `mapLighting` — rendering/physics flags. Since `.105` this must include
-  `experimentalFoliageInteractions: true` for the foliage slowdown to run.
+- `mapLighting` — rendering/physics flags; must include `experimentalFoliageInteractions: true` for
+  the foliage slowdown to run.
 
 The record's runtime `CourseLayout` is cloned from a base course layout matched by `baseCourse` /
 `baseLayout` (`Services/CourseRegistry.cs`), so `baseCourse` must name a real game course
@@ -163,20 +226,24 @@ The record's runtime `CourseLayout` is cloned from a base course layout matched 
 
 ---
 
-## Stage 4 — Runtime (partly hardcoded)
+## Stage 4 — Runtime (mostly generic now)
 
-The loader runtime is mostly generic, but a few literals are Thunder Hollow:
+Since `.105` the runtime is generic in the parts that matter for a second course:
+
+- The foliage slowdown reads the tree manifest **from the course's own bundle path**
+  (`ImportedFoliageInteraction.ManifestPathFor` resolves
+  `Maps/<folder>/scene.bundle` → `<library>/Maps/<folder>/trees-manifest.json`), not a hardcoded
+  path. A map that ships no manifest falls back to a scene renderer scan.
+- The autostart gate is generic: `autostart.txt` beside the plugin, first line a course id or name,
+  forces any started round to resolve to that course (`Services/CourseRegistry.Selection.cs`). The
+  old `autostart-thunder.txt` gate remains only for the Thunder Hollow verification session.
+
+Remaining Thunder Hollow literals:
 
 | Hardcoded item | Where | Effect on a second course |
 | --- | --- | --- |
-| Tree manifest path `Maps/thunder-hollow-map/trees-manifest.json` | `ImportedFoliageInteraction.AddFromManifest` | Foliage slowdown reads the wrong/missing file |
-| Scene-name checks `"ThunderHollowTeeFurniture"` | `CourseScenePatch.cs` | Tee-furniture rotation misses the new scene |
-| Autostart gate `autostart-thunder.txt` and id match `"thunder-hollow"` | `Services/CourseRegistry.Selection.cs` (3 places) | Gate/swap only targets Thunder Hollow |
-
-The foliage slowdown itself (`.105`) is **data-driven and reusable**: `AddFromManifest()` builds
-ellipsoid volumes per tree from the manifest and decelerates the disc (0.82× per 0.2 s) when its
-swept segment enters a volume, with canopy colliders kept as triggers so discs pass through rather
-than bouncing. Only the manifest *path* is hardcoded.
+| Scene-name check `"ThunderHollowTeeFurniture"` | `CourseScenePatch.cs` | Tee-furniture rotation misses any other scene |
+| Thunder-first card ordering and `FocusThunderCard` fallback | `Services/CourseRegistry.Selection.cs` | Cosmetic; the generic `autostart.txt` gate works regardless |
 
 ---
 
@@ -200,41 +267,46 @@ These catch placement and chirality mistakes on a new course. They do **not** ch
 
 ---
 
-## What importing a different course actually requires
+## Case study: The Canyons at Dellwood
 
-### If the new course uses the same Studio export schema
+`maps/The Canyons at Dellwood-disc-golf-disc-golf-course.dgcourse (5).json` is a real-world course
+scanned from USGS LiDAR 2014 and satellite imagery — a good probe because its document is *richer*
+than Thunder Hollow's in content and *different* in shape. Stage 1b was run against it and completes
+cleanly (table above). What it reveals beyond Thunder Hollow:
 
-1. **Run Stage 1** — `gen-unity-data.cjs` on the new document. No code change.
-2. **Stage 2** — duplicate or parameterize `ThunderHollowBuilder` (rename the class, scene path,
-   GameObject names; confirm the mirror axis and sun angle for the new course's orientation).
-3. **Stage 3** — hand-assemble `Courses/<id>.json` in loader format (schemaVersion 2), set
-   `baseCourse` to a real game course, include `mapScene` / `mapWorldBounds` / `mapLighting` with
-   `experimentalFoliageInteractions: true`. Place the bundle and manifest under `Maps/<id>-map/`.
-4. **Stage 4** — point the manifest path, scene-name checks and autostart gate at the new course id
-   (or generalize them).
-5. **Stage 5** — run both validators with the new course's mirror axis and hole count.
+### What already works
 
-### Per-course risks that are not just plumbing
+- Terrain at a different grid spacing (20 ft vs 13 ft) and sparse height samples — handled.
+- The new item schema: `area` (woods/rough/green/field/water/sand), `line` (road/path/stream),
+  `structure` (148 buildings with wall/trim/roof colours, 3 shelters), `amenity` (parking,
+  restrooms) — all exported by stage 1b.
+- Tee/basket pairing across multiple layouts: Dellwood has 3 layouts (Blue/White/Red) and its
+  `items` hold 25 tees (18 white, 6 red, 1 blue) and 27 baskets (18 at position A, 9 at B). The
+  generator filters by the active layout's tee level and pin position and pairs all 18 holes.
+- The embedded background photo decodes.
 
-- **Terrain resolution / canvas size.** The builder assumes a heightmap grid and metre scale; a
-  course with a different canvas, grid (Studio uses 13 ft) or terrain resolution may sample wrongly.
-- **Chirality / mirror axis.** Thunder Hollow mirrors about X for the engine's handedness. A new
-  course may need a different axis or none. `VerifyWorldMapping` is the check; do not assume.
-- **Tree species and atlases.** The builder uses Studio's ez-tree species atlases and bark photos.
-  Tree types or palettes outside what has been imported will degrade visually.
-- **Hole / tee / basket variants.** The pin/tee variant movement was tuned for Thunder Hollow's
-  variant set; a course with different variants needs its mapping checked.
-- **Course JSON assembly is manual.** No script generates the loader-format JSON; this is the most
-  error-prone step (the `schemaVersion` field in particular).
+### What Dellwood needs that Thunder Hollow never exercised
 
-### Bottom line
+| Gap | Detail | Where it would land |
+| --- | --- | --- |
+| **Rocks are dropped** | 12 `rock` items (`boulder`/`block`, granite, length/width/height, seed). Stage 1b does not export them; the builder builds none. | `gen-unity-data.cjs` + builder |
+| **Holes carry no `number`** | Dellwood holes have no `number` field (Thunder Hollow's do). Stage 1b falls back to document order; the loader course JSON still needs hole numbers, and card order must match. | generator + course-JSON assembly |
+| **Per-hole fairway shaping unused** | Both documents carry `fairwayShape`, `fairwayShift` and `fairwayStations` (Studio's shaped fairway profile); the builder only uses the simple widened-corridor definition. Dellwood's fairways would read blockier than in Studio. | `gen-unity-data.cjs` + builder |
+| **`clearTrees` honoured nowhere** | Dellwood holes set `clearTrees: true`; neither generator nor builder clears trees along those fairways. | generator + builder |
+| **Sun comes from the document** | Dellwood's `style.look3d.sunFrom` is 240 (Thunder Hollow's baked constant is `-250` for `sunAngle 250`). The builder hardcodes the azimuth. | builder |
+| **No `look3d.treeMix`** | Dellwood's `look3d` is only `{sunFrom: 240}`, so crowns take the generator's default autumn mix rather than the course's own. Per-tree `leaf` colours exist on the items and are unused by stage 1b. | generator (fidelity question) |
+| **`par` mostly missing** | Dellwood holes carry `par` on only 1 of 18 holes; hole lengths must be computed or authored for the course JSON either way. | course-JSON assembly |
+| **No `mapLighting` block** | Dellwood has no document `mapLighting`; the loader JSON must still set `experimentalFoliageInteractions` and the render flags. | course-JSON assembly |
+| **1 400+ LiDAR trees not placed** | The document's `lidar.trees` holds 1 585 survey trees; only the 160 placed `items` become map trees. Whether Studio itself draws all of them in 3D needs checking before calling the sparse forest a fidelity loss. | investigation, then generator |
+| **Multi-layout courses** | One document carries 3 playable layouts; the loader format is one course record per layout set. Decide: import the active layout only, or emit one loader course per Studio layout. | course-JSON assembly / plan |
 
-It is **not** just "run an import." The data-extraction half (Stage 1) and the validators (Stage 5)
-generalize. The builder (Stage 2), the course-JSON assembly (Stage 3), and a handful of runtime
-literals (Stage 4) are Thunder Hollow-specific and need parameterization or duplication. For a single
-additional course the practical path is: run Stage 1, duplicate/rename the builder, hand-write the
-course JSON, swap the hardcoded ids/paths, and validate with both scripts. Generalizing all of this
-into one reusable pipeline is the larger piece of work deferred to later.
+### Bottom line for a second course
+
+Stage 1 (assets), 1b (data) and 5 (validators) run on Dellwood today with no code change. Stage 1c
+runs with `--doc`/`--unity` arguments but needs a local Studio checkout. Stage 2 needs the builder's
+Thunder literals parameterized (scene path, GameObject names, sun, mirror) and, for full Dellwood
+fidelity, rock support. Stage 3's course JSON is still hand-written — the most error-prone step
+(`schemaVersion` especially). Stage 4 needs only the tee-furniture name check generalized.
 
 ---
 
@@ -243,8 +315,7 @@ into one reusable pipeline is the larger piece of work deferred to later.
 - The imported scene marshals **zero roots** to managed code on this build, so scene-enumeration
   approaches (renderer scans, foliage cloning) cannot see the baked trees. The manifest-driven
   foliage volumes exist precisely to work around this.
-- Keyboard throw automation is blocked, so the foliage slowdown's *in-game* trigger (a real throw
-  through a crown) is not empirically verified; the mechanism is wired and the volumes are built for
-  all 1122 trees, and the swept-segment ray-vs-ellipsoid detection is sound by construction.
+- Keyboard throw automation is blocked, so gameplay-side effects of imported content need a person
+  at the keyboard for empirical checks.
 - The game self-updates; interop stubs are regenerated per metadata version. Interop type mismatches
   are a recurring compile wall (e.g. `System.Type` vs `Il2CppSystem.Type`, missing constructors).
