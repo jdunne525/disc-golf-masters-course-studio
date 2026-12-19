@@ -260,10 +260,40 @@ internal static class ImportedFoliageInteraction
         catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not prepare imported foliage interaction: {ex.Message}"); }
     }
 
-    internal static void AddSceneRenderers(Scene scene, string courseName)
+    // The tree manifest a map ships beside its bundle, resolved from the course's own bundle path
+    // ("Maps/<folder>/scene.bundle" -> <library>/Maps/<folder>/trees-manifest.json), or null when the
+    // course names no map bundle. This is the map's designed drag set: one species-tuned ellipsoid
+    // per drawn tree and bush.
+    internal static string ManifestPathFor(string bundleRelativePath)
+    {
+        if (string.IsNullOrWhiteSpace(bundleRelativePath)) return null;
+        var normalized = bundleRelativePath.Replace('/', System.IO.Path.DirectorySeparatorChar)
+                                           .Replace('\\', System.IO.Path.DirectorySeparatorChar);
+        var folder = System.IO.Path.GetDirectoryName(normalized);
+        if (string.IsNullOrEmpty(folder)) return null;
+        return System.IO.Path.Combine(ContentRoots.LibraryFolder, folder, "trees-manifest.json");
+    }
+
+    internal static void AddSceneRenderers(Scene scene, string courseName, string manifestPath = null)
     {
         // Scene.isLoaded reads false on this build's interop; validity is what matters here.
         if (!scene.IsValid()) return;
+
+        // When the map bundles its own tree manifest, that manifest is the designed drag set and the
+        // renderer scan is skipped: the scan drags every foliage-named renderer it finds, and on a
+        // baked map that includes the walk-through underbrush and the ground tufts Studio grows in
+        // its woods - the 2026-12-19 hole-7 report was exactly this, a lie with no manifest tree
+        // within 25 m whose every throw was dragged from the first physics step by underbrush
+        // volumes. The builder's own contract keeps underbrush out of the drag ("runtime foliage
+        // volumes stay tree-only"), and the manifest honours it.
+        if (!string.IsNullOrEmpty(manifestPath) && System.IO.File.Exists(manifestPath))
+        {
+            Plugin.LogSource.LogInfo(
+                $"Skipped the scene-foliage renderer scan for '{courseName}': the map bundles its own " +
+                $"tree manifest, so only its drawn trees and bushes will drag discs; the scan would " +
+                "otherwise also drag the walk-through underbrush and ground tufts.");
+            return;
+        }
         try
         {
             var roots = scene.GetRootGameObjects();
@@ -301,15 +331,19 @@ internal static class ImportedFoliageInteraction
         catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not prepare scene-foliage interaction volumes for '{courseName}': {ex.Message}"); }
     }
 
-    // The imported map scene marshals zero roots to managed code on this build, so the renderer
-    // scan above cannot see the baked trees. The tree manifest we ship beside the bundle names every
-    // tree's position, height and species, so volumes are built from that data instead and the disc
-    // slowdown works without enumerating the native scene.
-    internal static void AddFromManifest()
+    // The tree manifest we ship beside the bundle names every drawn tree's and bush's position,
+    // height and species, so the drag volumes come from that data: the map's own list, species-tuned
+    // and free of the walk-through underbrush the renderer scan cannot tell apart from a canopy.
+    internal static void AddFromManifest(string manifestPath)
     {
         try
         {
-            var path = System.IO.Path.Combine(ContentRoots.MapsFolder, "thunder-hollow-map", "trees-manifest.json");
+            var path = manifestPath;
+            if (string.IsNullOrEmpty(path))
+            {
+                Plugin.LogSource.LogWarning("Imported foliage interaction: the course names no map bundle, so there is no tree manifest to build volumes from.");
+                return;
+            }
             if (!System.IO.File.Exists(path))
             {
                 Plugin.LogSource.LogWarning($"Imported foliage interaction: no tree manifest at '{path}'.");

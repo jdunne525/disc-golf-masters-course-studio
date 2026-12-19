@@ -707,19 +707,21 @@ internal static partial class CourseScenePatcher
             else
                 Plugin.LogSource.LogWarning($"No base-course or procedural skybox is available for '{custom.Definition.Name}'.");
         }
+        // The map's tree manifest (shipped beside its bundle) is the designed foliage-drag set; the
+        // renderer scan stands down when it is present so the walk-through underbrush and ground
+        // tufts a baked map carries do not drag discs (the 2026-12-19 hole-7 report).
+        var foliageManifestPath = ImportedFoliageInteraction.ManifestPathFor(custom.Definition.MapScene?.BundlePath);
         try
         {
-            RepairImportedMapRendering(mapScene, custom.Definition.Name, mapLighting, baseSun);
+            RepairImportedMapRendering(mapScene, custom.Definition.Name, mapLighting, baseSun, foliageManifestPath);
         }
         catch (Exception ex)
         {
             Plugin.LogSource.LogWarning($"Could not inspect or repair materials in '{custom.Definition.Name}': {ex.Message}");
         }
 
-        // The imported scene marshals zero roots on this build, so the renderer scan cannot see the
-        // baked trees; build the foliage slowdown volumes from the shipped tree manifest instead.
         if (mapLighting.ExperimentalFoliageInteractions)
-            ImportedFoliageInteraction.AddFromManifest();
+            ImportedFoliageInteraction.AddFromManifest(foliageManifestPath);
 
         ClearImportedMapOutOfBounds(courseManager, count, custom.Definition.Name, mapScene, mapBounds);
 

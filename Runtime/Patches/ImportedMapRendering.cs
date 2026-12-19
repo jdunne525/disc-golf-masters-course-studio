@@ -203,7 +203,7 @@ internal static partial class CourseScenePatcher
         return null;
     }
 
-    private static void RepairImportedMapRendering(Scene scene, string courseName, MapLightingDefinition lighting, Light baseSun)
+    private static void RepairImportedMapRendering(Scene scene, string courseName, MapLightingDefinition lighting, Light baseSun, string foliageManifestPath = null)
     {
         var adjustedLocalLightCount = ApplyImportedLocalLightIntensity(scene, courseName, lighting);
         LogImportedTextMeshReferences(scene, courseName);
@@ -268,7 +268,7 @@ internal static partial class CourseScenePatcher
         }
         var siblingTextureAliases = BuildSiblingTextureAliases(renderRoots, textureProperties);
         if (lighting.ExperimentalFoliageInteractions)
-            ImportedFoliageInteraction.AddSceneRenderers(scene, courseName);
+            ImportedFoliageInteraction.AddSceneRenderers(scene, courseName, foliageManifestPath);
         var rendererCount = 0;
         var materialCount = 0;
         var texturedMaterialCount = 0;
