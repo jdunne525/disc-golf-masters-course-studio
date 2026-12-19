@@ -14,8 +14,27 @@ internal static class ImportedFoliageInteraction
     private const int MaxTrees = 3000;
     private const int MaxSceneVolumes = 12000;
     private const float ImpactCooldown = 0.2f;
+    // A disc slower than this is landing or resting; the drag would only pin it at the volume's
+    // edge, so the game's own sweep - which needs real leaf surfaces along its rays - is left alone.
+    private const float MinDragSpeed = 2.5f;
+    // Fallback only: the slowdown factor is the game's own leaf retention when it can be read
+    // from the game's FoliageCollider, so an imported hit costs the disc what a real-tree hit does.
+    private const float FallbackSpeedFactor = 0.82f;
+    private const int MaxHitLogs = 8;
     private readonly record struct Volume(NumericsVector Center, NumericsVector Radii);
-    private sealed class DiscState { public Vector3 Previous; public float NextImpact; public bool Valid; }
+    private sealed class DiscState
+    {
+        public Vector3 Previous;
+        public bool Valid;
+        // Foliage-drag episode bookkeeping: the game's own sweep re-tests the disc against the
+        // foliage every physics step while it is inside, so the drag is applied per step and
+        // logged per crossing, not once per entry.
+        public bool Inside;
+        public float AudioNext;
+        public float EpisodeStartSpeed;
+        public float EpisodeSteps;
+        public Vector3 EpisodePoint;
+    }
     private static readonly List<Volume> Volumes = new();
     private static readonly Dictionary<(int, int), List<int>> Cells = new();
     private static readonly Dictionary<int, DiscState> Discs = new();
@@ -23,11 +42,182 @@ internal static class ImportedFoliageInteraction
     private static bool _reportedHit;
     private static bool _reportedAudioFailure;
     private static bool _warnedMaxVolumes;
+    private static int _episodeLogs;
+    private static bool _loggedWatched;
+    private static bool _warnedMissingDisc;
+    private static bool _loggedFixedUpdateSeam;
+    private static bool _loggedSweepSeam;
+    private static double _lastStepTime = double.NegativeInfinity;
+    private static float _speedFactor = float.NaN;
 
     internal static void Reset()
     {
         Volumes.Clear(); Cells.Clear(); Discs.Clear(); Visited.Clear();
         _reportedHit = false; _reportedAudioFailure = false; _warnedMaxVolumes = false;
+        _episodeLogs = 0; _loggedWatched = false; _warnedMissingDisc = false;
+        _lastStepTime = double.NegativeInfinity;
+    }
+
+    // The game's own foliage-retention constants, read once from the game's FoliageCollider type.
+    // This is a plain static-field read of values the game itself sets; no game method is called.
+    // A read that fails or answers an impossible value falls back to the previous approximation.
+    private static float SpeedFactor
+    {
+        get
+        {
+            if (!float.IsNaN(_speedFactor)) return _speedFactor;
+            _speedFactor = FallbackSpeedFactor;
+            float leaf = 0f, branch = 0f;
+            bool leafRead = false, branchRead = false;
+            try { leaf = FoliageCollider.k_LeafVelocityKept; leafRead = true; } catch { }
+            try { branch = FoliageCollider.k_BranchVelocityKept; branchRead = true; } catch { }
+            var plausible = leafRead && leaf > 0.05f && leaf < 0.999f;
+            Plugin.LogSource.LogInfo(
+                $"Imported foliage slowdown uses the game's own leaf retention: " +
+                $"leaf={(leafRead ? leaf.ToString("0.###") : "unreadable")}, " +
+                $"branch={(branchRead ? branch.ToString("0.###") : "unreadable")}; " +
+                $"applying {(plausible ? leaf.ToString("0.###") : $"the fallback {FallbackSpeedFactor:0.###}")} per physics step while a disc is inside a canopy volume.");
+            if (plausible) _speedFactor = leaf;
+            return _speedFactor;
+        }
+    }
+
+    // One line per seam so a game run says which physics hook actually fires on this build; the
+    // Unity-message invoker can bypass a Harmony patch on a MonoBehaviour message, and the
+    // SweepFoliage call is game code calling game code, which always runs when the disc sweeps.
+    internal static void OnSeamFired(string seam)
+    {
+        if (seam == "DiscCollision.FixedUpdate")
+        {
+            if (_loggedFixedUpdateSeam) return;
+            _loggedFixedUpdateSeam = true;
+        }
+        else
+        {
+            if (_loggedSweepSeam) return;
+            _loggedSweepSeam = true;
+        }
+        Plugin.LogSource.LogInfo($"Imported foliage interaction seam fired: {seam}.");
+    }
+
+    internal static void OnDiscPhysicsStep(DiscCollision collision)
+    {
+        // Both seams can fire in the same physics step; process each step once.
+        var stepTime = Time.fixedTime;
+        if (stepTime == _lastStepTime) return;
+        _lastStepTime = stepTime;
+        OnDiscPhysicsStepCore(collision);
+    }
+
+    private static void OnDiscPhysicsStepCore(DiscCollision collision)
+    {
+        if (Volumes.Count == 0 || !CourseScenePatcher.IsImportedMapActive || collision == null) return;
+        try
+        {
+            var disc = collision.disc;
+            var body = collision.rb;
+            if (disc == null || body == null)
+            {
+                if (!_warnedMissingDisc)
+                {
+                    _warnedMissingDisc = true;
+                    Plugin.LogSource.LogWarning($"Imported foliage interaction saw a disc collider without its {(disc == null ? "disc" : "rigidbody")} reference; the slowdown stays off for this disc.");
+                }
+                return;
+            }
+            var id = collision.GetInstanceID();
+            if (!Discs.TryGetValue(id, out var state)) Discs[id] = state = new DiscState();
+            var current = body.position;
+            if (!float.IsFinite(current.x) || !float.IsFinite(current.y) || !float.IsFinite(current.z))
+            {
+                state.Valid = false;
+                return;
+            }
+            if (!disc.IsThrown || disc.ThrowComplete)
+            {
+                state.Valid = false;
+                return;
+            }
+            if (!_loggedWatched)
+            {
+                _loggedWatched = true;
+                int maxFoliageHits = 0, foliageRayCount = 0;
+                try { maxFoliageHits = DiscCollision.k_MaxFoliageHits; foliageRayCount = DiscCollision.k_FoliageRayCount; } catch { }
+                Plugin.LogSource.LogInfo(
+                    $"Imported foliage interaction is watching the thrown disc at ({current.x:0.0},{current.y:0.0},{current.z:0.0}) " +
+                    $"over {Volumes.Count} canopy volume(s); the game's own leaf retention {SpeedFactor:0.###} is applied per physics step inside a canopy volume " +
+                    $"(the game's own sweep uses {foliageRayCount} ray(s) and up to {maxFoliageHits} foliage hit(s) per sweep).");
+            }
+            var previous = state.Previous;
+            var hadPrevious = state.Valid;
+            state.Previous = current;
+            state.Valid = true;
+            if (!hadPrevious) return;
+            var velocity = body.linearVelocity;
+            var speed = velocity.magnitude;
+            if (!float.IsFinite(speed) || speed < MinDragSpeed || (current - previous).sqrMagnitude > 10000f)
+            {
+                if (state.Inside) EndEpisode(state, speed);
+                return;
+            }
+
+            // A crossing counts when the step's segment enters a volume or the disc already sits
+            // inside one: the game's sweep applies its leaf retention again every step while the
+            // disc is still in the leaves, and that repeated application is the drag a player feels.
+            var inside = TryFindEntry(previous, current, out var point) || TryFindInside(current, out point);
+            if (!inside)
+            {
+                if (state.Inside) EndEpisode(state, speed);
+                return;
+            }
+
+            var factor = SpeedFactor;
+            body.linearVelocity = velocity * factor;
+            if (!state.Inside)
+            {
+                state.Inside = true;
+                state.EpisodeStartSpeed = speed;
+                state.EpisodeSteps = 0f;
+                state.EpisodePoint = point;
+                if (!_reportedHit)
+                {
+                    _reportedHit = true;
+                    Plugin.LogSource.LogInfo($"Experimental imported foliage interaction is dragging the disc through a canopy volume at ({point.x:0.0},{point.y:0.0},{point.z:0.0}) with the game's own leaf retention {factor:0.###} per physics step.");
+                }
+            }
+            state.EpisodeSteps += 1f;
+            if (Time.time >= state.AudioNext)
+            {
+                state.AudioNext = Time.time + ImpactCooldown;
+                try
+                {
+                    var audio = collision.audioDiscComponent;
+                    if (audio != null) audio.OnFoliageCollision(speed, point);
+                }
+                catch (Exception ex)
+                {
+                    if (!_reportedAudioFailure) { _reportedAudioFailure = true; Plugin.LogSource.LogWarning($"Imported foliage sound was unavailable: {ex.Message}"); }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!_reportedHit) { _reportedHit = true; Plugin.LogSource.LogWarning($"Imported foliage interaction failed: {ex.Message}"); }
+        }
+    }
+
+    // One summary per crossing, so a log stays readable when a disc ploughs through several crowns.
+    private static void EndEpisode(DiscState state, float exitSpeed)
+    {
+        state.Inside = false;
+        if (state.EpisodeSteps < 1f) return;
+        if (_episodeLogs >= MaxHitLogs) return;
+        _episodeLogs++;
+        var start = state.EpisodeStartSpeed;
+        var point = state.EpisodePoint;
+        Plugin.LogSource.LogInfo(
+            $"Imported foliage drag crossing #{_episodeLogs}: {state.EpisodeSteps:0} physics step(s) in the canopy, " +
+            $"{start:0.0} m/s to {exitSpeed:0.0} m/s, ending near ({point.x:0.0},{point.y:0.0},{point.z:0.0}).");
     }
 
     internal static void AddTerrain(Terrain terrain, Il2CppReferenceArray<TreePrototype> prototypes)
@@ -233,60 +423,6 @@ internal static class ImportedFoliageInteraction
 
     private static bool IsFinite(Vector3 value) => float.IsFinite(value.x) && float.IsFinite(value.y) && float.IsFinite(value.z);
 
-    internal static void OnDiscPhysicsStep(DiscCollision collision)
-    {
-        if (Volumes.Count == 0 || !CourseScenePatcher.IsImportedMapActive || collision == null) return;
-        try
-        {
-            var disc = collision.disc;
-            var body = collision.rb;
-            if (disc == null || body == null) return;
-            var id = collision.GetInstanceID();
-            if (!Discs.TryGetValue(id, out var state)) Discs[id] = state = new DiscState();
-            var current = body.position;
-            if (!float.IsFinite(current.x) || !float.IsFinite(current.y) || !float.IsFinite(current.z))
-            {
-                state.Valid = false;
-                return;
-            }
-            if (!disc.IsThrown || disc.ThrowComplete)
-            {
-                state.Valid = false;
-                return;
-            }
-            var previous = state.Previous;
-            var hadPrevious = state.Valid;
-            state.Previous = current;
-            state.Valid = true;
-            if (!hadPrevious || Time.time < state.NextImpact) return;
-            var velocity = body.linearVelocity;
-            var speed = velocity.magnitude;
-            if (!float.IsFinite(speed) || speed < 1f || (current - previous).sqrMagnitude > 10000f) return;
-            if (!TryFindEntry(previous, current, out var point)) return;
-
-            body.linearVelocity = velocity * 0.82f;
-            state.NextImpact = Time.time + ImpactCooldown;
-            if (!_reportedHit)
-            {
-                _reportedHit = true;
-                Plugin.LogSource.LogInfo("Experimental imported foliage interaction slowed the disc.");
-            }
-            try
-            {
-                var audio = collision.audioDiscComponent;
-                if (audio != null) audio.OnFoliageCollision(speed, point);
-            }
-            catch (Exception ex)
-            {
-                if (!_reportedAudioFailure) { _reportedAudioFailure = true; Plugin.LogSource.LogWarning($"Imported foliage sound was unavailable: {ex.Message}"); }
-            }
-        }
-        catch (Exception ex)
-        {
-            if (!_reportedHit) { _reportedHit = true; Plugin.LogSource.LogWarning($"Imported foliage interaction failed: {ex.Message}"); }
-        }
-    }
-
     private static bool TryFindEntry(Vector3 from, Vector3 to, out Vector3 point)
     {
         point = default;
@@ -310,6 +446,24 @@ internal static class ImportedFoliageInteraction
         if (float.IsPositiveInfinity(first)) return false;
         point = Vector3.Lerp(from, to, first);
         return true;
+    }
+
+    private static bool TryFindInside(Vector3 point, out Vector3 nearest)
+    {
+        nearest = default;
+        var x = Cell(point.x);
+        var z = Cell(point.z);
+        if (!Cells.TryGetValue((x, z), out var entries)) return false;
+        foreach (var index in entries)
+        {
+            var volume = Volumes[index];
+            if (ImportedFoliageGeometry.ContainsEllipsoid(ToNumerics(point), volume.Center, volume.Radii))
+            {
+                nearest = point;
+                return true;
+            }
+        }
+        return false;
     }
 
     private static int Cell(float coordinate) => Mathf.FloorToInt(coordinate / CellSize);

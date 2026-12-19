@@ -24,4 +24,14 @@ internal static class ImportedFoliageGeometry
         entry = t;
         return true;
     }
+
+    // True when the point sits inside the ellipsoid. The game's sweep re-tests the disc against
+    // the foliage every physics step while it is inside, so the imported approximation needs the
+    // same "still inside" test to keep applying the drag instead of slowing once at entry.
+    internal static bool ContainsEllipsoid(Vector3 point, Vector3 center, Vector3 radii)
+    {
+        if (radii.X <= 0 || radii.Y <= 0 || radii.Z <= 0) return false;
+        var local = (point - center) / radii;
+        return Vector3.Dot(local, local) <= 1f;
+    }
 }
