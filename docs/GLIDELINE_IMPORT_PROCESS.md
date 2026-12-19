@@ -140,9 +140,10 @@ unwired bark AO) are listed in `Tools/ExportStudioTrees/README.md`.
 
 ---
 
-## Stage 2 — Data files → Unity scene + bundle (Thunder-specific names)
+## Stage 2 — Data files → Unity scene + bundle (parameterized per course)
 
-Tool: `Tools/UnitySceneBuild/ThunderHollowBuilder.cs` (2 954 lines), run headless through Unity:
+Tool: `Tools/UnitySceneBuild/ThunderHollowBuilder.cs` (the class name stays for the documented
+`-executeMethod` entry point), run headless through Unity:
 
 ```
 Unity.exe -batchmode -nographics -projectPath <unity-project> \
@@ -163,21 +164,21 @@ Studio's scan tiles, instanced cutout underbrush bushes, fairway grass override 
 replaced by mown tufts and weeds along each hole's corridor), tee pads, HOLE signs on Studio's sign
 model, and scenery structures from `scenery.json`.
 
-**What is hardcoded to Thunder Hollow here:**
+**What the builder takes from `course-build.json`** (written by `gen-unity-data.cjs` beside the
+scene data; absent means the Thunder Hollow defaults, so the historic flow is unchanged):
 
-| Item | Value | Where |
+| Item | Source | Where |
 | --- | --- | --- |
-| Scene asset path | `Assets/Scenes/ThunderHollow.unity` | `ThunderHollowBuilder.cs` `ScenePath` |
-| Class / log names | `ThunderHollowBuilder`, `"ThunderHollow: …"` | throughout |
-| GameObject names | `ThunderHollowTerrain`, `ThunderHollowTrees`, `ThunderHollowTeeFurniture` | builder |
-| Bundle name | `scene` | `AssetBundleBuild.assetBundleName` |
-| Sun azimuth | `-250°`, hardcoded (should read the document's `style.sunAngle` / `look3d.sunFrom`) | builder leaf-shader setup |
-| Mirror axis | about **X**, applied unconditionally | builder + validators |
+| Course id → GameObject prefix and owned `Assets/<courseId>/` folder | `--course-id` or the document name | builder `CourseBuildConfig.courseId` |
+| Scene asset path | `Assets/Scenes/<sceneId>.unity` | builder `ScenePath` |
+| Sun azimuth / elevation | the document's `style.sunAngle` / `style.sunHeight` (`look3d.sunFrom` fallback) | `gen-unity-data.cjs` → builder leaf-shader setup |
+| Mirror axis | `x` only; anything else is refused loudly | builder + validators + loader placement all mirror about X |
+| Bundle name | `scene` (unchanged) | `AssetBundleBuild.assetBundleName` |
 
 The *geometry logic* (terrain sampling, tree construction from Studio's exported meshes, ground
-bake, overlays, scenery, tee furniture in metres) reads the JSON and is data-driven — but the class
-name, scene path, GameObject names, sun constant and mirror axis are Thunder Hollow literals. A
-second course needs either a parameterized builder or a duplicated/renamed one.
+bake, overlays, scenery, tee furniture in metres) reads the JSON and is data-driven. Thunder Hollow
+was rebuilt headless with the parameterized builder and re-validated (1 122 trees, mirror x, both
+validators pass), so the second-course path is the same code path, not a fork.
 
 > Build pitfall (recorded in the runbook): `BuildPipeline.BuildAssetBundles` success is reported from
 > `File.Exists`, so a **stale** `build/scene` from a failed build silently passes and gets deployed.
@@ -189,7 +190,20 @@ second course needs either a parameterized builder or a duplicated/renamed one.
 
 ---
 
-## Stage 3 — Assemble and install the map package (manual today)
+## Stage 3 — Assemble and install the map package
+
+**One command runs the creator chain.** `Tools/ImportStudioCourse.ps1 -DocumentPath <course.dgcourse>
+-BaseCourse <game course> [-CourseId <id>]` runs the document probe, the Studio asset store
+(see `Tools/VendorStudioAssets.ps1`), the asset import and data regeneration, the optional Studio
+tree export, the Unity scene build, `Tools/UnitySceneBuild/gen-course-json.cjs` (one loader-format
+record per Studio layout, with provenance) and both validators, reporting each stage. When the tree
+harness or Unity is missing it prints the hand-off command instead of failing silently. Creators set
+up the layer once with `Tools/Setup-CourseStudioCreator.ps1 -PluginRoot <plugin folder>`.
+
+The course JSON is **generated, not hand-assembled**: `gen-course-json.cjs` writes
+`schemaVersion 2` records with document-direct positions, terrain-sampled heights, dogleg playing
+distances and the proven `mapLighting` block. Its required fields (from
+`Domain/CourseDefinition.cs`):
 
 Since `X0.(main).115` player content lives in the **course library**: a folder outside the game and
 mod folders, named by `course-library.txt` beside the plugin dll (default
@@ -203,10 +217,6 @@ your custom courses and maps live"). The installed layout is:
 <library>/Maps/<id>-map/scene.bundle        the AssetBundle
 <library>/Maps/<id>-map/trees-manifest.json the tree manifest (plain file)
 ```
-
-**The course JSON is hand-assembled, not generated.** There is no script that turns the Studio
-document into the loader-format `Courses/<id>.json`. Its required fields (from
-`Domain/CourseDefinition.cs`):
 
 - `schemaVersion` — must be `1` or `2` (the loader rejects anything else with
   `Unsupported schemaVersion`). **This is the field most often broken by hand-editing.**
@@ -223,6 +233,13 @@ document into the loader-format `Courses/<id>.json`. Its required fields (from
 The record's runtime `CourseLayout` is cloned from a base course layout matched by `baseCourse` /
 `baseLayout` (`Services/CourseRegistry.cs`), so `baseCourse` must name a real game course
 (`MinokaSprings`, `CanonPark`, …) for the layout — and therefore the autostart swap — to resolve.
+
+**Multi-layout map files.** One map-file package can carry every Studio layout as separate course
+records over one shared map folder (`New-CourseModPackage.ps1 -AdditionalCoursePaths`, manifest
+`mapFileFormat 1` with `sourceStudioDocument`/`assetStoreVersion` provenance). Players install it
+either with `Install-CourseModPackage.ps1` or through the Course Editor GUI: the **Install map
+file…** button posts the ZIP to `/api/install-package`, which validates manifest, format version,
+hashes, ID collisions and overwrite refusal before writing anything into the library.
 
 ---
 
@@ -242,8 +259,10 @@ Remaining Thunder Hollow literals:
 
 | Hardcoded item | Where | Effect on a second course |
 | --- | --- | --- |
-| Scene-name check `"ThunderHollowTeeFurniture"` | `CourseScenePatch.cs` | Tee-furniture rotation misses any other scene |
 | Thunder-first card ordering and `FocusThunderCard` fallback | `Services/CourseRegistry.Selection.cs` | Cosmetic; the generic `autostart.txt` gate works regardless |
+
+(The tee-furniture scene-name check is no longer a literal: `CourseScenePatch.cs` matches any root
+named `<CourseId>TeeFurniture`, which is what the builder emits for every course.)
 
 ---
 
@@ -287,26 +306,34 @@ cleanly (table above). What it reveals beyond Thunder Hollow:
 
 ### What Dellwood needs that Thunder Hollow never exercised
 
+Closed by the any-course-import work (`plans/glideline-any-course-import.md`):
+
+| Gap | Resolution |
+| --- | --- |
+| **Rocks are dropped** | `gen-unity-data.cjs` exports `rock` items to `rocks.json`; the builder places noise-displaced boulders and slabs from Studio's rock scans (`Assets/Dellwood` build placed all 12, visual only, no colliders). |
+| **Holes carry no `number`** | Stage 1b, both validators and `gen-course-json.cjs` fall back to document order and record the choice; `holes.json` carries `holeNumber` per hole. |
+| **`clearTrees` honoured nowhere** | Tree-type items inside a `clearTrees` hole's fairway corridor (throw line incl. doglegs, widened by `fairwayWidth/2`) are dropped data-side; both validators apply the same filter. Dellwood's one `clearTrees` hole keeps a 4.13 ft margin. |
+| **Sun comes from the document** | `course-build.json` carries the document's `style.sunAngle`/`sunHeight` (Thunder 250/80, Dellwood 315/38); the builder reads it. |
+| **`par` mostly missing** | `gen-course-json.cjs` takes the document's `par` when present (1–8), else 3, and computes `lengthMeters` along the dogleg line. |
+| **No `mapLighting` block** | The generator writes the proven `mapLighting` block (`experimentalFoliageInteractions: true` and the render flags). |
+| **Multi-layout courses** | One map file carries every Studio layout as separate course records over one shared map folder (`mapFileFormat 1`); `VerifyGlideLineHoles.cjs --layout` validates each record against exactly the holes its layout pairs. Dellwood: White 18 holes, Red 6, Blue 1 — the document only places those pads. |
+
+Still open (fidelity, awaiting in-game acceptance to prioritise):
+
 | Gap | Detail | Where it would land |
 | --- | --- | --- |
-| **Rocks are dropped** | 12 `rock` items (`boulder`/`block`, granite, length/width/height, seed). Stage 1b does not export them; the builder builds none. | `gen-unity-data.cjs` + builder |
-| **Holes carry no `number`** | Dellwood holes have no `number` field (Thunder Hollow's do). Stage 1b falls back to document order; the loader course JSON still needs hole numbers, and card order must match. | generator + course-JSON assembly |
-| **Per-hole fairway shaping unused** | Both documents carry `fairwayShape`, `fairwayShift` and `fairwayStations` (Studio's shaped fairway profile); the builder only uses the simple widened-corridor definition. Dellwood's fairways would read blockier than in Studio. | `gen-unity-data.cjs` + builder |
-| **`clearTrees` honoured nowhere** | Dellwood holes set `clearTrees: true`; neither generator nor builder clears trees along those fairways. | generator + builder |
-| **Sun comes from the document** | Dellwood's `style.look3d.sunFrom` is 240 (Thunder Hollow's baked constant is `-250` for `sunAngle 250`). The builder hardcodes the azimuth. | builder |
-| **No `look3d.treeMix`** | Dellwood's `look3d` is only `{sunFrom: 240}`, so crowns take the generator's default autumn mix rather than the course's own. Per-tree `leaf` colours exist on the items and are unused by stage 1b. | generator (fidelity question) |
-| **`par` mostly missing** | Dellwood holes carry `par` on only 1 of 18 holes; hole lengths must be computed or authored for the course JSON either way. | course-JSON assembly |
-| **No `mapLighting` block** | Dellwood has no document `mapLighting`; the loader JSON must still set `experimentalFoliageInteractions` and the render flags. | course-JSON assembly |
+| **Per-hole fairway shaping unused** | Both documents carry `fairwayShape`, `fairwayShift` and `fairwayStations` (Studio's shaped fairway profile); the builder only uses the simple widened-corridor definition. Thunder Hollow's shape is ≈ `[1,1,1,1,1]`, which is why the verified baseline never needed it; Dellwood's holes vary 1.6–2.6× and would read blockier than in Studio. The plan says check Studio's own 3D fairway geometry before implementing. | `gen-unity-data.cjs` + builder |
+| **Per-tree `leaf`/`variant` unused** | 43 of Dellwood's 160 tree items carry per-item leaf colours/variants; the export harness derives bark/leaf from Studio's proto materials. | `Tools/ExportStudioTrees` + builder |
 | **1 400+ LiDAR trees not placed** | The document's `lidar.trees` holds 1 585 survey trees; only the 160 placed `items` become map trees. Whether Studio itself draws all of them in 3D needs checking before calling the sparse forest a fidelity loss. | investigation, then generator |
-| **Multi-layout courses** | One document carries 3 playable layouts; the loader format is one course record per layout set. Decide: import the active layout only, or emit one loader course per Studio layout. | course-JSON assembly / plan |
+| **Multi-layout tee furniture** | The scene carries one layout's tee furniture (the data folder's active layout); the Blue/Red records show the White pads until the builder emits per-layout furniture into the bundle. The plan's fallback (one map folder per layout) is the escape if multi-scene bundles prove flaky. | builder |
 
 ### Bottom line for a second course
 
-Stage 1 (assets), 1b (data) and 5 (validators) run on Dellwood today with no code change. Stage 1c
-runs with `--doc`/`--unity` arguments but needs a local Studio checkout. Stage 2 needs the builder's
-Thunder literals parameterized (scene path, GameObject names, sun, mirror) and, for full Dellwood
-fidelity, rock support. Stage 3's course JSON is still hand-written — the most error-prone step
-(`schemaVersion` especially). Stage 4 needs only the tee-furniture name check generalized.
+`Tools/ImportStudioCourse.ps1` runs the whole chain per course and reports each stage; it has been
+run end to end for Dellwood (validate → assets → data → course JSONs → validators). Stage 1c runs
+with `--doc`/`--unity` arguments but needs a local Studio checkout and its dev servers; the Unity
+stage needs the 6000.3.27f1 editor and otherwise hands off with the documented command. The
+course JSON is generated (`Tools/UnitySceneBuild/gen-course-json.cjs`), not hand-written.
 
 ---
 

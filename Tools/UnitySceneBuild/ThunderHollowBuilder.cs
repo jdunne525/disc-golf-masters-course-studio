@@ -311,6 +311,8 @@ public static class ThunderHollowBuilder
                 BuildStructures(terrainJson, sceneryJson);
                 BuildAmenities(terrainJson, sceneryJson);
             }
+            var rocksJson = LoadOptionalJson<RocksJson>("Assets/Data/rocks.json");
+            if (rocksJson != null) BuildRocks(terrainJson, rocksJson);
             if (holesJson != null) BuildTeeFurniture(terrainJson, holesJson);
             if (groundJson != null && holesJson != null) BuildTufts(terrainJson, groundJson, holesJson, treesJson);
             BuildLighting(terrainJson);
@@ -1688,6 +1690,191 @@ public static class ThunderHollowBuilder
             }
         }
         return inside;
+    }
+
+    // ---- Rocks (plans/glideline-any-course-import.md, Phase 4) ----
+    // Studio's rock items: displaced scan-mapped solids. "boulder" is a noise-displaced sphere,
+    // "block" a displaced slab, both from the Studio rock scans (public/rocks copied beside the
+    // data as Assets/Data/rocks). Visual only, like the other scenery: no colliders, matching the
+    // project's rule that imported decoration does not touch gameplay collision until verified.
+    [System.Serializable]
+    public class RockItemJson
+    {
+        public string kind;
+        public string stone;
+        public float x;
+        public float z;
+        public float rotY;
+        public float lengthM;
+        public float widthM;
+        public float heightM;
+        public float seed;
+    }
+
+    [System.Serializable]
+    public class RocksJson
+    {
+        public List<RockItemJson> rocks = new List<RockItemJson>();
+    }
+
+    // Smooth-ish value noise over a direction/point: eight hashed corners, trilinear blend that
+    // sums to one, so the displacement never fades at cell borders.
+    static float RockNoise(Vector3 p, float seed)
+    {
+        Vector3 f = p - new Vector3(Mathf.Floor(p.x), Mathf.Floor(p.y), Mathf.Floor(p.z));
+        float acc = 0f;
+        for (int i = 0; i < 8; i++)
+        {
+            float ox = (i & 1) == 0 ? 0f : f.x;
+            float oy = (i & 2) == 0 ? 0f : f.y;
+            float oz = (i & 4) == 0 ? 0f : f.z;
+            float w = ((i & 1) == 0 ? (1 - f.x) : f.x)
+                    * ((i & 2) == 0 ? (1 - f.y) : f.y)
+                    * ((i & 4) == 0 ? (1 - f.z) : f.z);
+            acc += w * Mathf.PerlinNoise(ox + oy * 3.1f + seed, oz * 7.7f + oy * 1.9f + seed * 0.37f);
+        }
+        return acc;
+    }
+
+    static Mesh MakeBoulderMesh(float seed)
+    {
+        const int stacks = 14, slices = 20;
+        var verts = new List<Vector3>();
+        var uvs = new List<Vector2>();
+        var tris = new List<int>();
+        for (int y = 0; y <= stacks; y++)
+        {
+            float phi = Mathf.PI * y / stacks;
+            for (int x = 0; x <= slices; x++)
+            {
+                float theta = 2f * Mathf.PI * x / slices;
+                var dir = new Vector3(Mathf.Sin(phi) * Mathf.Cos(theta), Mathf.Cos(phi), Mathf.Sin(phi) * Mathf.Sin(theta));
+                float bump = RockNoise(dir * 1.6f + new Vector3(seed * 0.01f, seed * 0.007f, 0f), seed * 0.13f) - 0.5f;
+                float r = 1f + 0.38f * bump;
+                var v = dir * r;
+                // Squash the underside so the rock beds into the ground instead of balancing on a point.
+                if (v.y < 0f) v.y *= 0.55f;
+                verts.Add(v);
+                uvs.Add(new Vector2(x / (float)slices * 2f, y / (float)stacks));
+            }
+        }
+        for (int y = 0; y < stacks; y++)
+        {
+            for (int x = 0; x < slices; x++)
+            {
+                int a = y * (slices + 1) + x, b = a + slices + 1;
+                tris.Add(a); tris.Add(b); tris.Add(a + 1);
+                tris.Add(a + 1); tris.Add(b); tris.Add(b + 1);
+            }
+        }
+        var mesh = MakeMeshUV("rock-boulder", verts, tris, uvs);
+        mesh.RecalculateNormals();
+        return mesh;
+    }
+
+    static Mesh MakeBlockMesh(float seed)
+    {
+        // A subdivided slab: rounded edges come from pulling corner vertices in, the faces carry the
+        // scan noise so a 16 ft ledge does not read as a brick.
+        const int n = 10;
+        var verts = new List<Vector3>();
+        var uvs = new List<Vector2>();
+        var tris = new List<int>();
+        for (int face = 0; face < 6; face++)
+        {
+            int baseIndex = verts.Count;
+            for (int a = 0; a <= n; a++)
+            {
+                for (int b = 0; b <= n; b++)
+                {
+                    float u = a / (float)n - 0.5f, v = b / (float)n - 0.5f;
+                    Vector3 p;
+                    switch (face)
+                    {
+                        case 0: p = new Vector3(u * 2f, 0.5f, v); break;
+                        case 1: p = new Vector3(u * 2f, -0.5f, v); break;
+                        case 2: p = new Vector3(1f, u, v); break;
+                        case 3: p = new Vector3(-1f, u, v); break;
+                        case 4: p = new Vector3(u, v, 0.5f); break;
+                        default: p = new Vector3(u, v, -0.5f); break;
+                    }
+                    var noise = RockNoise(p * 2.2f + new Vector3(seed * 0.013f, 0f, seed * 0.017f), seed * 0.29f) - 0.5f;
+                    p += p.normalized * (0.12f * noise);
+                    verts.Add(p);
+                    uvs.Add(new Vector2((p.x + p.y) * 0.5f + 0.5f, (p.z - p.y) * 0.5f + 0.5f));
+                }
+            }
+            for (int a = 0; a < n; a++)
+            {
+                for (int b = 0; b < n; b++)
+                {
+                    int p0 = baseIndex + a * (n + 1) + b;
+                    bool flip = (face & 1) == 1;
+                    if (!flip) { tris.Add(p0); tris.Add(p0 + 1); tris.Add(p0 + n + 1); tris.Add(p0); tris.Add(p0 + n + 1); tris.Add(p0 + n + 2); }
+                    else { tris.Add(p0); tris.Add(p0 + n + 1); tris.Add(p0 + 1); tris.Add(p0); tris.Add(p0 + n + 2); tris.Add(p0 + n + 1); }
+                }
+            }
+        }
+        var mesh = MakeMeshUV("rock-block", verts, tris, uvs);
+        mesh.RecalculateNormals();
+        return mesh;
+    }
+
+    static Material RockMaterial(RockItemJson rock, bool block)
+    {
+        // Two scan pairs ride in the data folder (VendorStudioAssets/ImportGlideLineAssets copy
+        // them verbatim): public/rocks carries the rounded boulder set, and the flat ledge scans
+        // ship as the ground rock pair (Data/ground-color-rock.jpg / Data/ground-normal-rock.jpg).
+        string colorFile = block ? "ground-color-rock.jpg" : "rocks/color.jpg";
+        string normalFile = block ? "ground-normal-rock.jpg" : "rocks/normal.jpg";
+        var mat = GetOrBuildMaterial($"{AssetRoot}/Materials/rock_{(block ? "block" : "boulder")}.mat", $"{Cfg.courseId}Rock{(block ? "Block" : "Boulder")}", new Color(0.62f, 0.6f, 0.58f), 0.05f);
+        var color = LoadDataTexture(colorFile);
+        if (color != null)
+        {
+            mat.SetTexture("_BaseMap", color);
+            mat.mainTextureScale = new Vector2(1.5f, 1.5f);
+        }
+        var normal = LoadDataTexture(normalFile);
+        if (normal != null)
+        {
+            mat.EnableKeyword("NORMALMAP");
+            mat.SetTexture("_BumpMap", normal);
+            mat.SetFloat("_BumpScale", 0.6f);
+        }
+        return mat;
+    }
+
+    static void BuildRocks(TerrainDataJson terrainJson, RocksJson rocksJson)
+    {
+        if (rocksJson.rocks == null || rocksJson.rocks.Count == 0) { Debug.Log($"{Cfg.courseId}: no rock items"); return; }
+        var root = new GameObject($"{Cfg.courseId}Rocks");
+        root.isStatic = true;
+        Mesh boulderMesh = null, blockMesh = null;
+        Material boulderMat = null, blockMat = null;
+        int built = 0;
+        foreach (var rock in rocksJson.rocks)
+        {
+            bool block = string.Equals(rock.kind, "block", StringComparison.OrdinalIgnoreCase);
+            if (boulderMesh == null) boulderMesh = GetOrBuildMesh($"{AssetRoot}/Meshes/rock-boulder.mesh", () => MakeBoulderMesh(rock.seed));
+            if (blockMesh == null) blockMesh = GetOrBuildMesh($"{AssetRoot}/Meshes/rock-block.mesh", () => MakeBlockMesh(rock.seed));
+            if (boulderMat == null) boulderMat = RockMaterial(rock, false);
+            if (blockMat == null) blockMat = RockMaterial(rock, true);
+            float baseY = SampleTerrainMeters(terrainJson, rock.x, rock.z);
+            var node = new GameObject($"rock_{built}");
+            node.transform.parent = root.transform;
+            // Bed the solid slightly into the terrain: a scan-mapped rock balanced on a point reads
+            // as a floating sphere in every top-down check.
+            float heightM = Mathf.Max(0.3f, rock.heightM);
+            node.transform.position = new Vector3(rock.x, baseY - 0.12f * heightM, rock.z);
+            node.transform.rotation = Quaternion.Euler(0f, rock.rotY, 0f);
+            node.transform.localScale = new Vector3(Mathf.Max(0.3f, rock.lengthM), heightM, Mathf.Max(0.3f, rock.widthM));
+            var mr = node.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = block ? blockMat : boulderMat;
+            node.AddComponent<MeshFilter>().sharedMesh = block ? blockMesh : boulderMesh;
+            node.isStatic = true;
+            built++;
+        }
+        Debug.Log($"{Cfg.courseId}: {built} rocks placed from Studio's rock scans (visual only, no colliders)");
     }
 
     // Amenity marks at Studio's own prop sizes (three/courseModels' createAmenity, feet), as simple
