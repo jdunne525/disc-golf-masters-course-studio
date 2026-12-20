@@ -96,6 +96,29 @@ the export grew a second phase for it:
 - Deviations: Studio's distance LOD ladder (mid/far/brush versions) is not exported — every bush is
   near detail — and the water-bed height tweak is not applied (bushes in water are kept out anyway).
 
+## Forest (manifest version 2, `src` on trees)
+
+Courses surveyed from lidar carry trees the drawn items never name: the survey's measured trees
+(`lib/lidar` `standingTrees`: grown, minus removed/cut, play-clearings, nowhere polygons, height
+floor, twin dedup) and the fill of true woods areas (`three/woods` `createWoods`). A drawn-only
+export drops them — Dellwood showed 160 drawn trees where the course really has ~1,474 standing
+measured ones. The export grew a third phase for them:
+
+- `standingTrees`, `grownTrees`, `playClearing`, `createWoods` and the tree-mix helpers are
+  imported and called, not reimplemented; only CourseView's two inline filter shapes
+  (`clearingsFor(true)` and `nowhereFor()`) are rebuilt here from the document's items.
+- Every forest tree then goes through `create3dTree` — the same builder the drawn trees use — so
+  proto, bark scale, tint, height and spread come out of Studio's own code. The synthetic item
+  passes `radius = max(h/1.2, 0.1)` so `create3dTree`'s bush height clamp never fires, and
+  `lean`/`leanDir` reproduce `Forest`'s Euler tilt.
+- `trees[i]` gains `src`: absent or `"drawn"` for the hand-placed items, `"lidar"` for measured
+  trees, `"woods"` for woods fill. Forest records follow the drawn ones in the manifest, and
+  `Tools/UnitySceneBuild/gen-unity-data.cjs` converts every non-drawn entry to metres and appends
+  it to `trees.json` in the same order, so the builder's 1-to-1 manifest join holds. Manifests
+  without `src` behave exactly as before.
+- Dellwood's 76 woods areas all carry `bushes=1` (brush-only), so `createWoods` contributes 0
+  trees there; the forest phase added the 1,474 measured trees (export total 1,634).
+
 ## Known fidelity limits
 
 - Studio's leaf material patches `onBeforeCompile` (hue-dependent tint, a mip/LOD alpha "cover"

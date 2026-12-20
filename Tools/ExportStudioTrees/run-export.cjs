@@ -87,6 +87,15 @@ async function main() {
     if (!bp.ok) throw new Error(`brush plan: ${bp.error}`);
     console.log(`brush: ${bp.areas} areas, ${bp.records} spots, ${bp.protos} protos total`);
 
+    // Measured + woods-grown trees: the ones Studio grows from the survey and fills its true
+    // woods with, which the drawn tree items never carried. They join the manifest's trees list
+    // after the drawn ones (tagged src: "lidar"/"woods"); gen-unity-data.cjs grows trees.json in
+    // the same order, because the builder's join is manifest.trees[i] <-> trees.json[i].
+    const fp = await page.evaluate(() => window.__exportForestPlan());
+    if (!fp.ok) throw new Error(`forest plan: ${fp.error}`);
+    console.log(`forest: ${fp.measured} measured standing, ${fp.woods} woods-grown, ${fp.protos} protos total`);
+    trees.push(...await page.evaluate(() => window.__exportForestRecords()));
+
     // Proto meshes: OBJ text per part, written as collected.
     for (let i = 0; i < (await page.evaluate(() => window.__exportSummary())).protos; i++) {
       const r = await page.evaluate((idx) => window.__exportProto(idx), i);

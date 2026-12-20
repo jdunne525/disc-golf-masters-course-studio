@@ -233,8 +233,40 @@ for (const item of (doc.items || [])) {
     rotY: Math.round((item.rotation || 0) * 10) / 10,
   });
 }
+// The export's measured and woods-grown trees - the ones Studio grows from the survey and fills
+// its true woods with, which the drawn items never carried. The builder's join is
+// manifest.trees[i] <-> trees.json[i], one-to-one and in order, so these come straight off the
+// same manifest the builder reads: feet to metres like everything else, appended after the drawn
+// trees in both files, in the manifest's own order. Exports without src tags (version-1 style)
+// contribute nothing, so an old manifest leaves trees.json exactly as it was.
+const MANIFEST = process.argv[4] || path.join(path.resolve(OUT), '..', '..', 'studio-tree-export', 'manifest.json');
+let forestAdded = 0;
+if (fs.existsSync(MANIFEST)) {
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
+  const shapeType = { broadleaf: 'deciduous', conifer: 'conifer', bush: 'bush' };
+  for (const t of (manifest.trees || [])) {
+    if (!t.src || t.src === 'drawn') continue;
+    const proto = (manifest.protos || [])[t.p] || {};
+    const type = shapeType[proto.shape] || 'deciduous';
+    typeCounts[type] = (typeCounts[type] || 0) + 1;
+    trees.push({
+      x: Math.round(t.x * FT * 100) / 100,
+      z: Math.round(t.y * FT * 100) / 100,
+      height: Math.round(t.h * FT * 100) / 100,
+      // The crown's own radius from the export's spread, so the colliders and any non-export
+      // fallback shape match the tree that is actually drawn.
+      radius: Math.round(Math.max(0.2, (t.h * (t.sx || 1)) / 2) * FT * 100) / 100,
+      color: t.tint ? '#' + t.tint : '#7a4b26',
+      type,
+      rotY: 0,
+    });
+    forestAdded++;
+  }
+} else {
+  console.log(`trees: no manifest at ${MANIFEST}; measured/woods trees not added`);
+}
 fs.writeFileSync(path.join(OUT, 'trees.json'), JSON.stringify({ trees }));
-console.log(`trees.json: ${trees.length} trees, types ${JSON.stringify(typeCounts)}${clearTreesDropped ? `, ${clearTreesDropped} dropped by clearTrees` : ''}`);
+console.log(`trees.json: ${trees.length} trees (${forestAdded} measured/woods from the export), types ${JSON.stringify(typeCounts)}${clearTreesDropped ? `, ${clearTreesDropped} dropped by clearTrees` : ''}`);
 
 // ---- Ground bake inputs ----
 // Area colours: Studio's per-kind defaults (constants' AREA_KINDS) with the course style's own

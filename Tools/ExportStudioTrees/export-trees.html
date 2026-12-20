@@ -11,13 +11,16 @@
 import * as THREE from "three";
 import { create3dTree, foliageTint } from "/src/three/trees.ts";
 import { ezReady, ezLoaded, ezTint, BRUSH_VARIANTS } from "/src/three/ezShapes.ts";
-import { treeProto, leafMaterial, barkMaterial } from "/src/three/treeKit.ts";
-import { style3dOf, treeMixOf } from "/src/lib/landscapes.ts";
+import { treeProto, leafMaterial, barkMaterial, VARIANTS } from "/src/three/treeKit.ts";
+import { style3dOf, treeMixOf, conifersOf } from "/src/lib/landscapes.ts";
 import { underbrushSpots, BRUSH, spotDraw } from "/src/lib/brushSpots.ts";
 import { heightAt } from "/src/lib/terrainGrid.ts";
 import { pointInPolygon, distanceToPath, boundsOf, polygonArea } from "/src/lib/geom.ts";
 import { areaPath, linePath, widthFactors } from "/src/lib/course.ts";
-import { grownTrees } from "/src/lib/lidar.ts";
+import { grownTrees, standingTrees, playClearing, heightWoods, inHeights } from "/src/lib/lidar.ts";
+import { sharesOf, standShares, shapeWith, lookFor, variantOf, drawOf, LOOK_TINT } from "/src/lib/treeMix.ts";
+import { createWoods } from "/src/three/woods.ts";
+import { fieldKeepsTreesOut } from "/src/lib/fields.ts";
 import { LINE_KINDS, STRUCTURE_KINDS, CIRCLE_ONE_FT } from "/src/constants.ts";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 
@@ -412,6 +415,193 @@ window.__exportBrushRecords = () => brush.records;
 
 // (the cross-check: one proto through three's own GLTFExporter, so Tools/GlbToObj.cjs can
 // prove this page's OBJ writer lands on the same bytes the proven grass path would)
+// ---------------------------------------------------------------- measured + woods trees
+// The trees Studio grows that the drawn items never carried: the survey's measured trees
+// (CourseView's lidar block -> lib/lidar standingTrees) and the fill of any true woods area
+// (three/woods createWoods). Placement rules are Studio's own, called rather than ported where
+// the library exports them (standingTrees, createWoods, grownTrees, playClearing, treeMix);
+// only the two filter shapes CourseView builds inline (clearingsFor(true) and nowhereFor()) are
+// rebuilt here from the document's items. Every tree then goes through create3dTree - the same
+// builder the drawn trees use - so proto, tint, height and spread come out of Studio's own code.
+//
+// Forest draws each spot with woodsSpread-clamped spread and Euler(lean*cos t, t, lean*sin t);
+// create3dTree spreads with treeSpread and tilts inside an XZY group. The synthetic item below
+// passes a radius/width pair that lands create3dTree on Studio's exact sx (treeSpread is the
+// wider clamp, so any woodsSpread value passes through unchanged), and a lean/leanDir pair that
+// reproduces the Forest tilt; the record then carries what the group actually did.
+const forest = { ready: false, error: null, measured: 0, woods: 0, records: [] };
+X.forest = forest;
+
+// One grown tree as an export record: create3dTree -> proto -> the drawn trees' record shape,
+// plus the src tag gen-unity-data.cjs reads to grow trees.json in the builder's join order.
+function forestRecord(item, src) {
+  const g = create3dTree(item, look);
+  const tilt = g.children[0];
+  const lod = tilt.children[0];
+  const near = lod.levels[0].object;
+  const bark = near.children[0], leaves = near.children[1];
+  const p = protoFor(item, bark, leaves);
+  p.treeCount++;
+  return {
+    p: p.idx, src,
+    tint: leaves.material.color.getHexString(),
+    h: bark.scale.y,
+    sx: bark.scale.x / bark.scale.y,
+    lean: item.lean ? [tilt.rotation.x, tilt.rotation.z] : null,
+    x: item.x, y: item.y, id: item.id,
+  };
+}
+
+// The synthetic item for one spot: height h, Studio's sx across, variant and leaf tint fixed,
+// the Forest's lean and turn folded into lean/leanDir (see the note above). The radius trick
+// keeps create3dTree's bush height clamp (min(h, max(3, radius*1.2))) from ever firing.
+function forestItem(id, x, y, shape, h, sxWanted, variant, tintHex, turn, lean) {
+  const nat = naturalOf(shape, treeProto(shape, variant, "near"));
+  const sx = woodsSpread(sxWanted / Math.max(1, h) / nat);
+  const treeType = shape === "conifer" ? "conifer" : shape === "bush" ? "bush" : "deciduous";
+  const wantW = sx * h * nat;
+  const radius = Math.max(h / 1.2, 0.1);
+  return {
+    id, x, y, treeType,
+    height: h,
+    radius,
+    width: wantW / (2 * radius),
+    variant,
+    leaf: tintHex,
+    lean: Math.abs(lean) * 180 / Math.PI,
+    leanDir: turn * 180 / Math.PI + 180,
+    rotation: 0,
+  };
+}
+
+window.__exportForestPlan = () => {
+  try {
+    if (forest.ready) return { ok: true, measured: forest.measured, woods: forest.woods, records: forest.records.length, protos: protoList.length };
+    const doc = X.doc;
+    const st = style3dOf(doc.style);
+    const mix = treeMixOf(st);
+    const color = st.trees;
+    const shares = sharesOf(st);
+    const cl = buildClearings(doc); // CourseView.clearingsFor(false, false): the woods keep-out
+    const cut = doc.cutTrees ?? [];
+    const cutAt = (p) => cut.some((c) => Math.hypot(c.x - p.x, c.y - p.y) < 4);
+    const groundAt = (x, y) => heightAt(doc.terrainHeights, doc.gridSize, x, y);
+
+    // ---- the measured trees: grown as the course asks, then stood by standingTrees itself ----
+    const lidar = doc.lidar;
+    const hasLidar = !!(lidar && lidar.trees && lidar.trees.length);
+    const measuredCount = hasLidar ? lidar.trees.length : 0;
+    const clearing = hasLidar ? playClearing(doc) : null;
+    // CourseView.clearingsFor(true): the fairways and greens the clearing covers, and the tees
+    // and baskets that are the clearing holes'. A doc.stats line would add a tee corridor; this
+    // export says so rather than guessing one.
+    const playPolys = [], playDiscs = [];
+    if (clearing && clearing.any) {
+      if ((doc.stats || []).length) log("forest: doc.stats carries survey lines; tee corridors are not exported (documented limitation)");
+      for (const it of doc.items) {
+        if (it.type === "area" && ["fairway", "green"].includes(it.kind) && clearing.item(it)) playPolys.push(areaPath(it));
+        else if (it.type === "tee" && clearing.item(it)) playDiscs.push({ p: it, r: Math.max(12, it.padLength) });
+        else if (it.type === "basket" && clearing.item(it)) playDiscs.push({ p: it, r: CIRCLE_ONE_FT * 0.6 });
+      }
+    }
+    const clearedPlay = (p, reach) => {
+      for (const pts of playPolys) {
+        if (pointInPolygon(p, pts)) return true;
+        if (reach > 0 && distanceToPath(p, [pts[0], ...pts, pts[0]]) < reach) return true;
+      }
+      for (const d of playDiscs) if (Math.hypot(p.x - d.p.x, p.y - d.p.y) < d.r + reach) return true;
+      return false;
+    };
+    // CourseView.nowhereFor(): where no tree stands - water, parking, buildings, treeless fields,
+    // woods of drawn or no trees, roads, paths, walks, streams, hedges, walls, and structures.
+    const nowherePolys = [], nowhereLines = [];
+    for (const it of doc.items) {
+      if (it.type === "area" && (["water", "parking", "building"].includes(it.kind) || fieldKeepsTreesOut(it) || (it.kind === "woods" && (it.trees === "drawn" || it.trees === "none")))) nowherePolys.push(areaPath(it));
+      else if (it.type === "line" && ["road", "path", "walk", "stream", "hedge", "wall"].includes(it.kind)) {
+        const wf = widthFactors(it);
+        nowhereLines.push({ pts: linePath(it), half: ((it.width ?? LINE_KINDS[it.kind].width) * Math.max(...wf)) / 2 });
+      } else if (it.type === "structure") {
+        if (STRUCTURE_KINDS[it.kind].shape === "outline") { nowherePolys.push(it.points); nowhereLines.push({ pts: [...it.points, it.points[0]], half: 3 }); }
+        else nowhereLines.push({ pts: it.points, half: (it.width ?? 6) / 2 + 2 });
+      }
+    }
+    const nowhere = (p) => {
+      for (const pts of nowherePolys) if (pointInPolygon(p, pts)) return true;
+      for (const l of nowhereLines) if (distanceToPath(p, l.pts) < l.half) return true;
+      return false;
+    };
+    const woodsShapes = doc.items
+      .filter((i) => i.type === "area" && i.kind === "woods" && i.points && i.points.length >= 3)
+      .map((i) => { const pts = areaPath(i); return { pts, box: boundsOf(pts) }; });
+    const inWoods = (p) => woodsShapes.some((w) => p.x >= w.box.minX && p.x <= w.box.maxX && p.y >= w.box.minY && p.y <= w.box.maxY && pointInPolygon(p, w.pts));
+
+    let grownList = null;
+    const standIdx = [];
+    if (hasLidar) {
+      const tallWoods = heightWoods(doc.items);
+      grownList = grownTrees(lidar).filter((t, k) => k < measuredCount || !cutAt({ x: t[0], y: t[1] }));
+      if (tallWoods.length) grownList = grownList.map((t, k) => (k < measuredCount ? inHeights(t, tallWoods, lidar.minHeight ?? 0) : t));
+      const cleared = clearing && clearing.any ? (p, reach) => clearedPlay(p, reach) : () => false;
+      for (const k of standingTrees({ ...lidar, trees: grownList }, cleared, nowhere, inWoods).stand) standIdx.push(k);
+      forest.measured = standIdx.length;
+      log(`forest: ${measuredCount} measured, ${standIdx.length} standing`);
+    }
+
+    // ---- each standing tree, with createMeasuredWoods' own variant/tint draws ----
+    for (const k of standIdx) {
+      const [x, y, h, r, conifer] = grownList[k];
+      // createMeasuredWoods' seeded draws, in its own order (the LCG feeds variant, tint, turn, lean)
+      let seed = (k * 7919 + 13) % 2147483646 + 1;
+      const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+      const shape = shapeWith(shares, conifer ? "conifer" : "broadleaf");
+      const looks = lookFor(shape, drawOf(k, 7), shares);
+      const v0 = Math.floor(rnd() * VARIANTS[shape]);
+      const variant = looks ? variantOf(looks, drawOf(k, 8)) : v0;
+      const tint = shape === "conifer"
+        ? foliageTint(color, rnd).offsetHSL(0.03, -0.06, -0.08)
+        : foliageTint(mix.length ? mix[Math.floor(rnd() * mix.length)] : color, rnd);
+      if (looks) tint.offsetHSL(...LOOK_TINT[looks]);
+      const turn = rnd() * Math.PI * 2;
+      const lean = (rnd() - 0.5) * 0.06;
+      forest.records.push(forestRecord(forestItem(`lidar-${k}`, x, y, shape, h, r * 2, variant, "#" + tint.getHexString(), turn, lean), "lidar"));
+    }
+
+    // ---- true woods areas: Studio's own createWoods fills them (brush-only woods grow brush,
+    // which the brush plan already exported) ----
+    const areasSorted = doc.items
+      .filter((i) => i.type === "area" && i.points && i.points.length >= 3)
+      .map((a) => ({ a, size: polygonArea(areaPath(a)) }))
+      .sort((x, y) => y.size - x.size)
+      .map((x) => x.a);
+    for (const a of areasSorted) {
+      const brushOnly = a.kind === "woods" && (a.bushes ?? 0) >= 1;
+      if (!(a.kind === "woods" && a.trees !== "none" && !brushOnly)) continue;
+      const fillsIn = !!(grownList && grownList.length && a.trees !== "drawn");
+      const box = boundsOf(areaPath(a));
+      const near = fillsIn
+        ? standIdx.map((k) => grownList[k]).filter((t) => t && t[0] >= box.minX - 40 && t[0] <= box.maxX + 40 && t[1] >= box.minY - 40 && t[1] <= box.maxY + 40)
+        : [];
+      const keepOut = (p, r) => keepClearing(p, r, cl) || cutAt(p) || near.some((t) => Math.hypot(t[0] - p.x, t[1] - p.y) < t[3] * 0.8 + 4);
+      const own = standShares(a, shares);
+      const woods = createWoods(areaPath(a), groundAt, color, conifersOf(st), mix, keepOut, 22 / Math.sqrt(Math.max(0.2, a.density ?? 1)), { pines: a.pines, bushes: a.bushes, heights: a.heights }, own);
+      for (const s of woods.group.userData.spots) {
+        forest.records.push(forestRecord(forestItem(`woods-${a.id}-${forest.woods}`, s.x, s.y, s.shape, s.height, s.width, s.variant, "#" + s.tint.getHexString(), s.turn, s.lean), "woods"));
+        forest.woods++;
+      }
+      if (woods.group.userData.spots.length) log(`forest: woods ${a.id} grew ${woods.group.userData.spots.length}`);
+    }
+
+    forest.ready = true;
+    log(`forest: ${forest.measured} measured + ${forest.woods} woods-grown, ${forest.records.length} records, ${protoList.length} protos`);
+    return { ok: true, measured: forest.measured, woods: forest.woods, records: forest.records.length, protos: protoList.length };
+  } catch (e) {
+    forest.error = String(e && e.stack || e);
+    return { ok: false, error: forest.error };
+  }
+};
+
+window.__exportForestRecords = () => forest.records;
+
 window.__exportCrossCheck = async (idx) => {
   const p = protoList[idx];
   if (!p) return { ok: false, error: "no proto " + idx };

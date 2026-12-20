@@ -124,8 +124,11 @@ A headless Chromium grows all course trees through Studio's real `create3dTree` 
 `tree_N_{bark,leaves}.obj` (positions, normals, UVs), the 12 runtime textures as vertically
 flipped PNGs into the Unity project's `Assets/Data/studio-trees/textures/`, and
 `studio-tree-export/manifest.json` mapping every course tree (and its underbrush spots) to its
-proto, tint, height, spread and lean. The run cross-checks its OBJ writer against three's
-`GLTFExporter` + `Tools/GlbToObj.cjs` before writing the manifest.
+proto, tint, height, spread and lean. On lidar-surveyed courses the manifest also carries the
+survey's measured trees (`src: "lidar"`) that no drawn item names — `gen-unity-data.cjs` folds
+those into `trees.json` so the built scene gets the real forest, not just the hand-placed trees.
+The run cross-checks its OBJ writer against three's `GLTFExporter` + `Tools/GlbToObj.cjs` before
+writing the manifest.
 
 All four paths are arguments (`--doc`, `--unity`, `--glideline`, `--chromium`); nothing here is
 Thunder Hollow-specific in code, only in defaults. **It requires a working local GlideLine Studio

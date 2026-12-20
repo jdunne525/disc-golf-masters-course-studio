@@ -24,3 +24,5 @@
 /_sandbox/
 /installer/DiscGolfMasters-CourseStudio-Setup-*.exe
 /xscm.scm
+/Tools/ExportStudioTrees/crosscheck/
+/Tools/ExportStudioTrees/export-log.txt
