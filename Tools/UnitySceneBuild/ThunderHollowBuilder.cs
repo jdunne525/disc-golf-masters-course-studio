@@ -1370,7 +1370,17 @@ public static class ThunderHollowBuilder
         var root = new GameObject($"{Cfg.courseId}Tufts");
         root.isStatic = true;
         var tuftMat = TuftMaterial(grassTex);
-        AddTuftRenderer(root, "grass", MergeInstances(grassMesh, grassSpots), tuftMat);
+        // BROKEN - rough grass is disabled until the sky-line artifact is fixed. With Dellwood's
+        // 7690 tufts the merged "grass" renderer (92,280 verts) streaked thin green lines across
+        // the sky in game; disabling just that renderer removed the lines with every other tuft
+        // (flowers, fairway grass, weeds) still on. Thunder's 1,114-tuft grass (13,368 verts)
+        // renders clean, so the trigger tracks the merged mesh's size rather than the card, the
+        // cutout material, or the geometry itself - the bundle probe shows clean data (maxEdge
+        // 1.49, no NaN, map-height bounds, no stretched triangles), which leaves the render path
+        // as the only suspect. Keep the spot loop below: the flowers are scattered inside it, and
+        // fairway grass reuses the same card at mown scale. Re-enable only with a verified fix;
+        // first suspects are a >16-bit index threshold and URP batching of large static cutouts.
+        // AddTuftRenderer(root, "grass", MergeInstances(grassMesh, grassSpots), tuftMat);
         foreach (var color in new[] { "blue", "white", "yellow" })
         {
             var mesh = LoadMeshFromModel($"Assets/Data/ez-obj/flower_{color}.obj");
