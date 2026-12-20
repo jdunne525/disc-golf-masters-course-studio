@@ -227,6 +227,7 @@ internal static class MapSceneRuntime
         }
 
         ReleaseBundles();
+        ImportedSpawnAim.Reset();
         _activeRecord = null;
         _courseManager = null;
         _player = null;

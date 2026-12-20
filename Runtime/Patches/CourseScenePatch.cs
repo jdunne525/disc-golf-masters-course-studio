@@ -800,8 +800,10 @@ internal static partial class CourseScenePatcher
                 : tee.transform.rotation;
             aimRotation = Quaternion.AngleAxis(-holeDefinition.TeeYawDegrees, Vector3.up) * aimRotation;
             // The game grounds the player reading the pad's left axis as its visible facing, so the
-            // rotation handed to the pad is a quarter-turn clockwise of the basket direction: that is
-            // what puts the visible facing on the basket instead of 90 degrees to its left.
+            // rotation handed to the pad is a quarter-turn clockwise of the basket direction. The
+            // fresh-start facing bug is NOT this rotation (turning it 180 degrees changed nothing
+            // on screen - the visible facing is owned by the character rotation authority, see
+            // ImportedSpawnAim); holes 2+ need this convention and Thunder Hollow proved it.
             var teeRotation = Quaternion.AngleAxis(90f, Vector3.up) * aimRotation;
             var basketRotation = Quaternion.Euler(0f, -holeDefinition.BasketYawDegrees, 0f);
 
@@ -852,6 +854,16 @@ internal static partial class CourseScenePatcher
             WakeMovedBasketChains(basket);
             SetVisible(tee.gameObject, holeDefinition.TeeEnabled);
             SetTeeSignVisible(tee, false);
+            // Every tee variant's base-course sign art stays hidden on an imported map: the round
+            // may ground the player on a variant the course JSON did not name, and that variant's
+            // "HOLE n" sign - aimed by the base course's layout, not ours - read as a tee pad
+            // facing 180 degrees from the basket (the 2026-12-19 hole-1 report). The bundle's own
+            // baked furniture is the visible tee art here.
+            foreach (var enumValueV in Enum.GetValues(typeof(BasketBehaviour.PinVariant)))
+            {
+                var variantTeeSign = holeSettings.GetTeepad((BasketBehaviour.PinVariant)enumValueV);
+                if (variantTeeSign != null) SetTeeSignVisible(variantTeeSign, false);
+            }
             SetVisible(basket.gameObject, holeDefinition.BasketEnabled);
             holeSettings.activePinVariant = pinVariant;
             // The ground truth for hole placement in game: the transforms the game's own tee pad
@@ -888,8 +900,10 @@ internal static partial class CourseScenePatcher
         {
             var dir = spawnBasketPos - spawnTeePos;
             dir.y = 0f;
+            // A direct transform write: the player's own facing, so the pad's grounding
+            // quarter-turn must NOT be applied here - aim straight at the basket.
             var spawnRotation = dir.sqrMagnitude > 0.01f
-                ? Quaternion.AngleAxis(90f, Vector3.up) * Quaternion.LookRotation(dir.normalized, Vector3.up)
+                ? Quaternion.LookRotation(dir.normalized, Vector3.up)
                 : Quaternion.identity;
             player.transform.SetPositionAndRotation(spawnTeePos, spawnRotation);
             Plugin.LogSource.LogInfo($"Spawned player on hole {spawnIdx + 1} tee ({spawnTeePos.x:F2},{spawnTeePos.y:F2},{spawnTeePos.z:F2}) facing the basket ({spawnBasketPos.x:F2},{spawnBasketPos.y:F2},{spawnBasketPos.z:F2}).");
@@ -943,6 +957,9 @@ internal static partial class CourseScenePatcher
         }
 
         CourseSceneCardCapture.Schedule(custom, currentHole);
+        // The fresh-start grounding lands after this placement and reads the pad's facing with
+        // the opposite handedness (the 2026-12-19 hole-1 report); re-assert at ReadyToThrow.
+        if (player != null) ImportedSpawnAim.Arm(player);
         Plugin.LogSource.LogInfo($"Loaded '{custom.Definition.Name}' and placed its DGM holes on the imported map scene.");
         CourseMapPreviewExporter.CaptureIfMissing(mapScene, mapBounds, custom.Definition.Id);
         return true;
