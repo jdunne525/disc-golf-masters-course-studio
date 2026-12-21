@@ -1379,18 +1379,37 @@ public static class ThunderHollowBuilder
 
         var root = new GameObject($"{Cfg.courseId}Tufts");
         root.isStatic = true;
-        var tuftMat = TuftMaterial(grassTex);
-        // BROKEN - rough grass is disabled until the sky-line artifact is fixed. With Dellwood's
-        // 7690 tufts the merged "grass" renderer (92,280 verts) streaked thin green lines across
-        // the sky in game; disabling just that renderer removed the lines with every other tuft
-        // (flowers, fairway grass, weeds) still on. Thunder's 1,114-tuft grass (13,368 verts)
-        // renders clean, so the trigger tracks the merged mesh's size rather than the card, the
-        // cutout material, or the geometry itself - the bundle probe shows clean data (maxEdge
-        // 1.49, no NaN, map-height bounds, no stretched triangles), which leaves the render path
-        // as the only suspect. Keep the spot loop below: the flowers are scattered inside it, and
-        // fairway grass reuses the same card at mown scale. Re-enable only with a verified fix;
-        // first suspects are a >16-bit index threshold and URP batching of large static cutouts.
-        // AddTuftRenderer(root, "grass", MergeInstances(grassMesh, grassSpots), tuftMat);
+        // Rough grass is back, with the sky-line artifact's two size suspects both closed. The
+        // 2026-12-19 episode: Dellwood's single merged "grass" renderer (7,690 tufts, 92,280
+        // verts) streaked thin green lines across the sky while every smaller tuft renderer
+        // (flowers, the 4,000-tuft fairway grass at 48,000 verts, weeds) rendered clean, and the
+        // bundle probe read the mesh data as clean (maxEdge 1.49, no NaN, no stretched triangles).
+        // The game's own grass handling was checked first and is not usable here: the game grows
+        // grass as Terrain detail prototypes (Dgm.FoliageSpawner / Dgm.GrassDetailField /
+        // Dgm.GrassDetailSystem all key off a UnityEngine.Terrain), the imported map carries no
+        // Terrain component at all, and TerrainData.detailPrototypes has no setter in this build's
+        // interop (see ImportedMapRendering.RepairTerrainTextureDetails) - so the fix stays in
+        // this builder and covers both size suspects at once:
+        //  - index width: every merged tuft mesh now pins 32-bit indices in MergeInstances, the
+        //    same 16-bit-wrap fix that cleared the ground mesh's sky-crossing slivers (.147);
+        //  - size/batching: the rough grass is split into chunks of at most GrassChunkTufts tufts
+        //    (<=45,600 verts, inside the range the fairway grass and Thunder's grass already prove
+        //    clean in game) and each chunk gets its own material asset, so even static batching -
+        //    which the game does apply to imported maps - cannot re-merge the chunks into one
+        //    oversized batch the way the shared tuft material once merged the 92k-vert grass with
+        //    the 48k-vert fairway grass into a single ~140k-vert batch.
+        const int GrassChunkTufts = 3800;
+        int grassChunks = 0;
+        for (int g0 = 0; g0 < grassSpots.Count; g0 += GrassChunkTufts)
+        {
+            var chunk = grassSpots.GetRange(g0, Mathf.Min(GrassChunkTufts, grassSpots.Count - g0));
+            string chunkName = grassSpots.Count <= GrassChunkTufts ? "grass" : $"grass_{g0 / GrassChunkTufts}";
+            AddTuftRenderer(root, chunkName, MergeInstances(grassMesh, chunk),
+                TuftMaterial(grassTex, grassSpots.Count <= GrassChunkTufts ? "tuft" : $"tuft-grass-{g0 / GrassChunkTufts}"));
+            grassChunks++;
+        }
+        if (grassChunks > 1)
+            Debug.Log($"{Cfg.courseId}: rough grass split into {grassChunks} chunk renderers of at most {GrassChunkTufts} tufts (the sky-line artifact's size guard)");
         foreach (var color in new[] { "blue", "white", "yellow" })
         {
             var mesh = LoadMeshFromModel($"Assets/Data/ez-obj/flower_{color}.obj");
@@ -1463,7 +1482,10 @@ public static class ThunderHollowBuilder
                 fairGrassSpots.Add((new Vector3(x, SampleTerrainMeters(t, x, z) - 0.02f, z), yaw, s));
             }
         }
-        AddTuftRenderer(root, "fairway-grass", MergeInstances(grassMesh, fairGrassSpots), tuftMat);
+        // The fairway cover keeps its own "tuft" material asset: it is one 4,000-tuft renderer
+        // (48,000 verts, well inside the clean range), and a material the rough-grass chunks do
+        // not share keeps static batching from ever re-merging the two.
+        AddTuftRenderer(root, "fairway-grass", MergeInstances(grassMesh, fairGrassSpots), TuftMaterial(grassTex));
         // The little weeds stand as Studio's own exported weeds protos at a quarter of the height
         // Studio grew them under the brush (2-6 ft grows to a 0.5-1.5 ft weed): the same bark and
         // leaf meshes, quantized-tint leaf materials and no colliders as BuildUnderbrush.
@@ -1565,7 +1587,7 @@ public static class ThunderHollowBuilder
         go.AddComponent<MeshRenderer>().sharedMaterial = mat;
     }
 
-    static Material TuftMaterial(Texture2D tex)
+    static Material TuftMaterial(Texture2D tex, string assetName = "tuft")
     {
         // The grass photo card clips like Studio's leaf cards: the same cutout shader keeps the
         // transparent background out instead of drawing an opaque quad.
@@ -1580,7 +1602,10 @@ public static class ThunderHollowBuilder
         mat.SetColor("_Tint", new Color(0.42f, 0.6f, 0.32f));
         mat.SetVector("_SunDir", StudioSunDir());
         // Runtime materials do not survive the bundle path; the tuft material must be an asset.
-        AssetDatabase.CreateAsset(mat, $"{AssetRoot}/Materials/tuft.mat");
+        // One asset per rough-grass chunk on purpose: static batching merges renderers that share
+        // a material, and re-merging the chunks would recreate the oversized batch that streaked
+        // the 2026-12-19 sky lines.
+        AssetDatabase.CreateAsset(mat, $"{AssetRoot}/Materials/{assetName}.mat");
         return mat;
     }
 
@@ -1622,7 +1647,13 @@ public static class ThunderHollowBuilder
                 tris.Add(baseIdx + st[i + 2]);
             }
         }
-        var m = new Mesh { name = "tufts" };
+        // Pin 32-bit indices the way BuildGroundMesh and the path ribbons do: on this toolchain a
+        // script-built mesh over 65,535 verts serialized 16-bit and wrapped its high indices onto
+        // the first vertices - the sliver-triangle signature that produced the ground mesh's
+        // map-crossing "invisible object" (.147). Dellwood's rough grass (92,280 verts) crosses
+        // that boundary and is the sky-line episode's other prime suspect; pinning the width
+        // closes it for every merged tuft mesh, whatever its size.
+        var m = new Mesh { name = "tufts", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
         m.vertices = verts.ToArray();
         m.triangles = tris.ToArray();
         m.SetUVs(0, outUv);
