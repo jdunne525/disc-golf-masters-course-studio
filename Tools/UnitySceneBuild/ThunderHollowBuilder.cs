@@ -1783,8 +1783,12 @@ public static class ThunderHollowBuilder
             for (int x = 0; x < slices; x++)
             {
                 int a = y * (slices + 1) + x, b = a + slices + 1;
-                tris.Add(a); tris.Add(b); tris.Add(a + 1);
-                tris.Add(a + 1); tris.Add(b); tris.Add(b + 1);
+                // Wound outward. Stack rows run top-to-bottom, so the old (a, b, a+1) order
+                // wound the whole sphere inward and the single-sided rock material culled it
+                // away (the "weird rocks"); swapping the last two vertices of each triangle
+                // flips it out.
+                tris.Add(a); tris.Add(a + 1); tris.Add(b);
+                tris.Add(a + 1); tris.Add(b + 1); tris.Add(b);
             }
         }
         var mesh = MakeMeshUV("rock-boulder", verts, tris, uvs);
@@ -1829,10 +1833,25 @@ public static class ThunderHollowBuilder
                 for (int b = 0; b < n; b++)
                 {
                     int p0 = baseIndex + a * (n + 1) + b;
-                    bool flip = (face & 1) == 1;
-                    if (!flip) { tris.Add(p0); tris.Add(p0 + 1); tris.Add(p0 + n + 1); tris.Add(p0); tris.Add(p0 + n + 1); tris.Add(p0 + n + 2); }
-                    else { tris.Add(p0); tris.Add(p0 + n + 1); tris.Add(p0 + 1); tris.Add(p0); tris.Add(p0 + n + 2); tris.Add(p0 + n + 1); }
+                    tris.Add(p0); tris.Add(p0 + 1); tris.Add(p0 + n + 1);
+                    tris.Add(p0 + 1); tris.Add(p0 + n + 2); tris.Add(p0 + n + 1);
                 }
+            }
+        }
+        // Winding pass: the slab is a closed solid around the origin, so a triangle faces out
+        // when its normal points away from the centre. The old per-face flip logic wound the
+        // faces inconsistently, and the second triangle of every cell reused p0 instead of
+        // p0+1, winding it opposite its sibling: half of every face culled away and the rock
+        // read as a see-through checkerboard. Normalising here keeps the winding right no
+        // matter how each face parameterises its axes.
+        for (int t = 0; t < tris.Count; t += 3)
+        {
+            var va = verts[tris[t]]; var vb = verts[tris[t + 1]]; var vc = verts[tris[t + 2]];
+            Vector3 nor = Vector3.Cross(vb - va, vc - va);
+            Vector3 mid = (va + vb + vc) / 3f;
+            if (Vector3.Dot(nor, mid) < 0f)
+            {
+                (tris[t + 1], tris[t + 2]) = (tris[t + 2], tris[t + 1]);
             }
         }
         var mesh = MakeMeshUV("rock-block", verts, tris, uvs);
@@ -1882,12 +1901,19 @@ public static class ThunderHollowBuilder
             float baseY = SampleTerrainMeters(terrainJson, rock.x, rock.z);
             var node = new GameObject($"rock_{built}");
             node.transform.parent = root.transform;
-            // Bed the solid slightly into the terrain: a scan-mapped rock balanced on a point reads
-            // as a floating sphere in every top-down check.
+            // The unit meshes span ~2 units across (boulder radius ~1, block half-width 1), so the
+            // scale is HALF of Studio's metres to land the intended footprint; the old full-metre
+            // scale made every rock twice as long and wide as the document's item. Vertically the
+            // boulder (squashed sphere, -0.55..+1.05) is scaled to 0.75x and bedded so ~heightM
+            // stands above the terrain, the block (1 unit tall) so ~85% of it does.
             float heightM = Mathf.Max(0.3f, rock.heightM);
-            node.transform.position = new Vector3(rock.x, baseY - 0.12f * heightM, rock.z);
+            float scaleX = Mathf.Max(0.15f, rock.lengthM) * 0.5f;
+            float scaleZ = Mathf.Max(0.15f, rock.widthM) * 0.5f;
+            float posY = block ? baseY + 0.35f * heightM : baseY + 0.21f * heightM;
+            float scaleY = block ? heightM : 0.75f * heightM;
+            node.transform.position = new Vector3(rock.x, posY, rock.z);
             node.transform.rotation = Quaternion.Euler(0f, rock.rotY, 0f);
-            node.transform.localScale = new Vector3(Mathf.Max(0.3f, rock.lengthM), heightM, Mathf.Max(0.3f, rock.widthM));
+            node.transform.localScale = new Vector3(scaleX, scaleY, scaleZ);
             var mr = node.AddComponent<MeshRenderer>();
             mr.sharedMaterial = block ? blockMat : boulderMat;
             node.AddComponent<MeshFilter>().sharedMesh = block ? blockMesh : boulderMesh;
