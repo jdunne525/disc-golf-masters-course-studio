@@ -212,9 +212,10 @@ internal static partial class CourseScenePatcher
         var nativeLitShader = Shader.Find(ImportedLitMaterials.TargetShaderName);
         var nativeLitMaterialCount = 0;
         // Water: custom courses should render with the game's own water, not an
-        // unmigratable source shader. Explicit unlit/fallback diagnostic modes
-        // keep their existing behavior instead.
-        var useGameWater = !lighting.ForceUnlitMaterials && !lighting.ForceFallbackMaterials;
+        // unmigratable source shader. forceUnlitMaterials is the schema default
+        // for imported maps, so water is exempt from it; only the explicit
+        // forceFallbackMaterials diagnostic keeps its all-fallback behavior.
+        var useGameWater = !lighting.ForceFallbackMaterials;
         var baseCourseWater = useGameWater ? FindBaseCourseWaterMaterial(scene) : null;
         Shader gameWaterFallbackShader = null;
         if (useGameWater)
