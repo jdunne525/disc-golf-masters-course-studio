@@ -140,7 +140,18 @@ $courseArgs = @((Join-Path $PSScriptRoot 'UnitySceneBuild\gen-course-json.cjs'),
 & node @courseArgs
 if ($LASTEXITCODE -ne 0) { throw "Course JSON generation failed with exit code $LASTEXITCODE." }
 $provenance = Get-Content -LiteralPath (Join-Path $OutputDir 'provenance.json') -Raw | ConvertFrom-Json
-Report 'course' 'ok' "$(@($provenance.files).Count) course JSON file(s) in $OutputDir"
+# The runtime surface plan ships beside the scene bundle: the map's painted areas and path/road
+# lines in world metres, which the loader's surface bridge classifies ground contacts with
+# (Runtime/ImportedSurfaceSupport.cs).
+$surfacesManifest = Join-Path $OutputDir 'surfaces-manifest.json'
+$surfacesDetail = 'not written (no generated scene data)'
+$groundJson = Join-Path $assetsDir 'Data\ground.json'
+if (Test-Path -LiteralPath $groundJson) {
+    & node (Join-Path $PSScriptRoot 'ExportSurfacesManifest.cjs') $groundJson $surfacesManifest
+    if ($LASTEXITCODE -ne 0) { throw "Surface manifest export failed with exit code $LASTEXITCODE." }
+    $surfacesDetail = "surfaces-manifest.json in $OutputDir"
+}
+Report 'course' 'ok' "$(@($provenance.files).Count) course JSON file(s) in $OutputDir; $surfacesDetail"
 
 # ---- 6. Validators ----
 $stage = 6
@@ -163,8 +174,8 @@ foreach ($entry in @($provenance.files)) {
 Write-Host ''
 Write-Host "Import complete for '$CourseId' (base course $BaseCourse)."
 if ($bundlePath) {
-    Write-Host "Next: copy $bundlePath to <plugin-data-folder>\Maps\<course-id>-map\scene.bundle, then package with"
+    Write-Host "Next: copy $bundlePath to <plugin-data-folder>\Maps\<course-id>-map\scene.bundle (beside it, the trees manifest and, when it was written, $surfacesManifest), then package with"
     Write-Host "  Tools\New-CourseModPackage.ps1 -CoursePath <course>.json -PluginDirectory <plugin-data-folder> -IncludeImportedAssets -AssetPermissionReference <url>"
 } else {
-    Write-Host "Next: build the scene bundle (Unity stage), then place it under <plugin-data-folder>\Maps and package with Tools\New-CourseModPackage.ps1."
+    Write-Host "Next: build the scene bundle (Unity stage), then place it under <plugin-data-folder>\Maps (with the trees manifest and $surfacesManifest when present) and package with Tools\New-CourseModPackage.ps1."
 }

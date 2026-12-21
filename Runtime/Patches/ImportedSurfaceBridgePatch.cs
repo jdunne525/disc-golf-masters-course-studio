@@ -8,27 +8,32 @@ namespace DgmCustomCourses;
 // The seams through which an imported map tells the game what its ground is, so the game's own
 // surface pipeline runs on it instead of standing down:
 //
-// 1. Under: the game asks SurfaceMapper.Under for the mapper at a point before its disc ground
-//    contact, ground effects and surface audio do anything. On an imported map the answer is
-//    null (every base mapper is suspended), so the flight sim ends in mid-air with no friction
-//    and no landing effects. This patch answers the bridge mapper to those callers - and null to
-//    the chase camera's ground probe, which must not follow the hidden base terrain.
+// 1. Under: the game asks SurfaceMapper.Under for the mapper at a point before its ground
+//    effects, surface audio and disc ground contact do anything. On an imported map the answer
+//    is null (every base mapper is suspended), so nothing runs: the disc lands with no dust and
+//    no grass kick. This patch answers the bridge mapper to the effects, audio and trail
+//    callers, and keeps the two dangerous callers shut: the chase camera's ground probe and the
+//    disc's ground contact - the solver's door - must never reach the hidden base terrain's
+//    heightfield through the bridge (that put discs and players on treetops in an earlier
+//    build). The game's friction model runs through that same solver door, which a mod cannot
+//    feed a ground shape on this interop (see ImportedSurfaceSupport), so the game's own
+//    Surface friction values are applied per physics step instead (ImportedSurfaceFriction).
 //
-// 2. get_GroundShape: the disc ground solver contacts the world through the mapper's
-//    IGroundShape. Left alone it is the hidden base terrain's heightfield - wrong heights for the
-//    imported map. The patch hands the solver the map's own ground grid instead, so the game's
-//    own contact physics, bounce and rest run on the ground the player sees.
-//
-// 3. Sample: the solver reads friction, softness and rolling resistance through
+// 2. Sample: the game reads friction, softness and rolling resistance through
 //    ISurfaceSource.Sample. The patch answers with the game's own Surface asset for the surface
 //    type classified at that point (the course's Studio surface plan), so the game's own
 //    friction model applies the game's own numbers per surface.
 //
-// 4. GetTextureMix: SpawnGroundEffect turns the point's texture mix into a surface index and
+// 3. GetTextureMix: SpawnGroundEffect turns the point's texture mix into a surface index and
 //    looks up that index's effect prefab in the mapper's own tables. Favouring the mix toward a
 //    texture index the mapper's mapping table resolves to the classified surface type is how the
 //    map "tells the game what type of surface this is": the game then selects and plays its own
 //    GrassHitEffect / GroundHitEffect / StoneHitEffect prefabs with its own data.
+//
+// 4. DiscCollision.FixedUpdate: the game's own friction runs through its ground solver, which a
+//    mod cannot feed a ground shape on this interop (see ImportedSurfaceSupport), so the game's
+//    Surface friction value for the classified surface is applied per physics step here instead
+//    (ImportedSurfaceFriction) - the same seam the foliage interaction proved fires every step.
 //
 // Every patch body is guarded: the bridge must never take a game path down with it.
 
@@ -54,13 +59,13 @@ internal static class ImportedSurfaceUnderPatch
 
             if (caller.Contains("DiscGroundContact"))
             {
-                // The disc's ground contact is the solver's door. Handing it the bridge mapper
-                // makes the game simulate the disc against the mapper's IGroundShape, so this is
-                // only ever done when that shape is the imported map's own ground grid. Answering
-                // null (or the mapper) while the shape is still the hidden base terrain's
-                // heightfield put the disc - and with it the player - tens of metres in the air
-                // over the base course's hillside; keep that door shut unless the shape is ours.
-                __result = ImportedSurfaceSupport.GroundShape != null ? ImportedSurfaceSupport.BridgeMapperForPatch : null;
+                // The disc's ground contact is the solver's door. The bridge mapper still carries
+                // the hidden base terrain, so handing it to the solver would contact the base
+                // course's hillside under the imported map - an earlier build that did put the
+                // disc, and with it the player, tens of metres in the air over that hillside.
+                // There is no ground shape to give this solver on the imported map (see the file
+                // header), so the door stays shut and ImportedSurfaceFriction covers the friction.
+                __result = null;
                 return;
             }
 
@@ -98,20 +103,18 @@ internal static class ImportedSurfaceUnderPatch
     }
 }
 
-[HarmonyPatch(typeof(SurfaceMapper), "get_GroundShape")]
-internal static class ImportedSurfaceGroundShapePatch
+[HarmonyPatch(typeof(DiscCollision), nameof(DiscCollision.FixedUpdate))]
+internal static class ImportedSurfaceFrictionPatch
 {
-    private static void Postfix(SurfaceMapper __instance, ref IGroundShape __result)
+    private static void Postfix(DiscCollision __instance)
     {
         try
         {
-            if (ImportedSurfaceSupport.Ready && ImportedSurfaceSupport.IsBridgeMapper(__instance) &&
-                ImportedSurfaceSupport.GroundShape != null)
-                __result = ImportedSurfaceSupport.GroundShape;
+            ImportedSurfaceFriction.OnDiscPhysicsStep(__instance);
         }
         catch
         {
-            // The base shape stands.
+            // The disc keeps the game's own physics for this step.
         }
     }
 }

@@ -1,4 +1,3 @@
-using System.Linq;
 using Dgm;
 using UnityEngine;
 
@@ -67,13 +66,6 @@ internal static class ImportedTerrainIsolation
     {
         if (!CourseScenePatcher.IsImportedMapActive || contact == null || contact.mapper == null ||
             !IsHidden(contact.mapper.terrain))
-            return;
-
-        // The surface bridge's mapper is the disc ground solver's door on an imported map, and it
-        // is only safe to keep when the bridge has its own ground shape to answer with. Without a
-        // shape the mapper would hand the solver the hidden base terrain's heightfield, so clear
-        // the cached model exactly as before.
-        if (ImportedSurfaceSupport.IsBridgeMapper(contact.mapper) && ImportedSurfaceSupport.GroundShape != null)
             return;
 
         SuspendMapper(contact.mapper);

@@ -15,14 +15,23 @@ namespace DgmCustomCourses;
 /// (GetTextureMix -> GetMainTexture -> TryGetSurfaceEffect), and play the effect prefab the
 /// matching Dgm.Surface asset carries. On an imported map every base-terrain mapper is suspended
 /// (ImportedTerrainIsolation), so Under answers null and none of that runs: the disc lands with
-/// no dust, no grass kick, and - because the suspended mapper also takes the disc's native
-/// heightfield ground solver with it - PhysX alone decides how far it slides.
+/// no dust, no grass kick, and the disc's native ground friction never applies at all.
 ///
 /// This class adopts one suspended mapper as a bridge, answers GetTextureMix from the course's
-/// own Studio surface plan (surfaces-manifest.json beside the map bundle), and exposes the
-/// game's own Surface assets (friction, softness, effect prefabs) for the patches that apply
-/// ground friction per physics step. Nothing here authors an effect or a physics constant: the
-/// values are the game's Surface assets and the map's designed areas.
+/// Studio surface plan (surfaces-manifest.json beside the map bundle) so the game picks its own
+/// surface type and effect prefab, and exposes the game's own Surface assets (friction, softness,
+/// effect prefabs) to the seams in ImportedSurfaceBridgePatch and ImportedSurfaceFriction.
+/// Nothing here authors an effect or a physics constant: the values are the game's Surface assets
+/// and the map's designed areas.
+///
+/// The disc's ground friction is applied per physics step from these values
+/// (ImportedSurfaceFriction) rather than through the game's DiscGroundSolver: that solver only
+/// contacts the world through the mapper's native IGroundShape, and on this game's interop a mod
+/// cannot supply one - generated interop types wrap native objects (Il2CppObjectBase.CreateGCHandle
+/// throws on a null pointer, so a managed IGroundShape subclass is never callable from native
+/// code), and this build's generated TerrainData carries no constructor or size/resolution setters
+/// to stand a replacement Terrain up for the game's native TerrainGroundShape. The solver door
+/// stays shut; the effects and audio seams, which need no shape, run through the bridge.
 /// </summary>
 internal static class ImportedSurfaceSupport
 {
@@ -54,10 +63,15 @@ internal static class ImportedSurfaceSupport
     internal static bool IsBridgeMapper(SurfaceMapper mapper) =>
         mapper != null && _bridgeMapper != null && mapper.GetInstanceID() == _bridgeMapper.GetInstanceID();
 
+    /// <summary>The map's ground colliders, for the friction raycasts that decide "on the ground".</summary>
+    internal static bool IsImportedGround(Collider collider) =>
+        collider != null && GroundColliders.ContainsKey(collider.GetInstanceID());
+
     /// <summary>
     /// Adopts a suspended base-terrain mapper as the surface bridge and loads the course's
     /// surface plan. Safe to call when the course ships no manifest: the map then classifies as
-    /// grass everywhere inside its bounds, which still restores the game's effects and friction.
+    /// grass everywhere inside its bounds, which still restores the game's effects, audio and
+    /// friction values.
     /// </summary>
     internal static void Prepare(Scene mapScene, CourseDefinition definition, string courseName)
     {
@@ -68,8 +82,8 @@ internal static class ImportedSurfaceSupport
             return;
 
         // The bridge must be a mapper the isolation pass suspended for hidden base terrain: its
-        // terrain reference, surface tables and audio banks are the base course's, which is the
-        // data the game's effect and audio paths already know how to read.
+        // surface tables and audio banks are the base course's, which is the data the game's
+        // effect and audio paths already know how to read.
         SurfaceMapper bridge = null;
         foreach (var mapper in ImportedTerrainIsolation.SuspendedMappers)
         {
@@ -86,29 +100,37 @@ internal static class ImportedSurfaceSupport
         }
 
         _minX = bounds.MinX; _maxX = bounds.MaxX; _minZ = bounds.MinZ; _maxZ = bounds.MaxZ;
-        _groundY = bounds.GroundY;
-        LoadManifest(definition, bounds);
+        LoadManifest(definition);
         CollectGroundColliders(mapScene);
-        if (GroundColliderList.Count > 0)
-            BuildGroundShape(GroundColliderList[0]);
 
         _bridgeMapper = bridge;
         _surfaceManager = bridge.SurfaceManager;
-        // Re-register the bridge so the game's own Active[0] lookups (SpawnGroundEffect) find it.
-        // The ground solver stays away from it through the Under patch, which answers null to the
-        // solver's own calls no matter what the registry holds.
-        bridge.enabled = true;
+        // The bridge stays suspended: its terrain is the hidden base terrain, and an enabled
+        // mapper registers that heightfield with the game's solver world again - the tree-top
+        // regression. Isolation owns the enabled flag; every game query the bridge serves
+        // (effects, audio, trails) arrives through the Under patch, which answers with the
+        // mapper regardless of its registration, and the game-verified runs confirm the seams
+        // run with the mapper suspended.
         _ready = true;
 
         var summary = $"Bridged the game's surface pipeline for '{_courseName}': mapper='{bridge.name}', surfaceManager={( _surfaceManager == null ? "<none>" : "ok")}, ground colliders={GroundColliders.Count}, areas={AreaRegions.Count}, path lines={LineRegions.Count}.";
         Plugin.LogSource.LogInfo(summary);
 
+        // The course JSON's hole positions are document-direct; CourseScenePatch mirrors x about
+        // the map's centre when it places them, so classify in that same mirrored world frame.
+        var mirrorCentreX = (bounds.MinX + bounds.MaxX) * 0.5f;
         foreach (var hole in definition.Holes.Take(2))
         {
             if (hole.MapTeePosition != null)
-                LogSample($"tee ({hole.MapTeePosition.X:F1},{hole.MapTeePosition.Z:F1})", Classify(new Vector3(hole.MapTeePosition.X, 0, hole.MapTeePosition.Z)));
+            {
+                var x = 2f * mirrorCentreX - hole.MapTeePosition.X;
+                LogSample($"tee ({x:F1},{hole.MapTeePosition.Z:F1})", Classify(new Vector3(x, 0, hole.MapTeePosition.Z)));
+            }
             if (hole.MapBasketPosition != null)
-                LogSample($"basket ({hole.MapBasketPosition.X:F1},{hole.MapBasketPosition.Z:F1})", Classify(new Vector3(hole.MapBasketPosition.X, 0, hole.MapBasketPosition.Z)));
+            {
+                var x = 2f * mirrorCentreX - hole.MapBasketPosition.X;
+                LogSample($"basket ({x:F1},{hole.MapBasketPosition.Z:F1})", Classify(new Vector3(x, 0, hole.MapBasketPosition.Z)));
+            }
         }
     }
 
@@ -121,10 +143,10 @@ internal static class ImportedSurfaceSupport
         LineRegions.Clear();
         AreaRegions.Clear();
         GroundColliders.Clear();
+        GroundColliderList.Clear();
         SurfaceCache.Clear();
         TextureIndexCache.Clear();
-        GroundShape = null;
-        GroundColliderList.Clear();
+        ImportedSurfaceFriction.Reset();
         _sampleLogs = 0;
     }
 
@@ -281,285 +303,12 @@ internal static class ImportedSurfaceSupport
         return found;
     }
 
-    // ---- the game's ground solver and surface values ----
-
-    /// <summary>
-    /// The ground shape handed to the game's disc ground solver in place of the hidden base
-    /// terrain's heightfield, or null when the map's ground mesh could not be read.
-    /// </summary>
-    internal static ImportedGroundShape GroundShape { get; private set; }
-
-    internal static bool IsImportedGround(Collider collider) =>
-        collider != null && GroundColliders.ContainsKey(collider.GetInstanceID());
-
-    /// <summary>
-    /// Builds the solver's ground shape for the imported map: ground height in world metres over
-    /// the map's bounds. First the ground mesh's own vertex grid is read (exact, cheap); when the
-    /// mesh cannot be read as a regular grid, the same grid is probed from the ground collider with
-    /// downward rays, so an unreadable, torn or rotated ground still yields a shape. Only a ground
-    /// that answers no samples at all stays flat, at the map's base height.
-    /// </summary>
-    internal static void BuildGroundShape(Collider groundCollider)
-    {
-        GroundShape = null;
-        try
-        {
-            var meshCollider = groundCollider as MeshCollider;
-            var mesh = meshCollider != null ? meshCollider.sharedMesh : null;
-            if (mesh == null)
-            {
-                // The mesh may ride a MeshFilter next to a non-mesh collider, or the collider may
-                // be a type the cast missed.
-                var filter = groundCollider.GetComponent<MeshFilter>();
-                mesh = filter != null ? filter.sharedMesh : null;
-            }
-
-            LogOnce($"the ground of '{_courseName}' is '{groundCollider?.name}' ({groundCollider?.GetType().Name}), mesh={(mesh == null ? "<none>" : mesh.name + "/" + mesh.vertexCount + " verts")}.");
-
-            var fromMesh = GridFromMesh(mesh, groundCollider);
-            GroundShape = fromMesh ?? GridFromProbing(groundCollider);
-            if (GroundShape == null)
-            {
-                LogOnce($"the ground of '{_courseName}' yielded no height grid; the solver's ground stays flat at the map's base height {_groundY:F2} m.");
-                return;
-            }
-
-            Plugin.LogSource.LogInfo($"Built the imported ground shape for '{_courseName}': {_gridSpanX:F1} x {_gridSpanZ:F1} m on a {_gridNx}x{_gridNz} grid, heights {_gridMinHeight:F2}..{_gridMaxHeight:F2} m{(fromMesh != null ? " from the ground mesh" : " by probing the ground collider")}.");
-        }
-        catch (Exception ex)
-        {
-            GroundShape = null;
-            var frames = (ex.StackTrace ?? string.Empty).Split(new[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries);
-            var where = string.Join(" | ", frames.Take(4).Select(frame => frame.Trim()));
-            LogOnce($"could not build the imported ground shape: {ex.GetType().Name}: {ex.Message} at {where}");
-        }
-    }
-
-    private static float _gridSpanX, _gridSpanZ, _gridMinHeight, _gridMaxHeight;
-    private static int _gridNx, _gridNz;
-
-    /// <summary>
-    /// Reads the ground mesh's vertex grid in world space. The mesh is laid out axis-aligned in
-    /// its object's local space, so the collider's world bounds map it without touching the
-    /// transform (a TransformPoint call through interop on this object faults); bounds that
-    /// disagree with the local extents mean a scaled or rotated ground, and the probe path takes
-    /// over instead.
-    /// </summary>
-    private static ImportedGroundShape GridFromMesh(Mesh mesh, Collider groundCollider)
-    {
-        if (mesh == null)
-            return null;
-        // A mesh the bundle shipped without readable floats answers null here, and an unreadable
-        // mesh is exactly the case the probe path exists for, so nothing about it is an error.
-        UnityEngine.Vector3[] vertices;
-        try
-        {
-            vertices = mesh.vertices;
-        }
-        catch (Exception ex)
-        {
-            LogOnce($"the ground mesh of '{_courseName}' has no readable vertices ({ex.GetType().Name}); the shape will be probed from its collider.");
-            return null;
-        }
-        if (vertices == null)
-        {
-            LogOnce($"the ground mesh of '{_courseName}' reported no vertices; the shape will be probed from its collider.");
-            return null;
-        }
-        var count = vertices.Length;
-        if (count < 4)
-            return null;
-
-        var bounds = groundCollider.bounds;
-        var localMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
-        var localMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
-        foreach (var vertex in vertices)
-        {
-            localMin = Vector3.Min(localMin, vertex);
-            localMax = Vector3.Max(localMax, vertex);
-        }
-        var localSize = localMax - localMin;
-        var worldSize = bounds.size;
-        // Uniform, axis-aligned placement is what the scene builder produces; anything else would
-        // make the linear map below a lie, so hand the job to the probe path.
-        if (localSize.x < 0.001f || localSize.z < 0.001f ||
-            Mathf.Abs(worldSize.x - localSize.x) > 0.05f * Mathf.Max(1f, localSize.x) ||
-            Mathf.Abs(worldSize.z - localSize.z) > 0.05f * Mathf.Max(1f, localSize.z) ||
-            Mathf.Abs(worldSize.y - localSize.y) > 0.05f * Mathf.Max(1f, localSize.y))
-            return null;
-
-        var offsetX = bounds.min.x - localMin.x;
-        var offsetY = bounds.min.y - localMin.y;
-        var offsetZ = bounds.min.z - localMin.z;
-
-        var xs = new System.Collections.Generic.SortedDictionary<int, float>();
-        var zs = new System.Collections.Generic.SortedDictionary<int, float>();
-        var slots = new int[count * 2];
-        var ys = new float[count];
-        for (var i = 0; i < count; i++)
-        {
-            var worldX = vertices[i].x + offsetX;
-            var worldZ = vertices[i].z + offsetZ;
-            var kx = Quantize(worldX);
-            var kz = Quantize(worldZ);
-            xs[kx] = worldX;
-            zs[kz] = worldZ;
-            slots[i * 2] = kx;
-            slots[i * 2 + 1] = kz;
-            ys[i] = vertices[i].y + offsetY;
-        }
-
-        var nx = xs.Count;
-        var nz = zs.Count;
-        if (nx < 2 || nz < 2 || (long)nx * nz != count)
-            return null;
-
-        var xIndex = SlotIndexes(xs);
-        var zIndex = SlotIndexes(zs);
-        var heights = new float[count];
-        var filled = new bool[count];
-        for (var i = 0; i < count; i++)
-        {
-            var at = zIndex[slots[i * 2 + 1]] * nx + xIndex[slots[i * 2]];
-            heights[at] = ys[i];
-            filled[at] = true;
-        }
-        for (var i = 0; i < count; i++)
-            if (!filled[i])
-                return null;
-
-        var originX = xs[xs.Keys.First()];
-        var originZ = zs[zs.Keys.First()];
-        var stepX = (xs[xs.Keys.Last()] - originX) / (nx - 1);
-        var stepZ = (zs[zs.Keys.Last()] - originZ) / (nz - 1);
-        if (stepX <= 0.001f || stepZ <= 0.001f)
-            return null;
-
-        _gridNx = nx; _gridNz = nz;
-        _gridSpanX = stepX * (nx - 1);
-        _gridSpanZ = stepZ * (nz - 1);
-        _gridMinHeight = heights.Min();
-        _gridMaxHeight = heights.Max();
-        return new ImportedGroundShape(heights, nx, nz, originX, originZ, stepX, stepZ, _groundY);
-    }
-
-    // Probe spacing for a ground whose mesh cannot be read: about one sample per metre of map,
-    // capped so a large map still builds quickly.
-    private const int ProbeAxisLimit = 220;
-    private static readonly Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<RaycastHit> ProbeBuffer =
-        new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<RaycastHit>(8);
-
-    private static ImportedGroundShape GridFromProbing(Collider groundCollider)
-    {
-        var spanX = _maxX - _minX;
-        var spanZ = _maxZ - _minZ;
-        if (spanX <= 1f || spanZ <= 1f)
-            return null;
-
-        var nx = Math.Min(ProbeAxisLimit, (int)Math.Ceiling(spanX) + 1);
-        var nz = Math.Min(ProbeAxisLimit, (int)Math.Ceiling(spanZ) + 1);
-        var stepX = spanX / (nx - 1);
-        var stepZ = spanZ / (nz - 1);
-        var heights = new float[nx * nz];
-        for (var i = 0; i < heights.Length; i++)
-            heights[i] = float.NaN;
-        var samples = 0;
-        var min = float.MaxValue;
-        var max = float.MinValue;
-
-        // Drop through the map from well above it and take the ground collider's own hit, ignoring
-        // whatever (trees, fences, baskets) stands over it.
-        var top = _groundY + 300f;
-        var drop = top - (_groundY - 10f);
-        for (var iz = 0; iz < nz; iz++)
-        {
-            var z = _minZ + iz * stepZ;
-            for (var ix = 0; ix < nx; ix++)
-            {
-                var x = _minX + ix * stepX;
-                var ray = new Ray(new Vector3(x, top, z), Vector3.down);
-                var hits = Physics.RaycastNonAlloc(ray, ProbeBuffer, drop, ~0, UnityEngine.QueryTriggerInteraction.Ignore);
-                var best = float.NaN;
-                for (var h = 0; h < hits; h++)
-                {
-                    var collider = ProbeBuffer[h].collider;
-                    if (collider == null || !IsImportedGround(collider))
-                        continue;
-                    var y = ProbeBuffer[h].point.y;
-                    if (float.IsNaN(best) || y > best)
-                        best = y;
-                }
-                if (float.IsNaN(best))
-                    continue;
-                heights[iz * nx + ix] = best;
-                samples++;
-                min = Math.Min(min, best);
-                max = Math.Max(max, best);
-            }
-        }
-
-        if (samples * 2 < nx * nz)
-        {
-            LogOnce($"probing the ground of '{_courseName}' answered only {samples} of {nx * nz} grid points; the solver's ground stays flat.");
-            return null;
-        }
-
-        // Points outside the painted ground take their neighbour's height, so the shape has no
-        // holes for the solver's bilinear sample to fall through.
-        FillUnprobed(heights, nx, nz);
-        _gridNx = nx; _gridNz = nz;
-        _gridSpanX = spanX;
-        _gridSpanZ = spanZ;
-        _gridMinHeight = min;
-        _gridMaxHeight = max;
-        return new ImportedGroundShape(heights, nx, nz, _minX, _minZ, stepX, stepZ, _groundY);
-    }
-
-    private static void FillUnprobed(float[] heights, int nx, int nz)
-    {
-        for (var iz = 0; iz < nz; iz++)
-        {
-            for (var ix = 1; ix < nx; ix++)
-            {
-                var at = iz * nx + ix;
-                if (float.IsNaN(heights[at]) && !float.IsNaN(heights[at - 1]))
-                    heights[at] = heights[at - 1];
-            }
-            for (var ix = nx - 2; ix >= 0; ix--)
-            {
-                var at = iz * nx + ix;
-                if (float.IsNaN(heights[at]) && !float.IsNaN(heights[at + 1]))
-                    heights[at] = heights[at + 1];
-            }
-        }
-        for (var ix = 0; ix < nx; ix++)
-            for (var iz = 1; iz < nz; iz++)
-            {
-                var at = iz * nx + ix;
-                if (float.IsNaN(heights[at]))
-                    heights[at] = float.IsNaN(heights[at - nx]) ? _groundY : heights[at - nx];
-            }
-    }
-
-    // Centimetre slots: a grid vertex pair lands in one slot, and distinct slots are grid lines.
-    private static int Quantize(float value) => (int)Math.Round(value * 100.0);
-
-    private static System.Collections.Generic.Dictionary<int, int> SlotIndexes(System.Collections.Generic.SortedDictionary<int, float> slots)
-    {
-        var indexes = new System.Collections.Generic.Dictionary<int, int>();
-        var i = 0;
-        foreach (var key in slots.Keys)
-            indexes[key] = i++;
-        return indexes;
-    }
-
-    private static float _groundY;
     private static int _sampleLogs;
 
     /// <summary>
     /// Answers the game's ISurfaceSource.Sample for a point on the imported map with the game's
-    /// own Surface asset values for the classified surface type - the friction, softness and
-    /// rolling resistance the game's ground solver then applies through its own contact model.
+    /// own Surface asset values for the classified surface type, so anything the game reads
+    /// through the mapper's surface source gets the game's own numbers for this map's ground.
     /// </summary>
     internal static void SupplySurfaceValues(Vector3 world, ref float friction, ref float softness, ref float rolling)
     {
@@ -574,7 +323,7 @@ internal static class ImportedSurfaceSupport
         rolling = surface.rollingResistance;
 
         if (_sampleLogs++ < 4)
-            Plugin.LogSource.LogInfo($"Told the game's ground solver the surface at ({world.x:F1},{world.y:F1},{world.z:F1}) is {type}: friction={friction:F2}, softness={softness:F2}, rolling={rolling:F2}.");
+            Plugin.LogSource.LogInfo($"Told the game the surface at ({world.x:F1},{world.y:F1},{world.z:F1}) is {type}: friction={friction:F2}, softness={softness:F2}, rolling={rolling:F2}.");
     }
 
     private static void LogSample(string where, Dgm.Surface.SurfaceType? type)
@@ -615,7 +364,7 @@ internal static class ImportedSurfaceSupport
         }
     }
 
-    private static void LoadManifest(CourseDefinition definition, MapWorldBoundsDefinition bounds)
+    private static void LoadManifest(CourseDefinition definition)
     {
         var path = SurfaceManifestPathFor(definition?.MapScene?.BundlePath);
         if (path == null || !System.IO.File.Exists(path))
@@ -628,22 +377,17 @@ internal static class ImportedSurfaceSupport
         using var document = JsonDocument.Parse(text);
         var root = document.RootElement;
 
-        var minXFt = ReadFloat(root, "minXFt", 0f);
-        var minYFt = ReadFloat(root, "minYFt", 0f);
-        var maxXFt = ReadFloat(root, "maxXFt", minXFt + 1f);
-        var maxYFt = ReadFloat(root, "maxYFt", minYFt + 1f);
-        var spanXFt = Math.Max(maxXFt - minXFt, 0.001f);
-        var spanYFt = Math.Max(maxYFt - minYFt, 0.001f);
-        var scaleX = (bounds.MaxX - bounds.MinX) / spanXFt;
-        var scaleZ = (bounds.MaxZ - bounds.MinZ) / spanYFt;
-
-        // The manifest carries the Studio document's own canvas feet; the builder lays that canvas
-        // over the terrain linearly (canvas y grows with world z), so the same linear map applies
-        // to every region read below.
-        _manifestMinXFt = minXFt;
-        _manifestMinYFt = minYFt;
-        _scaleXFinal = scaleX;
-        _scaleZFinal = scaleZ;
+        // schemaVersion 2 carries world metres everywhere (ExportSurfacesManifest.cjs converts the
+        // scene-side canvas feet once, at export). A version-1 manifest carries canvas feet and a
+        // runtime mesh read; refusing it keeps one unambiguous coordinate story in the loader.
+        var schemaVersion = root.TryGetProperty("schemaVersion", out var versionElement) && versionElement.ValueKind == JsonValueKind.Number
+            ? versionElement.GetInt32()
+            : 0;
+        if (schemaVersion != 2)
+        {
+            Plugin.LogSource.LogInfo($"'{path}' is surfaces-manifest schemaVersion {schemaVersion}, not 2; regenerate it with Tools\\ExportSurfacesManifest.cjs. '{_courseName}' classifies as grass inside its bounds.");
+            return;
+        }
 
         if (root.TryGetProperty("areas", out var areas) && areas.ValueKind == JsonValueKind.Array)
             foreach (var area in areas.EnumerateArray())
@@ -659,16 +403,14 @@ internal static class ImportedSurfaceSupport
                 var region = ReadRegion(line);
                 if (region == null)
                     continue;
-                var widthFt = ReadFloat(line, "widthFt", 0f);
-                region.HalfWidth = Math.Max(widthFt * 0.3048f * Math.Max(scaleX, scaleZ) * 0.5f, 0.5f);
+                var widthMeters = ReadFloat(line, "widthMeters", 0f);
+                region.HalfWidth = Math.Max(widthMeters * 0.5f, 0.5f);
                 ExtendBounds(region);
                 LineRegions.Add(region);
             }
 
         Plugin.LogSource.LogInfo($"Loaded '{System.IO.Path.GetFileName(path)}' for '{_courseName}': {AreaRegions.Count} painted areas, {LineRegions.Count} path/road lines.");
     }
-
-    private static float _manifestMinXFt, _manifestMinYFt, _scaleXFinal, _scaleZFinal;
 
     private static Region ReadRegion(JsonElement element)
     {
@@ -677,10 +419,10 @@ internal static class ImportedSurfaceSupport
         var xs = new System.Collections.Generic.List<float>();
         foreach (var point in points.EnumerateArray())
         {
-            if (!point.TryGetProperty("x", out var xe) || !point.TryGetProperty("y", out var ye))
+            if (!point.TryGetProperty("x", out var xe) || !point.TryGetProperty("z", out var ze))
                 continue;
-            xs.Add(_minX + (xe.GetSingle() - _manifestMinXFt) * _scaleXFinal);
-            xs.Add(_minZ + (ye.GetSingle() - _manifestMinYFt) * _scaleZFinal);
+            xs.Add(xe.GetSingle());
+            xs.Add(ze.GetSingle());
         }
         if (xs.Count < 4)
             return null;
