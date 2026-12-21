@@ -1,3 +1,4 @@
+using System.Linq;
 using Dgm;
 using UnityEngine;
 
@@ -13,6 +14,9 @@ internal static class ImportedTerrainIsolation
     private static readonly HashSet<int> HiddenTerrains = new();
     private static readonly Dictionary<int, (SurfaceMapper Mapper, bool Enabled)> Mappers = new();
     private static readonly Dictionary<int, (DiscBehaviour Disc, Terrain Terrain)> Discs = new();
+
+    // The mappers this pass suspended, for the surface bridge to adopt one of.
+    internal static System.Collections.Generic.IEnumerable<SurfaceMapper> SuspendedMappers => Mappers.Values.Select(entry => entry.Mapper);
 
     public static void RememberHiddenTerrain(Terrain terrain)
     {
@@ -63,6 +67,13 @@ internal static class ImportedTerrainIsolation
     {
         if (!CourseScenePatcher.IsImportedMapActive || contact == null || contact.mapper == null ||
             !IsHidden(contact.mapper.terrain))
+            return;
+
+        // The surface bridge's mapper is the disc ground solver's door on an imported map, and it
+        // is only safe to keep when the bridge has its own ground shape to answer with. Without a
+        // shape the mapper would hand the solver the hidden base terrain's heightfield, so clear
+        // the cached model exactly as before.
+        if (ImportedSurfaceSupport.IsBridgeMapper(contact.mapper) && ImportedSurfaceSupport.GroundShape != null)
             return;
 
         SuspendMapper(contact.mapper);

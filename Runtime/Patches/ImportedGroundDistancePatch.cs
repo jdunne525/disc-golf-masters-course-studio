@@ -8,7 +8,9 @@ internal static class ImportedHiddenTerrainReactivationPatch
 {
     private static void Postfix(SurfaceMapper __instance)
     {
-        if (CourseScenePatcher.IsImportedMapActive)
+        // The surface bridge's mapper stays registered while an imported map is active; the
+        // bridge's Under patch keeps the disc's ground solver away from it.
+        if (CourseScenePatcher.IsImportedMapActive && !ImportedSurfaceSupport.IsBridgeMapper(__instance))
             ImportedTerrainIsolation.SuspendMapper(__instance);
     }
 }

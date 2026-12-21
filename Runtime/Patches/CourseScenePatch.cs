@@ -387,6 +387,7 @@ internal static partial class CourseScenePatcher
         RunupCameraDiagnostics.Reset();
         ImportedAudioSurfacePatch.Reset();
         ImportedFoliageInteraction.Reset();
+        ImportedSurfaceSupport.Reset();
         ImportedMapPhysicsSupport.Restore();
         ImportedShadowDiagnostics.ResetRound();
         ImportedTreeCollisionProxies.Restore();
@@ -727,6 +728,18 @@ internal static partial class CourseScenePatcher
         ClearImportedMapOutOfBounds(courseManager, count, custom.Definition.Name, mapScene, mapBounds);
 
         ImportedMapPhysicsSupport.Prepare(mapScene, custom.Definition.Name, custom.Definition.WaterLandingClearanceMeters);
+
+        // Tell the game what surface the imported ground is: adopt a suspended base mapper as the
+        // surface bridge, load the course's surface plan, and let the game's own effect, audio and
+        // friction paths answer for the map's ground (see ImportedSurfaceSupport).
+        try
+        {
+            ImportedSurfaceSupport.Prepare(mapScene, custom.Definition, custom.Definition.Name);
+        }
+        catch (Exception ex)
+        {
+            Plugin.LogSource.LogWarning($"Could not prepare the imported surface bridge for '{custom.Definition.Name}': {ex.Message}");
+        }
 
         var spawnTeePos = Vector3.zero;
         var spawnBasketPos = Vector3.zero;
