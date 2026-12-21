@@ -54,6 +54,25 @@ Open the DGM offline course selector once with the loader installed. The plugin 
 - For an older imported course on a generated overview, check **OB limits** for **Align earlier OB zones to preview**, review the adjusted zones, export and restart the game. The button affects zones across all holes. Generated overviews use their recorded or inferred image bounds; manually supplied screenshots still require matching calibration. Version 0.5.117's fix has automated coverage but needs in-game verification.
 - Use the per-hole reset buttons to restore original positions.
 
+## The game crashes right after a round completes
+
+- Reproduced 2026-12-21 on the current build: a full Thunder Hollow round completes, the game's round-complete flow runs, and a few seconds later `Disc Golf Masters.exe` dies with an access violation. BepInEx's `ErrorLog.log` holds the stack:
+
+  ```
+  Fatal error. System.AccessViolationException
+     at Il2CppInterop.Runtime.IL2CPP.il2cpp_object_get_class(IntPtr)
+     at Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get(IntPtr)
+     at Dgm.SoloRoundManager.get_selectedCourse()
+     at TechDiscInput.DrivingRangeWorld.ReadReadings(...)
+     at TechDiscInput.DrivingRangeWorld.KeepField(Single)
+     at TechDiscInput.DrivingRangeWorld.Tick(Single)
+     at TechDiscInput.TechDiscInputPlugin+ScriptedThrow.Update()
+  ```
+
+- The faulting read is TechDiscMod's per-frame driving-range reading of `SoloRoundManager.selectedCourse` after the game has torn the round object down at round end; the interop wrapper dereferences the freed object and the access violation is not catchable. Custom Course Loader does not appear anywhere in the stack; whether a built-in course's round completes cleanly beside TechDiscInput was not tested in this pass. The fix belongs to TechDiscMod (guard or stop that read when no round is in play); see that project's repo for its own investigation.
+- Two older crashes with the same "after finishing" shape were Unity out-of-memory reports (2026-11-24 and 2026-12-01, both on older game builds, `ALLOC_CACHEOBJECTS` at 1.5-4.5 GB), not access violations; their dumps are under `%LOCALAPPDATA%\Temp\Spinoff Games\Disc Golf Masters\Crashes`.
+- A separate loader finding from the same reproduction: a per-hole `shotLimit` never completes its hole, because the game already fills the in-progress score with the throw count when `OnThrowComplete` fires, so the loader's "score not recorded yet" guard always skips. The feature is unused while every course ships `shotLimit: 0`; fixing it needs a hole-completed signal that distinguishes in-progress from completed.
+
 ## Report a reproducible issue
 
 Include the plugin version, DGM build, BepInEx version, course JSON, imported map source/version (if relevant), exact steps, and relevant log lines. Remove account names and unrelated personal paths from logs before posting. Do not upload game files or large map bundles unless the author and applicable licenses allow sharing them.
