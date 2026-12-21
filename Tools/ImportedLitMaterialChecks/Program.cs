@@ -99,3 +99,57 @@ Check(emissionWarnings.Count == 0, "Emission suppression has no warnings");
 Check(ImportedLightPathPolicy.IsSuppressed("Enviroment/711/Ceiling/Area Light", new[] { "Enviroment/711" }), "Light suppression applies within the selected building");
 Check(!ImportedLightPathPolicy.IsSuppressed("Enviroment/7112/Lamp", new[] { "Enviroment/711" }), "Light suppression does not include sibling names with the same prefix");
 Check(!ImportedLightPathPolicy.IsSuppressed("Enviroment/Street/Lamp", new[] { "Enviroment/711" }), "Light suppression leaves other buildings and street lights alone");
+
+// Water migration: imported water must render with the game's own water state.
+Check(ImportedWaterMaterials.IsGameWaterShader(new Shader(ImportedWaterMaterials.GameWaterShaderNames[0])), "The built-in water shader graph is the game water");
+Check(ImportedWaterMaterials.IsGameWaterShader(new Shader("Shader Graphs/WaterDepthBased")), "The depth-based water graph is game water");
+Check(!ImportedWaterMaterials.IsGameWaterShader(new Shader("Custom/Water")), "An arbitrary water shader is not the game water");
+var sourceWaterShader = new Shader("Custom/WaterSource");
+var importedWater = new Material(sourceWaterShader) { name = "PondWater", renderQueue = 2460 };
+importedWater.SetColor("_Color", new Color(0.1f, 0.4f, 0.7f, 1));
+importedWater.SetTexture("_BaseMap", new object());
+importedWater.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+importedWater.SetOverrideTag("RenderType", "SourceWaterTag");
+Check(ImportedWaterMaterials.IsWaterMaterial(importedWater), "A source water shader marks a water material");
+Check(ImportedWaterMaterials.IsWaterMaterial(new Material(source) { name = "Lake Surface" }), "A water-named material marks water even on an ordinary shader");
+Check(!ImportedWaterMaterials.IsWaterMaterial(new Material(source) { name = "Fountain Water Jet" }), "Excluded fountain tokens stay out of water");
+Check(!ImportedWaterMaterials.IsWaterMaterial(new Material(source) { name = "TreesBark" }), "Tree materials are never water");
+Check(!ImportedWaterMaterials.IsWaterMaterial(new Material(new Shader(ImportedWaterMaterials.GameWaterShaderNames[0]))), "Already-game water is not a migration candidate");
+
+var gameWaterShader = new Shader(ImportedWaterMaterials.GameWaterShaderNames[0]);
+var gameWater = new Material(gameWaterShader) { name = "DGMWater", renderQueue = 2450 };
+gameWater.SetColor("_Deep_Water_Color", new Color(0.02f, 0.1f, 0.25f, 1));
+gameWater.SetFloat("_Wavelength", 12);
+gameWater.EnableKeyword("_WATER_FOAM");
+gameWater.SetOverrideTag("RenderType", "Transparent");
+Check(ImportedWaterMaterials.TryUseGameWater(importedWater, gameWater, null, out var waterDiagnostic) && waterDiagnostic.Contains("DGMWater"), "Water migrates onto the base-course water material");
+Check(importedWater.shader == gameWaterShader && importedWater.renderQueue == 2450, "Game water shader and render queue take over");
+Check(importedWater.GetColor("_Deep_Water_Color") == gameWater.GetColor("_Deep_Water_Color") && importedWater.GetFloat("_Wavelength") == 12, "The game water state replaces the source water state");
+Check(importedWater.IsKeywordEnabled("_WATER_FOAM") && !importedWater.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT"), "Game water keywords replace source keywords");
+Check(importedWater.GetTexture("_BaseMap") == null, "Source-only textures do not survive onto the game water");
+Check(!ImportedWaterMaterials.TryUseGameWater(importedWater, gameWater, null, out var repeat) && repeat == null, "Repeated water repair is a silent no-op");
+
+var fallbackWater = new Material(source) { name = "OceanPlane", renderQueue = 2470 };
+fallbackWater.SetColor("_BaseColor", new Color(0f, 0.2f, 0.5f, 1));
+fallbackWater.EnableKeyword("_SOURCE_ONLY_WATER_VARIANT");
+var waterFallbackShader = new Shader(ImportedWaterMaterials.GameWaterShaderNames[0]);
+Check(ImportedWaterMaterials.TryUseGameWater(fallbackWater, null, waterFallbackShader, out var fallbackDiagnostic) && fallbackDiagnostic.Contains("shader fallback"), "Without a base-course water material the shader fallback stands in");
+Check(fallbackWater.shader == waterFallbackShader && fallbackWater.GetColor("_BaseColor") == new Color(0f, 0.2f, 0.5f, 1), "Fallback keeps same-named source properties");
+Check(!fallbackWater.IsKeywordEnabled("_SOURCE_ONLY_WATER_VARIANT"), "Fallback drops source-only keywords");
+
+var unsupportedFallback = new Shader(ImportedWaterMaterials.GameWaterShaderNames[0]) { isSupported = false };
+var strandedWater = new Material(source) { name = "StrandedWater", renderQueue = 2455 };
+Check(!ImportedWaterMaterials.TryUseGameWater(strandedWater, null, unsupportedFallback, out var strandedDiagnostic) && strandedDiagnostic != null, "Missing game water is reported");
+Check(strandedWater.shader == source && strandedWater.renderQueue == 2455, "Missing game water leaves the material untouched");
+
+var waterWarnings = new List<string>();
+ImportedWaterMaterials.RestoreAll(waterWarnings.Add);
+Check(waterWarnings.Count == 0, "Water cleanup has no warnings");
+Check(importedWater.shader == sourceWaterShader && importedWater.renderQueue == 2460 && importedWater.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT") && !importedWater.IsKeywordEnabled("_WATER_FOAM"), "Cleanup restores source shader, queue and keywords");
+Check(importedWater.GetTexture("_BaseMap") != null && importedWater.GetColor("_Color") == new Color(0.1f, 0.4f, 0.7f, 1), "Cleanup restores the source water textures and tint");
+Check(importedWater.GetTag("RenderType", false, "") == "SourceWaterTag", "Cleanup restores the original RenderType");
+Check(fallbackWater.shader == source && fallbackWater.renderQueue == 2470 && fallbackWater.IsKeywordEnabled("_SOURCE_ONLY_WATER_VARIANT"), "Fallback cleanup restores the source state");
+Check(Material.LiveClones == 0, "All water snapshot resources must be released");
+ImportedWaterMaterials.RestoreAll(waterWarnings.Add);
+Check(waterWarnings.Count == 0, "Water cleanup is idempotent");
+Console.WriteLine($"PASS: {assertions} total material assertions including game-water migration.");

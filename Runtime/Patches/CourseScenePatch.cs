@@ -550,6 +550,7 @@ internal static partial class CourseScenePatcher
 
         ImportedEmissionFilter.RestoreAll(message => Plugin.LogSource.LogWarning(message));
         ImportedLitMaterials.RestoreAll(message => Plugin.LogSource.LogWarning(message));
+        ImportedWaterMaterials.RestoreAll(message => Plugin.LogSource.LogWarning(message));
 
         foreach (var material in TemporaryMaterials)
             if (material != null)

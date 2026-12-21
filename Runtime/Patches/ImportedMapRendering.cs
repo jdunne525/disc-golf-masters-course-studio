@@ -211,6 +211,29 @@ internal static partial class CourseScenePatcher
         var unlitShader = Shader.Find("Universal Render Pipeline/Unlit");
         var nativeLitShader = Shader.Find(ImportedLitMaterials.TargetShaderName);
         var nativeLitMaterialCount = 0;
+        // Water: custom courses should render with the game's own water, not an
+        // unmigratable source shader. Explicit unlit/fallback diagnostic modes
+        // keep their existing behavior instead.
+        var useGameWater = !lighting.ForceUnlitMaterials && !lighting.ForceFallbackMaterials;
+        var baseCourseWater = useGameWater ? FindBaseCourseWaterMaterial(scene) : null;
+        Shader gameWaterFallbackShader = null;
+        if (useGameWater)
+        {
+            foreach (var waterShaderName in ImportedWaterMaterials.GameWaterShaderNames)
+            {
+                var candidate = Shader.Find(waterShaderName);
+                if (candidate != null && candidate.isSupported)
+                {
+                    gameWaterFallbackShader = candidate;
+                    break;
+                }
+            }
+        }
+        var gameWaterMaterialCount = 0;
+        var gameWaterExamples = new List<string>();
+        var gameWaterWarningCount = 0;
+        if (useGameWater)
+            Plugin.LogSource.LogInfo($"Imported water materials for '{courseName}' will use the game water handling; base-course water material={(baseCourseWater == null ? "<none found>" : $"'{baseCourseWater.name}'[{baseCourseWater.shader?.name}]")}, shader fallback='{(gameWaterFallbackShader == null ? "<none>" : gameWaterFallbackShader.name)}'.");
         var emissionCandidates = new List<Material>();
         var nativeLitExamples = new List<string>();
         var nativeLitWarningCount = 0;
@@ -552,6 +575,20 @@ internal static partial class CourseScenePatcher
                         continue;
                     }
 
+                    // Water surfaces render through the game's own water handling so a
+                    // custom course uses the same water as the built-in courses.
+                    if (useGameWater && ImportedWaterMaterials.IsWaterMaterial(material))
+                    {
+                        if (ImportedWaterMaterials.TryUseGameWater(material, baseCourseWater, gameWaterFallbackShader, out var waterMigration))
+                        {
+                            gameWaterMaterialCount++;
+                            if (gameWaterExamples.Count < 8) gameWaterExamples.Add(waterMigration);
+                        }
+                        else if (waterMigration != null && gameWaterWarningCount++ < 3)
+                            Plugin.LogSource.LogWarning(waterMigration);
+                        continue;
+                    }
+
                     Texture texture = null;
                     foreach (var propertyId in textureProperties)
                     {
@@ -859,7 +896,7 @@ internal static partial class CourseScenePatcher
         Plugin.LogSource.LogInfo(
             $"Imported map render scan for '{courseName}': {rendererCount} renderers, {materialCount} materials, " +
             $"{texturedMaterialCount} with texture maps, {unsupportedMaterialCount} unsupported shaders, " +
-            $"{repairedMaterialCount} repaired, {albedoOnlyMaterialCount} rendered albedo-only; native Lit migrations={nativeLitMaterialCount}, examples={string.Join(" || ", nativeLitExamples)}; found lightmaps on {lightmappedRendererCount} renderers, cleared {clearedLightmapCount}, preserved={lighting.PreserveLightmaps}; " +
+            $"{repairedMaterialCount} repaired, {albedoOnlyMaterialCount} rendered albedo-only; native Lit migrations={nativeLitMaterialCount}, examples={string.Join(" || ", nativeLitExamples)}; game-water migrations={gameWaterMaterialCount}, examples={string.Join(" || ", gameWaterExamples)}; found lightmaps on {lightmappedRendererCount} renderers, cleared {clearedLightmapCount}, preserved={lighting.PreserveLightmaps}; " +
             $"active lightmap data={activeLightmapSummary}, renderers with out-of-range baked/realtime indices={invalidLightmapRendererCount}, repaired invalid indices={repairedInvalidLightmapRendererCount}, examples={string.Join(" || ", invalidLightmapExamples)}; " +
             $"widened non-batched mesh renderer bounds={widenedRendererBoundsCount}, examples={string.Join(" || ", widenedRendererBoundsExamples)}; " +
             $"static-batch renderer bounds repairs skipped={skippedStaticBatchBoundsCount}, examples={string.Join(" || ", skippedStaticBatchBoundsExamples)}; " +
@@ -1480,6 +1517,56 @@ internal static partial class CourseScenePatcher
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// Finds the water material the built-in course uses in the loaded scenes,
+    /// preferring one on the game's water shader graph. The imported scene is
+    /// excluded by handle; null means the base course exposes no water and the
+    /// shader fallback stands in.
+    /// </summary>
+    private static Material FindBaseCourseWaterMaterial(Scene importedScene)
+    {
+        try
+        {
+            Material preferred = null;
+            for (var sceneIndex = 0; sceneIndex < SceneManager.sceneCount; sceneIndex++)
+            {
+                var scene = SceneManager.GetSceneAt(sceneIndex);
+                if (!scene.IsValid() || scene.handle == importedScene.handle)
+                    continue;
+                var sceneRoots = scene.GetRootGameObjects();
+                for (var rootIndex = 0; rootIndex < sceneRoots.Length; rootIndex++)
+                {
+                    var root = sceneRoots[rootIndex];
+                    if (root == null)
+                        continue;
+                    var renderers = root.GetComponentsInChildren<Renderer>(true);
+                    for (var rendererIndex = 0; rendererIndex < renderers.Length; rendererIndex++)
+                    {
+                        var renderer = renderers[rendererIndex];
+                        if (renderer == null)
+                            continue;
+                        var materials = renderer.sharedMaterials;
+                        for (var materialIndex = 0; materials != null && materialIndex < materials.Length; materialIndex++)
+                        {
+                            var material = materials[materialIndex];
+                            if (material == null || !ImportedWaterMaterials.IsGameWaterShader(material.shader))
+                                continue;
+                            if (material.HasProperty("_Deep_Water_Color"))
+                                return material;
+                            preferred ??= material;
+                        }
+                    }
+                }
+            }
+            return preferred;
+        }
+        catch (Exception ex)
+        {
+            Plugin.LogSource.LogWarning($"Could not find the base-course water material; imported water will use the game water shader fallback: {ex.Message}");
+            return null;
+        }
     }
 
     private static Shader FindSupportedFallbackShader()

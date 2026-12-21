@@ -867,43 +867,9 @@ internal static class ImportedMapPhysicsSupport
         return false;
     }
 
-    internal static bool HasWaterNameToken(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return false;
-
-        var tokens = value.Split(new[] { ' ', '_', '-', '|', ':', '/', '\\', '.', '(', ')', '[', ']', '{', '}', ';', ',' }, StringSplitOptions.RemoveEmptyEntries);
-        foreach (var token in tokens)
-        {
-            if (token.Equals("bath", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("cooler", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("decal", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("decals", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("fountain", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("foam", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("heater", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("pipe", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("splash", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("tank", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("tree", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("trees", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("tower", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("border", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("seat", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("diner", StringComparison.OrdinalIgnoreCase))
-                return false;
-        }
-
-        foreach (var token in tokens)
-        {
-            if (token.Equals("water", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("ocean", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("sea", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("lake", StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-        return false;
-    }
+    // The canonical token test lives with the water rendering migration so the
+    // physics hazard detection and the material repair agree on what is water.
+    internal static bool HasWaterNameToken(string value) => ImportedWaterMaterials.HasWaterNameToken(value);
 
     private static WaterHazard AddMeshWaterHazardMarker(Scene scene, MeshFilter filter, Renderer renderer, string courseName)
     {
