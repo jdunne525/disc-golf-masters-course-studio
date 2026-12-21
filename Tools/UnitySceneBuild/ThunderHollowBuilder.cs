@@ -472,7 +472,13 @@ public static class ThunderHollowBuilder
         for (int j = 0; j < samples; j++)
             for (int i = 0; i < samples; i++)
                 uvs.Add(new Vector2((float)i / (samples - 1), (float)j / (samples - 1)));
-        var mesh = new Mesh { name = "th-ground" };
+        // A 257x257 ground grid has 66,049 vertices, past the 65,535 that 16-bit indices can
+        // address. Left to choose, this mesh serialized 16-bit and the last rows' indices wrapped
+        // to the first rows', turning the final grid rows into long invisible sliver triangles that
+        // cut across the whole map - the "invisible object in the middle of the fairway" that
+        // stopped discs at ~12 m over Dellwood hole 5 (2026-12-20 report). Pin 32-bit like the
+        // path-overlay ribbons do.
+        var mesh = new Mesh { name = "th-ground", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
         mesh.vertices = verts.ToArray();
         mesh.triangles = tris.ToArray();
         mesh.uv = uvs.ToArray();
