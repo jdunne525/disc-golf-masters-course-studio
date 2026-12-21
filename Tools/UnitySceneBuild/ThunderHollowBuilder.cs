@@ -456,7 +456,11 @@ public static class ThunderHollowBuilder
             {
                 int col = (int)Math.Round((double)i / (samples - 1) * (n - 1));
                 float x = ((float)i / (samples - 1) - 0.5f) * data.widthMeters;
-                float y = data.heights[row * n + col] * heightRange;
+                // Absolute metres, the same mapping SampleTerrainMeters uses. Dropping the
+                // minHeightMeters base left the whole ground mesh that much below every sampled
+                // object - on The Canyons at Dellwood (min 0.157 m) the path ribbons floated
+                // ~0.157 m + their 0.06 m anti-z-fighting lift above the visible ground.
+                float y = data.minHeightMeters + data.heights[row * n + col] * heightRange;
                 verts.Add(new Vector3(x, y, z));
             }
         }
