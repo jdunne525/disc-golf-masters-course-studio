@@ -722,7 +722,13 @@ internal static partial class CourseScenePatcher
         }
 
         if (mapLighting.ExperimentalFoliageInteractions)
-            ImportedFoliageInteraction.AddFromManifest(foliageManifestPath);
+        {
+            // The precise scan indexes the drawn trees' actual leaf-card triangles and hands hits
+            // to the game's own FoliageCollider reaction; the manifest ellipsoids are the fallback
+            // for foliage that does not follow the builder contract.
+            if (!ImportedFoliageInteraction.AddCanopyRenderers(mapScene, custom.Definition.Name))
+                ImportedFoliageInteraction.AddFromManifest(foliageManifestPath);
+        }
 
         ClearImportedMapOutOfBounds(courseManager, count, custom.Definition.Name, mapScene, mapBounds);
 

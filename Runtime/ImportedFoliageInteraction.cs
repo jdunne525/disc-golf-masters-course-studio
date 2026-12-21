@@ -6,8 +6,28 @@ using NumericsVector = System.Numerics.Vector3;
 
 namespace DgmCustomCourses;
 
-// Optional approximation for imported terrain trees and bushes. It uses only
-// loader-owned data and never creates native foliage colliders or calls Classify.
+// Foliage interaction for imported maps, on by default for every imported round.
+//
+// The game's own trees react to a disc through FoliageCollider.HitLeaf, driven by the game's
+// foliage sweep raycasting real tree colliders; imported maps ship baked foliage renderers with
+// no native colliders, so the game's sweep never sees them. This class gives the game's reaction
+// something to react to, in two layers:
+//
+//  1. Detection (precise): the drawn trees' own leaf-card meshes - the geometry the player sees -
+//     are indexed once per prototype into a CanopyBvh, and every disc physics step tests the
+//     disc's travel segment against the actual triangles. A hit means the disc's centre crossed a
+//     real leaf card; canopy gaps let the disc through at full speed. Underbrush and ground tufts
+//     are excluded by the builder contract: only renderers named "leaves"/"mass" whose parent tree
+//     node carries the trunk capsule are indexed.
+//  2. Reaction (the game's own): a leaf hit is handed to the game's FoliageCollider.HitLeaf on a
+//     real game instance, so an imported hit costs the disc what a real-tree hit costs and plays
+//     the game's own effect. If this build's HitLeaf turns out not to change the disc's velocity,
+//     the game's own leaf retention (FoliageCollider.k_LeafVelocityKept, read at runtime) is
+//     applied on top, and if no game instance can be found the retention is applied directly.
+//
+// The older manifest-ellipsoid volumes remain as the fallback for maps whose foliage does not
+// follow the builder contract; they are replaced by the precise scan when it finds geometry.
+// Nothing here creates native foliage colliders or calls FoliageSweep.Classify.
 internal static class ImportedFoliageInteraction
 {
     private const float CellSize = 16f;
@@ -20,8 +40,21 @@ internal static class ImportedFoliageInteraction
     // Fallback only: the slowdown factor is the game's own leaf retention when it can be read
     // from the game's FoliageCollider, so an imported hit costs the disc what a real-tree hit does.
     private const float FallbackSpeedFactor = 0.82f;
+    // Per prototype leaf mesh the builder shares across a map's trees; indexing beyond this many
+    // distinct meshes means the scene is not a builder-contract map, and the scan stands down.
+    private const int MaxCanopyMeshes = 96;
+    private const int MaxCanopyTrianglesPerMesh = 200000;
     private const int MaxHitLogs = 8;
+    private const int MaxReactionLogs = 6;
     private readonly record struct Volume(NumericsVector Center, NumericsVector Radii);
+
+    // One drawn tree: the shared prototype hierarchy plus the transforms that place it in world.
+    private readonly record struct CanopyTree(
+        CanopyBvh Bvh,
+        Matrix4x4 ToWorld,
+        Matrix4x4 ToLocal,
+        Bounds WorldBounds);
+
     private sealed class DiscState
     {
         public Vector3 Previous;
@@ -35,12 +68,34 @@ internal static class ImportedFoliageInteraction
         public float EpisodeSteps;
         public Vector3 EpisodePoint;
     }
+
     private static readonly List<Volume> Volumes = new();
     private static readonly Dictionary<(int, int), List<int>> Cells = new();
     private static readonly Dictionary<int, DiscState> Discs = new();
     private static readonly HashSet<int> Visited = new();
+
+    // The precise canopy scan.
+    private sealed class CanopyMeshData
+    {
+        public CanopyBvh Bvh = null!;
+        public Bounds LocalBounds;
+        public int Triangles;
+    }
+    private static readonly Dictionary<int, CanopyMeshData> CanopyMeshes = new();
+    private static readonly List<CanopyTree> CanopyTrees = new();
+    private static readonly Dictionary<(int, int), List<int>> CanopyCells = new();
+    private static readonly HashSet<int> CanopyVisited = new();
+
+    // The game's own reaction executor: a FoliageCollider instance from the loaded scenes (the
+    // base course's trees carry them). Reused for every imported hit; its own cooldown fields
+    // belong to the game and are left alone.
+    private static FoliageCollider _reactionExecutor;
+    private static bool _reactionExecutorSearched;
+    private static int _reactionLogs;
+
     private static bool _reportedHit;
     private static bool _reportedAudioFailure;
+    private static bool _reportedMeshFailure;
     private static bool _warnedMaxVolumes;
     private static int _episodeLogs;
     private static bool _loggedWatched;
@@ -53,7 +108,10 @@ internal static class ImportedFoliageInteraction
     internal static void Reset()
     {
         Volumes.Clear(); Cells.Clear(); Discs.Clear(); Visited.Clear();
-        _reportedHit = false; _reportedAudioFailure = false; _warnedMaxVolumes = false;
+        CanopyMeshes.Clear(); CanopyTrees.Clear(); CanopyCells.Clear(); CanopyVisited.Clear();
+        _reactionExecutor = null; _reactionExecutorSearched = false;
+        _reactionLogs = 0;
+        _reportedHit = false; _reportedAudioFailure = false; _reportedMeshFailure = false; _warnedMaxVolumes = false;
         _episodeLogs = 0; _loggedWatched = false; _warnedMissingDisc = false;
         _lastStepTime = double.NegativeInfinity;
     }
@@ -111,7 +169,8 @@ internal static class ImportedFoliageInteraction
 
     private static void OnDiscPhysicsStepCore(DiscCollision collision)
     {
-        if (Volumes.Count == 0 || !CourseScenePatcher.IsImportedMapActive || collision == null) return;
+        if ((!CourseScenePatcher.IsImportedMapActive || Volumes.Count == 0) && CanopyTrees.Count == 0) return;
+        if (collision == null) return;
         try
         {
             var disc = collision.disc;
@@ -143,9 +202,14 @@ internal static class ImportedFoliageInteraction
                 _loggedWatched = true;
                 int maxFoliageHits = 0, foliageRayCount = 0;
                 try { maxFoliageHits = DiscCollision.k_MaxFoliageHits; foliageRayCount = DiscCollision.k_FoliageRayCount; } catch { }
+                var triangles = 0;
+                foreach (var mesh in CanopyMeshes.Values) triangles += mesh.Triangles;
+                var mode = CanopyTrees.Count > 0
+                    ? $"{CanopyTrees.Count} drawn-tree canopies over {CanopyMeshes.Count} leaf mesh(es) and {triangles:N0} leaf-card triangle(s); a hit is the disc's centre crossing a real leaf triangle"
+                    : $"{Volumes.Count} canopy volume(s)";
                 Plugin.LogSource.LogInfo(
-                    $"Imported foliage interaction is watching the thrown disc at ({current.x:0.0},{current.y:0.0},{current.z:0.0}) " +
-                    $"over {Volumes.Count} canopy volume(s); the game's own leaf retention {SpeedFactor:0.###} is applied per physics step inside a canopy volume " +
+                    $"Imported foliage interaction is watching the thrown disc at ({current.x:0.0},{current.y:0.0},{current.z:0.0}) over {mode}. " +
+                    $"The game's own leaf retention {SpeedFactor:0.###} is applied per physics step on a leaf hit " +
                     $"(the game's own sweep uses {foliageRayCount} ray(s) and up to {maxFoliageHits} foliage hit(s) per sweep).");
             }
             var previous = state.Previous;
@@ -161,49 +225,162 @@ internal static class ImportedFoliageInteraction
                 return;
             }
 
-            // A crossing counts when the step's segment enters a volume or the disc already sits
-            // inside one: the game's sweep applies its leaf retention again every step while the
-            // disc is still in the leaves, and that repeated application is the drag a player feels.
-            var inside = TryFindEntry(previous, current, out var point) || TryFindInside(current, out point);
-            if (!inside)
+            // The precise scan runs first: when it finds geometry it replaces the ellipsoid
+            // volumes for this map (AddCanopyRenderers clears them), and a hit means the disc's
+            // centre crossed an actual leaf card this step.
+            if (CanopyTrees.Count > 0 && TryFindCanopyHit(previous, current, out var canopyPoint))
             {
-                if (state.Inside) EndEpisode(state, speed);
+                ApplyLeafReaction(collision, state, canopyPoint, velocity, speed);
                 return;
             }
 
-            var factor = SpeedFactor;
-            body.linearVelocity = velocity * factor;
-            if (!state.Inside)
+            // Fallback volumes: a crossing counts when the step's segment enters a volume or the
+            // disc already sits inside one; the game's sweep applies its retention again every
+            // step while the disc is still in the leaves, and that repeated application is the
+            // drag a player feels.
+            if (Volumes.Count > 0)
             {
-                state.Inside = true;
-                state.EpisodeStartSpeed = speed;
-                state.EpisodeSteps = 0f;
-                state.EpisodePoint = point;
-                if (!_reportedHit)
+                var inside = TryFindEntry(previous, current, out var point) || TryFindInside(current, out point);
+                if (inside)
                 {
-                    _reportedHit = true;
-                    Plugin.LogSource.LogInfo($"Experimental imported foliage interaction is dragging the disc through a canopy volume at ({point.x:0.0},{point.y:0.0},{point.z:0.0}) with the game's own leaf retention {factor:0.###} per physics step.");
+                    var factor = SpeedFactor;
+                    body.linearVelocity = velocity * factor;
+                    if (!state.Inside)
+                    {
+                        state.Inside = true;
+                        state.EpisodeStartSpeed = speed;
+                        state.EpisodeSteps = 0f;
+                        state.EpisodePoint = point;
+                        if (!_reportedHit)
+                        {
+                            _reportedHit = true;
+                            Plugin.LogSource.LogInfo($"Imported foliage interaction is dragging the disc through a canopy volume at ({point.x:0.0},{point.y:0.0},{point.z:0.0}) with the game's own leaf retention {factor:0.###} per physics step.");
+                        }
+                    }
+                    state.EpisodeSteps += 1f;
+                    PlayFoliageAudio(collision, state, speed, point);
+                    return;
                 }
             }
-            state.EpisodeSteps += 1f;
-            if (Time.time >= state.AudioNext)
-            {
-                state.AudioNext = Time.time + ImpactCooldown;
-                try
-                {
-                    var audio = collision.audioDiscComponent;
-                    if (audio != null) audio.OnFoliageCollision(speed, point);
-                }
-                catch (Exception ex)
-                {
-                    if (!_reportedAudioFailure) { _reportedAudioFailure = true; Plugin.LogSource.LogWarning($"Imported foliage sound was unavailable: {ex.Message}"); }
-                }
-            }
+
+            if (state.Inside) EndEpisode(state, speed);
         }
         catch (Exception ex)
         {
             if (!_reportedHit) { _reportedHit = true; Plugin.LogSource.LogWarning($"Imported foliage interaction failed: {ex.Message}"); }
         }
+    }
+
+    // Hand one leaf hit to the game's own reaction. The first reactions are logged in detail so a
+    // game run shows whether HitLeaf itself slowed the disc or the retention was applied on top.
+    private static void ApplyLeafReaction(DiscCollision collision, DiscState state, Vector3 point, Vector3 velocity, float speed)
+    {
+        var body = collision.rb;
+        var factor = SpeedFactor;
+        var executor = GetReactionExecutor();
+        var mode = "retention";
+        if (executor != null)
+        {
+            try
+            {
+                executor.HitLeaf(body, point);
+                var after = body.linearVelocity;
+                if (float.IsFinite(after.x) && float.IsFinite(after.y) && float.IsFinite(after.z))
+                {
+                    var changed = (after - velocity).sqrMagnitude > 1e-6f;
+                    if (changed)
+                    {
+                        mode = "game HitLeaf";
+                    }
+                    else
+                    {
+                        // This build's HitLeaf only plays effects; add the game's own leaf
+                        // retention so the drag an imported hit costs stays real.
+                        body.linearVelocity = after * factor;
+                        mode = "game HitLeaf + retention";
+                    }
+                }
+                else
+                {
+                    body.linearVelocity = velocity * factor;
+                    mode = "retention (HitLeaf returned a non-finite velocity)";
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!_reportedHit) { _reportedHit = true; Plugin.LogSource.LogWarning($"The game's FoliageCollider.HitLeaf was unavailable ({ex.Message}); imported leaf hits use the game's leaf retention directly."); }
+                body.linearVelocity = velocity * factor;
+                mode = "retention (HitLeaf threw)";
+            }
+        }
+        else
+        {
+            body.linearVelocity = velocity * factor;
+        }
+
+        if (!state.Inside)
+        {
+            state.Inside = true;
+            state.EpisodeStartSpeed = speed;
+            state.EpisodeSteps = 0f;
+            state.EpisodePoint = point;
+        }
+        state.EpisodeSteps += 1f;
+        if (!_reportedHit)
+        {
+            _reportedHit = true;
+            Plugin.LogSource.LogInfo(
+                $"Imported foliage interaction caught a leaf hit at ({point.x:0.0},{point.y:0.0},{point.z:0.0}) via the precise canopy scan; " +
+                $"the reaction is '{mode}' with the game's own leaf retention {factor:0.###}.");
+        }
+        if (_reactionLogs < MaxReactionLogs)
+        {
+            _reactionLogs++;
+            var afterSpeed = body.linearVelocity.magnitude;
+            Plugin.LogSource.LogInfo(
+                $"Imported leaf hit #{_reactionLogs}: {speed:0.0} m/s to {afterSpeed:0.0} m/s at ({point.x:0.0},{point.y:0.0},{point.z:0.0}) [{mode}].");
+        }
+        PlayFoliageAudio(collision, state, speed, point);
+    }
+
+    // The game's own leaf audio, throttled like every other effect so a long crossing stays a
+    // rustle instead of a rattle.
+    private static void PlayFoliageAudio(DiscCollision collision, DiscState state, float speed, Vector3 point)
+    {
+        if (Time.time < state.AudioNext) return;
+        state.AudioNext = Time.time + ImpactCooldown;
+        try
+        {
+            var audio = collision.audioDiscComponent;
+            if (audio != null) audio.OnFoliageCollision(speed, point);
+        }
+        catch (Exception ex)
+        {
+            if (!_reportedAudioFailure) { _reportedAudioFailure = true; Plugin.LogSource.LogWarning($"Imported foliage sound was unavailable: {ex.Message}"); }
+        }
+    }
+
+    // A real FoliageCollider from the loaded scenes - the base course's trees carry them, and the
+    // game's own sweep resolves hits through the same components. Reusing one instance keeps the
+    // effect fields (particle prefab, cooldown) the game itself set. Searched once per round.
+    private static FoliageCollider GetReactionExecutor()
+    {
+        if (_reactionExecutorSearched) return _reactionExecutor;
+        _reactionExecutorSearched = true;
+        try
+        {
+            _reactionExecutor = UnityEngine.Object.FindObjectOfType<FoliageCollider>();
+            if (_reactionExecutor == null) _reactionExecutor = UnityEngine.Object.FindObjectOfType<FoliageCollider>(true);
+        }
+        catch (Exception ex)
+        {
+            Plugin.LogSource.LogWarning($"Could not search for a game FoliageCollider to run the leaf reaction: {ex.Message}");
+        }
+        if (_reactionExecutor == null)
+            Plugin.LogSource.LogWarning("No game FoliageCollider instance is loaded; imported leaf hits apply the game's leaf retention directly instead of calling HitLeaf.");
+        else
+            Plugin.LogSource.LogInfo($"Imported leaf hits will run through the game's own FoliageCollider '{_reactionExecutor.gameObject.name}'.");
+        return _reactionExecutor;
     }
 
     // One summary per crossing, so a log stays readable when a disc ploughs through several crowns.
@@ -218,6 +395,211 @@ internal static class ImportedFoliageInteraction
         Plugin.LogSource.LogInfo(
             $"Imported foliage drag crossing #{_episodeLogs}: {state.EpisodeSteps:0} physics step(s) in the canopy, " +
             $"{start:0.0} m/s to {exitSpeed:0.0} m/s, ending near ({point.x:0.0},{point.y:0.0},{point.z:0.0}).");
+    }
+
+    // The precise scan: index the drawn trees' leaf-card meshes once, in the renderer's own local
+    // space, so every disc step can test its travel segment against the actual leaf triangles.
+    //
+    // Builder contract this relies on: each drawn tree is a "tree_*" node carrying a trunk
+    // CapsuleCollider with "leaves" (and, on classic builds, "mass") renderer children; Studio's
+    // walk-through underbrush lives under "<course>Underbrush" as "brush_leaves" renderers with no
+    // colliders, so neither the name nor the parent test picks it up. Returns false when the
+    // scene carries no builder-contract foliage, so the caller can fall back to manifest volumes.
+    internal static bool AddCanopyRenderers(Scene scene, string courseName)
+    {
+        // Scene.isLoaded reads false on this build's interop; validity is what matters here.
+        if (!scene.IsValid()) return false;
+        if (CanopyTrees.Count > 0) return true;
+        try
+        {
+            var started = System.Diagnostics.Stopwatch.StartNew();
+            var roots = scene.GetRootGameObjects();
+            var examined = 0;
+            var skipped = 0;
+            for (var rootIndex = 0; roots != null && rootIndex < roots.Length; rootIndex++)
+            {
+                var root = roots[rootIndex];
+                if (root == null) continue;
+                var renderers = root.GetComponentsInChildren<Renderer>(true);
+                for (var i = 0; renderers != null && i < renderers.Length; i++)
+                {
+                    var renderer = renderers[i];
+                    if (renderer == null || !renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
+                    if (!IsCanopyRendererName(renderer.gameObject.name)) continue;
+                    examined++;
+                    // Drawn trees only: the parent tree node carries the trunk capsule; the
+                    // underbrush renderers have no collider parent and are never indexed.
+                    var parent = renderer.transform.parent;
+                    if (parent == null || parent.GetComponent<CapsuleCollider>() == null) { skipped++; continue; }
+
+                    var filter = renderer.GetComponent<MeshFilter>();
+                    var mesh = filter?.sharedMesh;
+                    if (mesh == null) { skipped++; continue; }
+                    if (!CanopyMeshes.TryGetValue(mesh.GetInstanceID(), out var data))
+                    {
+                        if (CanopyMeshes.Count >= MaxCanopyMeshes)
+                        {
+                            Plugin.LogSource.LogWarning($"Imported canopy scan skipped: more than {MaxCanopyMeshes} distinct leaf meshes on '{courseName}'; the manifest fallback stays in charge.");
+                            CanopyTrees.Clear(); CanopyCells.Clear();
+                            return false;
+                        }
+                        data = TryBuildCanopyMesh(mesh);
+                        if (data == null) { skipped++; continue; }
+                        CanopyMeshes[mesh.GetInstanceID()] = data;
+                    }
+
+                    var toWorld = renderer.transform.localToWorldMatrix;
+                    var toLocal = Matrix4x4.Inverse(toWorld);
+                    if (!float.IsFinite(toLocal.determinant) || toLocal.determinant == 0f) { skipped++; continue; }
+                    var worldBounds = TransformBounds(data.LocalBounds, toWorld);
+                    if (!IsFinite(worldBounds.center) || !IsFinite(worldBounds.size) || worldBounds.size.sqrMagnitude <= 0f) { skipped++; continue; }
+                    AddCanopyTree(new CanopyTree(data.Bvh, toWorld, toLocal, worldBounds));
+                }
+            }
+
+            if (CanopyTrees.Count == 0)
+            {
+                Plugin.LogSource.LogInfo(
+                    $"Imported canopy scan found no builder-contract leaf geometry on '{courseName}' ({examined} candidate renderer(s), {skipped} skipped); " +
+                    "the map keeps whatever foliage volumes its manifest or renderer scan provided.");
+                return false;
+            }
+
+            var triangles = 0;
+            foreach (var mesh in CanopyMeshes.Values) triangles += mesh.Triangles;
+            Plugin.LogSource.LogInfo(
+                $"Prepared {CanopyTrees.Count} precise imported canopy scan tree(s) on '{courseName}' from {CanopyMeshes.Count} leaf mesh(es), " +
+                $"{triangles:N0} leaf-card triangles, in {started.ElapsedMilliseconds} ms; underbrush renderers were excluded by the builder contract.");
+            // The precise scan replaces the coarse ellipsoid volumes: keeping both would drag a
+            // disc once for a real leaf hit and again for the surrounding volume.
+            if (Volumes.Count > 0)
+            {
+                Plugin.LogSource.LogInfo($"The precise canopy scan replaces {Volumes.Count} coarse foliage volume(s) for this round.");
+                Volumes.Clear();
+                Cells.Clear();
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Plugin.LogSource.LogWarning($"Could not prepare the precise imported canopy scan for '{courseName}': {ex.Message}");
+            CanopyTrees.Clear(); CanopyCells.Clear();
+            return false;
+        }
+    }
+
+    private static bool IsCanopyRendererName(string name) =>
+        name.Equals("leaves", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("mass", StringComparison.OrdinalIgnoreCase);
+
+    private static CanopyMeshData TryBuildCanopyMesh(Mesh mesh)
+    {
+        try
+        {
+            var vertices = mesh.vertices;
+            var triangles = mesh.triangles;
+            if (vertices == null || triangles == null || vertices.Length < 3 || triangles.Length < 3) return null;
+            if (triangles.Length / 3 > MaxCanopyTrianglesPerMesh) return null;
+            var verts = new float[vertices.Length * 3];
+            for (var i = 0; i < vertices.Length; i++)
+            {
+                verts[i * 3] = vertices[i].x;
+                verts[i * 3 + 1] = vertices[i].y;
+                verts[i * 3 + 2] = vertices[i].z;
+            }
+            var tris = new int[triangles.Length];
+            Array.Copy(triangles, tris, triangles.Length);
+            var bvh = new CanopyBvh(verts, tris);
+            if (!bvh.HasGeometry) return null;
+            return new CanopyMeshData { Bvh = bvh, LocalBounds = mesh.bounds, Triangles = triangles.Length / 3 };
+        }
+        catch (Exception ex)
+        {
+            if (!_reportedMeshFailure) { _reportedMeshFailure = true; Plugin.LogSource.LogWarning($"Could not read a leaf mesh for the canopy scan: {ex.Message}"); }
+            return null;
+        }
+    }
+
+    private static void AddCanopyTree(CanopyTree tree)
+    {
+        var index = CanopyTrees.Count;
+        CanopyTrees.Add(tree);
+        var b = tree.WorldBounds;
+        for (var x = Cell(b.min.x); x <= Cell(b.max.x); x++)
+        for (var z = Cell(b.min.z); z <= Cell(b.max.z); z++)
+        {
+            if (!CanopyCells.TryGetValue((x, z), out var entries)) CanopyCells[(x, z)] = entries = new List<int>();
+            entries.Add(index);
+        }
+    }
+
+    // The disc's travel segment against the drawn trees' actual leaf triangles: broadphase over
+    // the canopy grid, a world-space segment/AABB reject, then the shared prototype hierarchy in
+    // the renderer's local space. The nearest crossing wins; its segment parameter is valid in
+    // both spaces because the transform is affine.
+    private static bool TryFindCanopyHit(Vector3 from, Vector3 to, out Vector3 point)
+    {
+        point = default;
+        if (CanopyTrees.Count == 0) return false;
+        var minX = Cell(Mathf.Min(from.x, to.x)); var maxX = Cell(Mathf.Max(from.x, to.x));
+        var minZ = Cell(Mathf.Min(from.z, to.z)); var maxZ = Cell(Mathf.Max(from.z, to.z));
+        if ((long)(maxX - minX + 1) * (maxZ - minZ + 1) > 256) return false;
+        var best = float.MaxValue;
+        CanopyVisited.Clear();
+        for (var x = minX; x <= maxX; x++)
+        for (var z = minZ; z <= maxZ; z++)
+        {
+            if (!CanopyCells.TryGetValue((x, z), out var entries)) continue;
+            foreach (var index in entries)
+            {
+                if (!CanopyVisited.Add(index)) continue;
+                var tree = CanopyTrees[index];
+                if (!SegmentIntersectsBounds(from, to, tree.WorldBounds)) continue;
+                var localFrom = tree.ToLocal.MultiplyPoint(from);
+                var localTo = tree.ToLocal.MultiplyPoint(to);
+                if (tree.Bvh.TryNearestHit(ToNumerics(localFrom), ToNumerics(localTo), out var t, out var localPoint) && t < best)
+                {
+                    best = t;
+                    point = tree.ToWorld.MultiplyPoint(ToUnity(localPoint));
+                }
+            }
+        }
+        return best < float.MaxValue;
+    }
+
+    private static bool SegmentIntersectsBounds(Vector3 from, Vector3 to, Bounds bounds)
+    {
+        for (var axis = 0; axis < 3; axis++)
+        {
+            var f = axis == 0 ? from.x : (axis == 1 ? from.y : from.z);
+            var d = axis == 0 ? to.x - from.x : (axis == 1 ? to.y - from.y : to.z - from.z);
+            var min = axis == 0 ? bounds.min.x : (axis == 1 ? bounds.min.y : bounds.min.z);
+            var max = axis == 0 ? bounds.max.x : (axis == 1 ? bounds.max.y : bounds.max.z);
+            if (MathF.Abs(d) < 1e-12f)
+            {
+                if (f < min || f > max) return false;
+                continue;
+            }
+            var inv = 1f / d;
+            var t0 = (min - f) * inv;
+            var t1 = (max - f) * inv;
+            if (t0 > t1) (t0, t1) = (t1, t0);
+            if (t1 < 0f || t0 > 1f) return false;
+        }
+        return true;
+    }
+
+    private static Bounds TransformBounds(Bounds local, Matrix4x4 toWorld)
+    {
+        var result = new Bounds(local.center, Vector3.zero);
+        for (var x = -1; x <= 1; x += 2)
+        for (var y = -1; y <= 1; y += 2)
+        for (var z = -1; z <= 1; z += 2)
+            result.Encapsulate(toWorld.MultiplyPoint(new Vector3(
+                local.center.x + x * local.extents.x,
+                local.center.y + y * local.extents.y,
+                local.center.z + z * local.extents.z)));
+        return result;
     }
 
     internal static void AddTerrain(Terrain terrain, Il2CppReferenceArray<TreePrototype> prototypes)
@@ -255,7 +637,7 @@ internal static class ImportedFoliageInteraction
                 var vertical = Mathf.Clamp(Mathf.Abs(extents.y * terrainScale.y) * 0.7f, 0.25f, 20f);
                 AddVolume(worldCenter, horizontal, vertical);
             }
-            Plugin.LogSource.LogInfo($"Prepared {Volumes.Count - countBefore} experimental imported foliage interaction volumes for '{terrain.name}'.");
+            Plugin.LogSource.LogInfo($"Prepared {Volumes.Count - countBefore} imported foliage interaction volumes for '{terrain.name}'.");
         }
         catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not prepare imported foliage interaction: {ex.Message}"); }
     }
@@ -502,4 +884,5 @@ internal static class ImportedFoliageInteraction
 
     private static int Cell(float coordinate) => Mathf.FloorToInt(coordinate / CellSize);
     private static NumericsVector ToNumerics(Vector3 value) => new(value.x, value.y, value.z);
+    private static Vector3 ToUnity(NumericsVector value) => new(value.X, value.Y, value.Z);
 }

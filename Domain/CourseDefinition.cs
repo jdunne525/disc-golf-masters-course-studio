@@ -318,8 +318,10 @@ internal sealed class MapLightingDefinition
     [JsonPropertyName("generateTreeCanopyColliders")]
     public bool GenerateTreeCanopyColliders { get; init; }
 
+    // On by default: imported-map foliage drags the disc through the game's own leaf reaction.
+    // A course that explicitly sets false opts out.
     [JsonPropertyName("experimentalFoliageInteractions")]
-    public bool ExperimentalFoliageInteractions { get; init; }
+    public bool ExperimentalFoliageInteractions { get; init; } = true;
 
     [JsonPropertyName("useGameFoliageShader")]
     public bool UseGameFoliageShader { get; init; }

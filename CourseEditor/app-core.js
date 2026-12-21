@@ -49,7 +49,7 @@ function currentHole() { return state.draft && state.draft.holes[state.holeIndex
 function isImportedMap() { return !!(state.draft && state.draft.sourceMode === "imported"); }
 function defaultMapLighting() {
   return {
-    forceUnlitMaterials: true, realtimeMapShadows: false, hideImportedParticles: false, generateTreeCanopyColliders: false, experimentalFoliageInteractions: false, useGameFoliageShader: false, useLitFoliageMaterials: false, preferBaseCourseSun: false, disableCameraOcclusionCulling: false, localLightIntensityMultiplier: 1, albedoBrightness: 1.5,
+    forceUnlitMaterials: true, realtimeMapShadows: false, hideImportedParticles: false, generateTreeCanopyColliders: false, experimentalFoliageInteractions: true, useGameFoliageShader: false, useLitFoliageMaterials: false, preferBaseCourseSun: false, disableCameraOcclusionCulling: false, localLightIntensityMultiplier: 1, albedoBrightness: 1.5,
     preserveLightmaps: false, repairTerrainMaterials: false, repairTerrainTextureDetails: false, forceTreeMeshLods: false,
     ambientColor: { r: 0.75, g: 0.75, b: 0.78 }, ambientIntensity: 1,
     keyLightColor: { r: 1, g: 1, b: 1 }, keyLightIntensity: 2.5,

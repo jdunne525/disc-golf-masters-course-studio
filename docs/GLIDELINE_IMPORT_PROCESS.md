@@ -230,8 +230,8 @@ your custom courses and maps live"). The installed layout is:
   `mapTeePosition`, `mapBasketPosition`.
 - `mapScene` — `{ scenePath, bundlePath, dependencyBundlePaths }`.
 - `mapWorldBounds` — `{ minX, maxX, minZ, maxZ, groundY }`.
-- `mapLighting` — rendering/physics flags; must include `experimentalFoliageInteractions: true` for
-  the foliage slowdown to run.
+- `mapLighting` — rendering/physics flags; the generator writes `experimentalFoliageInteractions: true`
+  for the foliage drag (the runtime default is now `true`; an explicit `false` opts out).
 
 The record's runtime `CourseLayout` is cloned from a base course layout matched by `baseCourse` /
 `baseLayout` (`Services/CourseRegistry.cs`), so `baseCourse` must name a real game course
@@ -250,7 +250,10 @@ hashes, ID collisions and overwrite refusal before writing anything into the lib
 
 Since `.105` the runtime is generic in the parts that matter for a second course:
 
-- The foliage slowdown reads the tree manifest **from the course's own bundle path**
+- The foliage drag indexes the drawn trees' actual leaf-card meshes from the loaded scene (the
+  builder's `tree_*`/`leaves`/`mass` hierarchy; `brush_leaves` underbrush never drags) and hands
+  hits to the game's own `FoliageCollider.HitLeaf`. The tree manifest is the fallback for maps
+  whose foliage does not follow that contract, read **from the course's own bundle path**
   (`ImportedFoliageInteraction.ManifestPathFor` resolves
   `Maps/<folder>/scene.bundle` → `<library>/Maps/<folder>/trees-manifest.json`), not a hardcoded
   path. A map that ships no manifest falls back to a scene renderer scan.

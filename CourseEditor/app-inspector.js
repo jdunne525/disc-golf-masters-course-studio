@@ -41,7 +41,7 @@ function renderEditor() {
     byId("map-realtime-shadows").checked = lighting.realtimeMapShadows === true;
     byId("map-hide-particles").checked = lighting.hideImportedParticles === true;
     byId("map-tree-canopy-collisions").checked = lighting.generateTreeCanopyColliders === true;
-    byId("map-foliage-interactions").checked = lighting.experimentalFoliageInteractions === true;
+    byId("map-foliage-interactions").checked = lighting.experimentalFoliageInteractions !== false;
     byId("map-game-foliage").checked = lighting.useGameFoliageShader === true;
     byId("map-lit-foliage").checked = lighting.useLitFoliageMaterials === true;
     byId("map-base-sun").checked = lighting.preferBaseCourseSun === true;
