@@ -29,6 +29,7 @@ internal static class ImportedFoliageInteractionPatch
     private static void SweepFoliagePostfix(DiscCollision __instance)
     {
         ImportedFoliageInteraction.OnSeamFired("DiscCollision.SweepFoliage");
+        ImportedFoliageInteraction.OnGameFoliageSweep(__instance);
         ImportedFoliageInteraction.OnDiscPhysicsStep(__instance);
     }
 }

@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Numerics;
 
 namespace DgmCustomCourses;
@@ -67,80 +66,111 @@ internal static class ImportedFoliageGeometry
 // space, so a whole map's crowns cost one hierarchy per distinct prototype mesh instead of one
 // per drawn tree. Pure numerics: the Unity-facing builder transforms the disc segment into the
 // mesh's local space and queries this, and Tools/FoliageGeometryChecks exercises it offline.
+// Node storage is flat arrays - a 1.5-million-triangle map's foliage indexes in flat memory,
+// not in per-node objects.
 internal sealed class CanopyBvh
 {
     private const int MaxLeafTriangles = 4;
+    private const int InitialNodeCapacity = 64;
 
     private readonly float[] _vertices;
     private readonly int[] _triangles;
 
-    // Node storage: bounds, left/right child indices (-1 for a leaf), and the triangle range.
-    private readonly List<float[]> _nodeBoundsMin = new();
-    private readonly List<float[]> _nodeBoundsMax = new();
-    private readonly List<int> _nodeLeft = new();
-    private readonly List<int> _nodeRight = new();
-    private readonly List<int> _nodeTriangleStart = new();
-    private readonly List<int> _nodeTriangleCount = new();
+    // Node arrays, indexed together: bounds (three floats each), children (-1 for a leaf),
+    // and the triangle range a leaf covers.
+    private float[] _nodeMin;
+    private float[] _nodeMax;
+    private int[] _nodeLeft;
+    private int[] _nodeRight;
+    private int[] _nodeTriangleStart;
+    private int[] _nodeTriangleCount;
+    private int _nodeCapacity;
+    private int _nodes;
     private readonly int _root;
 
     internal CanopyBvh(float[] vertices, int[] triangles)
     {
         _vertices = vertices;
         _triangles = triangles;
+        _nodeCapacity = InitialNodeCapacity;
+        _nodeMin = new float[_nodeCapacity * 3];
+        _nodeMax = new float[_nodeCapacity * 3];
+        _nodeLeft = new int[_nodeCapacity];
+        _nodeRight = new int[_nodeCapacity];
+        _nodeTriangleStart = new int[_nodeCapacity];
+        _nodeTriangleCount = new int[_nodeCapacity];
         _root = triangles.Length >= 3 ? Build(0, triangles.Length / 3) : -1;
     }
 
     internal int TriangleCount => _triangles.Length / 3;
+    internal int NodeCount => _nodes;
     internal bool HasGeometry => _root >= 0;
+
+    private int AllocateNode()
+    {
+        if (_nodes >= _nodeCapacity)
+        {
+            _nodeCapacity *= 2;
+            Array.Resize(ref _nodeMin, _nodeCapacity * 3);
+            Array.Resize(ref _nodeMax, _nodeCapacity * 3);
+            Array.Resize(ref _nodeLeft, _nodeCapacity);
+            Array.Resize(ref _nodeRight, _nodeCapacity);
+            Array.Resize(ref _nodeTriangleStart, _nodeCapacity);
+            Array.Resize(ref _nodeTriangleCount, _nodeCapacity);
+        }
+        var node = _nodes++;
+        _nodeLeft[node] = -1;
+        _nodeRight[node] = -1;
+        return node;
+    }
 
     private int Build(int triangleStart, int triangleCount)
     {
-        var node = _nodeBoundsMin.Count;
-        _nodeBoundsMin.Add(new float[3]);
-        _nodeBoundsMax.Add(new float[3]);
-        _nodeLeft.Add(-1);
-        _nodeRight.Add(-1);
-        _nodeTriangleStart.Add(triangleStart);
-        _nodeTriangleCount.Add(triangleCount);
+        var node = AllocateNode();
+        _nodeTriangleStart[node] = triangleStart;
+        _nodeTriangleCount[node] = triangleCount;
 
-        var min = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
-        var max = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
+        var minX = float.PositiveInfinity; var minY = minX; var minZ = minX;
+        var maxX = float.NegativeInfinity; var maxY = maxX; var maxZ = maxX;
         for (var i = triangleStart; i < triangleStart + triangleCount; i++)
             for (var k = 0; k < 3; k++)
             {
                 var vertex = _triangles[i * 3 + k] * 3;
                 if (vertex + 2 >= _vertices.Length) continue;
-                min.X = MathF.Min(min.X, _vertices[vertex]);
-                min.Y = MathF.Min(min.Y, _vertices[vertex + 1]);
-                min.Z = MathF.Min(min.Z, _vertices[vertex + 2]);
-                max.X = MathF.Max(max.X, _vertices[vertex]);
-                max.Y = MathF.Max(max.Y, _vertices[vertex + 1]);
-                max.Z = MathF.Max(max.Z, _vertices[vertex + 2]);
+                var x = _vertices[vertex]; var y = _vertices[vertex + 1]; var z = _vertices[vertex + 2];
+                if (x < minX) minX = x;
+                if (y < minY) minY = y;
+                if (z < minZ) minZ = z;
+                if (x > maxX) maxX = x;
+                if (y > maxY) maxY = y;
+                if (z > maxZ) maxZ = z;
             }
 
-        _nodeBoundsMin[node] = new[] { min.X, min.Y, min.Z };
-        _nodeBoundsMax[node] = new[] { max.X, max.Y, max.Z };
+        _nodeMin[node * 3] = minX; _nodeMin[node * 3 + 1] = minY; _nodeMin[node * 3 + 2] = minZ;
+        _nodeMax[node * 3] = maxX; _nodeMax[node * 3 + 1] = maxY; _nodeMax[node * 3 + 2] = maxZ;
 
         if (triangleCount <= MaxLeafTriangles) return node;
 
         // Split on the widest axis at the centroid midpoint.
-        var extent = max - min;
-        var axis = extent.X >= extent.Y && extent.X >= extent.Z ? 0 : (extent.Y >= extent.Z ? 1 : 2);
-        var midpoint = (Component(min, axis) + Component(max, axis)) * 0.5f;
+        var extentX = maxX - minX; var extentY = maxY - minY; var extentZ = maxZ - minZ;
+        var axis = extentX >= extentY && extentX >= extentZ ? 0 : (extentY >= extentZ ? 1 : 2);
+        var axisMin = axis == 0 ? minX : (axis == 1 ? minY : minZ);
+        var axisMax = axis == 0 ? maxX : (axis == 1 ? maxY : maxZ);
+        var midpoint = (axisMin + axisMax) * 0.5f;
 
         var leftCount = 0;
         for (var i = triangleStart; i < triangleStart + triangleCount; i++)
         {
-            var centroid = TriangleCentroid(i);
-            if (float.IsNaN(Component(centroid, axis)) || Component(centroid, axis) < midpoint) leftCount++;
+            var centroid = TriangleCentroid(i, axis);
+            if (float.IsNaN(centroid) || centroid < midpoint) leftCount++;
         }
         if (leftCount == 0 || leftCount == triangleCount) return node; // Degenerate; keep as a leaf.
 
         var write = triangleStart;
         for (var i = triangleStart; i < triangleStart + triangleCount; i++)
         {
-            var centroid = TriangleCentroid(i);
-            if (!float.IsNaN(Component(centroid, axis)) && Component(centroid, axis) < midpoint)
+            var centroid = TriangleCentroid(i, axis);
+            if (!float.IsNaN(centroid) && centroid < midpoint)
             {
                 if (write != i) SwapTriangles(i, write);
                 write++;
@@ -155,18 +185,16 @@ internal sealed class CanopyBvh
         return node;
     }
 
-    private static float Component(Vector3 value, int axis) =>
-        axis == 0 ? value.X : (axis == 1 ? value.Y : value.Z);
-
-    private Vector3 TriangleCentroid(int triangle)
+    private float TriangleCentroid(int triangle, int axis)
     {
         var a = _triangles[triangle * 3] * 3;
         var b = _triangles[triangle * 3 + 1] * 3;
         var c = _triangles[triangle * 3 + 2] * 3;
-        return new Vector3(
-            (_vertices[a] + _vertices[b] + _vertices[c]) / 3f,
-            (_vertices[a + 1] + _vertices[b + 1] + _vertices[c + 1]) / 3f,
-            (_vertices[a + 2] + _vertices[b + 2] + _vertices[c + 2]) / 3f);
+        if (a + 2 >= _vertices.Length || b + 2 >= _vertices.Length || c + 2 >= _vertices.Length) return float.NaN;
+        var sum = axis == 0
+            ? _vertices[a] + _vertices[b] + _vertices[c]
+            : (axis == 1 ? _vertices[a + 1] + _vertices[b + 1] + _vertices[c + 1] : _vertices[a + 2] + _vertices[b + 2] + _vertices[c + 2]);
+        return sum / 3f;
     }
 
     private void SwapTriangles(int i, int j)
@@ -240,22 +268,22 @@ internal sealed class CanopyBvh
 
     private bool SegmentIntersectsNodeBounds(Vector3 from, Vector3 to, int node)
     {
-        var min = _nodeBoundsMin[node];
-        var max = _nodeBoundsMax[node];
+        var minIndex = node * 3;
         var delta = to - from;
-        var start = from;
         for (var axis = 0; axis < 3; axis++)
         {
-            var d = Component(delta, axis);
-            var s = Component(start, axis);
+            var d = axis == 0 ? delta.X : (axis == 1 ? delta.Y : delta.Z);
+            var s = axis == 0 ? from.X : (axis == 1 ? from.Y : from.Z);
+            var min = _nodeMin[minIndex + axis];
+            var max = _nodeMax[minIndex + axis];
             if (MathF.Abs(d) < 1e-12f)
             {
-                if (s < min[axis] || s > max[axis]) return false;
+                if (s < min || s > max) return false;
                 continue;
             }
             var inv = 1f / d;
-            var t0 = (min[axis] - s) * inv;
-            var t1 = (max[axis] - s) * inv;
+            var t0 = (min - s) * inv;
+            var t1 = (max - s) * inv;
             if (t0 > t1) (t0, t1) = (t1, t0);
             // Overlap with [0,1].
             if (t1 < 0f || t0 > 1f) return false;
@@ -265,12 +293,11 @@ internal sealed class CanopyBvh
 
     private float NodeBoundsDistanceSquared(Vector3 from, Vector3 to, int node)
     {
-        var min = _nodeBoundsMin[node];
-        var max = _nodeBoundsMax[node];
+        var minIndex = node * 3;
         var midpoint = to + (from - to) * 0.5f;
-        var dx = MathF.Max(MathF.Max(min[0] - midpoint.X, midpoint.X - max[0]), 0f);
-        var dy = MathF.Max(MathF.Max(min[1] - midpoint.Y, midpoint.Y - max[1]), 0f);
-        var dz = MathF.Max(MathF.Max(min[2] - midpoint.Z, midpoint.Z - max[2]), 0f);
+        var dx = MathF.Max(MathF.Max(_nodeMin[minIndex] - midpoint.X, midpoint.X - _nodeMax[minIndex]), 0f);
+        var dy = MathF.Max(MathF.Max(_nodeMin[minIndex + 1] - midpoint.Y, midpoint.Y - _nodeMax[minIndex + 1]), 0f);
+        var dz = MathF.Max(MathF.Max(_nodeMin[minIndex + 2] - midpoint.Z, midpoint.Z - _nodeMax[minIndex + 2]), 0f);
         return dx * dx + dy * dy + dz * dz;
     }
 }

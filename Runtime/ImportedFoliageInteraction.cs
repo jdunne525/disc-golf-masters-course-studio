@@ -40,10 +40,13 @@ internal static class ImportedFoliageInteraction
     // Fallback only: the slowdown factor is the game's own leaf retention when it can be read
     // from the game's FoliageCollider, so an imported hit costs the disc what a real-tree hit does.
     private const float FallbackSpeedFactor = 0.82f;
-    // Per prototype leaf mesh the builder shares across a map's trees; indexing beyond this many
-    // distinct meshes means the scene is not a builder-contract map, and the scan stands down.
-    private const int MaxCanopyMeshes = 96;
+    // Per prototype leaf mesh the builder shares across a map's trees. Thunder Hollow's installed
+    // bundle carries 125 distinct leaf meshes over 1.5M leaf-card triangles, so the budgets allow
+    // for that and a little beyond; a scene past either budget is not this builder's foliage and
+    // the manifest fallback stays in charge.
+    private const int MaxCanopyMeshes = 256;
     private const int MaxCanopyTrianglesPerMesh = 200000;
+    private const int MaxCanopyTrianglesTotal = 4000000;
     private const int MaxHitLogs = 8;
     private const int MaxReactionLogs = 6;
     private readonly record struct Volume(NumericsVector Center, NumericsVector Radii);
@@ -98,6 +101,32 @@ internal static class ImportedFoliageInteraction
     private static bool _reportedMeshFailure;
     private static bool _warnedMaxVolumes;
     private static int _episodeLogs;
+    private static int _slowdownLogs;
+    private static int _gameSweepLogs;
+    private static bool _loggedTreeMask;
+    private static bool _loggedFlightState;
+    private static float _lastProfileTime;
+    private static int _profileLogs;
+    private static bool _flightProfileDiagnosticsChecked;
+    private static bool _flightProfileDiagnostics;
+
+    // The per-second flight trace is opt-in: a debug-flight-profile.txt marker beside the loader
+    // (same pattern as autostart.txt). It is the tool that caught the hole-6 phantom-grass drag,
+    // but 24 lines a round is too much for ordinary play.
+    private static bool FlightProfileDiagnosticsOn()
+    {
+        if (_flightProfileDiagnosticsChecked) return _flightProfileDiagnostics;
+        _flightProfileDiagnosticsChecked = true;
+        try
+        {
+            var marker = System.IO.Path.Combine(BepInEx.Paths.PluginPath, "CustomCourseLoader", "debug-flight-profile.txt");
+            _flightProfileDiagnostics = System.IO.File.Exists(marker);
+        }
+        catch { _flightProfileDiagnostics = false; }
+        return _flightProfileDiagnostics;
+    }
+    private static float _previousSpeed = float.NaN;
+    private static bool _hadPreviousSpeed;
     private static bool _loggedWatched;
     private static bool _warnedMissingDisc;
     private static bool _loggedFixedUpdateSeam;
@@ -112,7 +141,11 @@ internal static class ImportedFoliageInteraction
         _reactionExecutor = null; _reactionExecutorSearched = false;
         _reactionLogs = 0;
         _reportedHit = false; _reportedAudioFailure = false; _reportedMeshFailure = false; _warnedMaxVolumes = false;
-        _episodeLogs = 0; _loggedWatched = false; _warnedMissingDisc = false;
+        _episodeLogs = 0; _slowdownLogs = 0; _previousSpeed = float.NaN; _hadPreviousSpeed = false;
+        _gameSweepLogs = 0; _loggedTreeMask = false;
+        _loggedFlightState = false; _lastProfileTime = 0f; _profileLogs = 0;
+        _flightProfileDiagnosticsChecked = false; _flightProfileDiagnostics = false;
+        _loggedWatched = false; _warnedMissingDisc = false;
         _lastStepTime = double.NegativeInfinity;
     }
 
@@ -143,6 +176,43 @@ internal static class ImportedFoliageInteraction
     // One line per seam so a game run says which physics hook actually fires on this build; the
     // Unity-message invoker can bypass a Harmony patch on a MonoBehaviour message, and the
     // SweepFoliage call is game code calling game code, which always runs when the disc sweeps.
+    // Bounded diagnostic for the hole-6 tee report: the game's own foliage sweep raycasts
+    // treeLayerMask, and on an imported map the drawn trees' trunk capsules sit on the Default
+    // layer. When the sweep registers hits the game applies its own retention on top of ours, so
+    // every game hit is logged with what it touched while an imported map is active.
+    internal static void OnGameFoliageSweep(DiscCollision collision)
+    {
+        if (collision == null || _gameSweepLogs >= 10) return;
+        if (!CourseScenePatcher.IsImportedMapActive && CanopyTrees.Count == 0 && Volumes.Count == 0) return;
+        try
+        {
+            if (!_loggedTreeMask)
+            {
+                _loggedTreeMask = true;
+                var mask = collision.treeLayerMask;
+                var names = new List<string>();
+                for (var bit = 0; bit <= 31 && bit < 32; bit++)
+                    if ((mask & (1 << bit)) != 0)
+                        names.Add($"{bit}={UnityEngine.LayerMask.LayerToName(bit)}");
+                Plugin.LogSource.LogInfo($"Imported foliage diagnostic: the disc's treeLayerMask is {mask} ({string.Join(", ", names)}), collisionMask={collision.collisionMask}.");
+            }
+
+            var hits = collision.foliageHits;
+            if (hits == null || hits.Length == 0) return;
+            _gameSweepLogs++;
+            var first = hits[0];
+            var hitName = first.collider != null && first.collider.gameObject != null ? first.collider.gameObject.name : "<null>";
+            var point = first.point;
+            Plugin.LogSource.LogInfo(
+                $"Imported foliage diagnostic: the game's own foliage sweep registered {hits.Length} hit(s); nearest on '{hitName}' " +
+                $"isSolid={first.isSolid} at ({point.x:0.0},{point.y:0.0},{point.z:0.0}), distance={first.distance:0.0}m.");
+        }
+        catch (Exception ex)
+        {
+            if (_gameSweepLogs < 12) { _gameSweepLogs = 12; Plugin.LogSource.LogWarning($"Imported foliage sweep diagnostic failed: {ex.Message}"); }
+        }
+    }
+
     internal static void OnSeamFired(string seam)
     {
         if (seam == "DiscCollision.FixedUpdate")
@@ -216,9 +286,42 @@ internal static class ImportedFoliageInteraction
             var hadPrevious = state.Valid;
             state.Previous = current;
             state.Valid = true;
+
             if (!hadPrevious) return;
             var velocity = body.linearVelocity;
             var speed = velocity.magnitude;
+
+            // Bounded diagnostic for the hole-6 tee report: the game's own grass flag and the
+            // foliage layer mask, sampled once per flight, plus a 1 Hz speed profile so a flight
+            // that dies without a contact shows where its speed went.
+            if (!_loggedFlightState)
+            {
+                _loggedFlightState = true;
+                Plugin.LogSource.LogInfo(
+                    $"Imported foliage diagnostic: first flight step - wasInGrass={collision.wasInGrass}, treeLayerMask={collision.treeLayerMask}, speed={speed:0.0} m/s.");
+            }
+            if (speed >= MinDragSpeed && Time.time - _lastProfileTime >= 1f && _profileLogs < 24 && FlightProfileDiagnosticsOn())
+            {
+                _lastProfileTime = Time.time;
+                _profileLogs++;
+                Plugin.LogSource.LogInfo(
+                    $"Imported foliage diagnostic: flight profile - {speed:0.0} m/s at ({current.x:0.0},{current.y:0.0},{current.z:0.0}), wasInGrass={collision.wasInGrass}.");
+            }
+
+            // Bounded flight diagnostic: a disc that loses more than 2 m/s in one physics step
+            // without a leaf hit and without a logged contact is being stopped by something the
+            // loader cannot see, and the hole-6 tee report needed that step caught in the act.
+            if (_hadPreviousSpeed && float.IsFinite(_previousSpeed) && float.IsFinite(speed)
+                && _previousSpeed - speed > 2f && _slowdownLogs < 12)
+            {
+                _slowdownLogs++;
+                Plugin.LogSource.LogInfo(
+                    $"Imported foliage diagnostic: disc speed dropped {_previousSpeed - speed:0.0} m/s in one physics step " +
+                    $"({speed:0.0} m/s now) at ({current.x:0.0},{current.y:0.0},{current.z:0.0}) with no leaf hit on this step.");
+            }
+            _previousSpeed = speed;
+            _hadPreviousSpeed = true;
+
             if (!float.IsFinite(speed) || speed < MinDragSpeed || (current - previous).sqrMagnitude > 10000f)
             {
                 if (state.Inside) EndEpisode(state, speed);
@@ -416,6 +519,7 @@ internal static class ImportedFoliageInteraction
             var roots = scene.GetRootGameObjects();
             var examined = 0;
             var skipped = 0;
+            var totalTriangles = 0;
             for (var rootIndex = 0; roots != null && rootIndex < roots.Length; rootIndex++)
             {
                 var root = roots[rootIndex];
@@ -445,6 +549,13 @@ internal static class ImportedFoliageInteraction
                         }
                         data = TryBuildCanopyMesh(mesh);
                         if (data == null) { skipped++; continue; }
+                        if (totalTriangles + data.Triangles > MaxCanopyTrianglesTotal)
+                        {
+                            Plugin.LogSource.LogWarning($"Imported canopy scan skipped: '{courseName}' carries more than {MaxCanopyTrianglesTotal:N0} leaf-card triangles; the manifest fallback stays in charge.");
+                            CanopyMeshes.Clear(); CanopyTrees.Clear(); CanopyCells.Clear();
+                            return false;
+                        }
+                        totalTriangles += data.Triangles;
                         CanopyMeshes[mesh.GetInstanceID()] = data;
                     }
 
@@ -485,6 +596,46 @@ internal static class ImportedFoliageInteraction
             Plugin.LogSource.LogWarning($"Could not prepare the precise imported canopy scan for '{courseName}': {ex.Message}");
             CanopyTrees.Clear(); CanopyCells.Clear();
             return false;
+        }
+    }
+
+    // Debug-only experiment hook for the hole-6 tee report: with a debug-no-tree-colliders.txt
+    // marker beside the loader (same pattern as autostart.txt) the drawn trees' trunk capsules
+    // and canopy triggers are disabled after the map loads, so a re-thrown disc shows whether
+    // those colliders - or the game's sweep interacting with them - are what kills flights near
+    // the trees.
+    internal static void ApplyDebugTreeColliderOverride(Scene scene)
+    {
+        string marker;
+        try { marker = System.IO.Path.Combine(BepInEx.Paths.PluginPath, "CustomCourseLoader", "debug-no-tree-colliders.txt"); }
+        catch { return; }
+        if (!System.IO.File.Exists(marker)) return;
+        try
+        {
+            var roots = scene.GetRootGameObjects();
+            var disabled = 0;
+            for (var rootIndex = 0; roots != null && rootIndex < roots.Length; rootIndex++)
+            {
+                var root = roots[rootIndex];
+                if (root == null) continue;
+                var transforms = root.GetComponentsInChildren<Transform>(true);
+                for (var i = 0; transforms != null && i < transforms.Length; i++)
+                {
+                    var t = transforms[i];
+                    if (t == null || !t.name.StartsWith("tree_", StringComparison.Ordinal)) continue;
+                    var capsules = t.GetComponents<CapsuleCollider>();
+                    for (var c = 0; capsules != null && c < capsules.Length; c++)
+                        if (capsules[c] != null && capsules[c].enabled) { capsules[c].enabled = false; disabled++; }
+                    var spheres = t.GetComponents<SphereCollider>();
+                    for (var s = 0; spheres != null && s < spheres.Length; s++)
+                        if (spheres[s] != null && spheres[s].enabled) { spheres[s].enabled = false; disabled++; }
+                }
+            }
+            Plugin.LogSource.LogInfo($"debug-no-tree-colliders.txt: disabled {disabled} tree collider(s) on '{scene.name}'.");
+        }
+        catch (Exception ex)
+        {
+            Plugin.LogSource.LogWarning($"debug-no-tree-colliders.txt override failed: {ex.Message}");
         }
     }
 

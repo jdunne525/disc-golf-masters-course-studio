@@ -243,6 +243,9 @@ internal static partial class CourseScenePatcher
     private static readonly Dictionary<int, OutOfBoundsManagerSnapshot> OutOfBoundsSnapshots = new();
     private static readonly Dictionary<int, ColliderSnapshot> ColliderSnapshots = new();
     private static readonly Dictionary<int, TerrainSnapshot> TerrainSnapshots = new();
+    // The base course's baked grass density field, saved while an imported round is active (see
+    // SaveGrassFieldIfPresent) and restored by RestoreSnapshots.
+    private static GrassDetailField.Snapshot _savedGrassField;
     private static readonly Dictionary<int, TerrainMaterialSnapshot> TerrainMaterialSnapshots = new();
     private static readonly Dictionary<int, TerrainDetailSnapshot> TerrainDetailSnapshots = new();
     private static readonly Dictionary<int, TerrainTreeSnapshot> TerrainTreeSnapshots = new();
@@ -390,6 +393,7 @@ internal static partial class CourseScenePatcher
         ImportedMapPhysicsSupport.Restore();
         ImportedShadowDiagnostics.ResetRound();
         ImportedTreeCollisionProxies.Restore();
+        RestoreGrassField();
         HasImportedPlayBounds = false;
         foreach (var snapshot in TransformSnapshots.Values)
         {
@@ -729,6 +733,8 @@ internal static partial class CourseScenePatcher
             if (!ImportedFoliageInteraction.AddCanopyRenderers(mapScene, custom.Definition.Name))
                 ImportedFoliageInteraction.AddFromManifest(foliageManifestPath);
         }
+
+        ImportedFoliageInteraction.ApplyDebugTreeColliderOverride(mapScene);
 
         ClearImportedMapOutOfBounds(courseManager, count, custom.Definition.Name, mapScene, mapBounds);
 
@@ -1132,6 +1138,42 @@ internal static partial class CourseScenePatcher
         return null;
     }
 
+    // The game bakes the loaded course's grass density into one static field (GrassDetailField)
+    // that DiscCollision.SweepGrass samples by world position and drags the disc through. Hiding
+    // the base terrain does not clear that field, so on an imported map the base course's grass
+    // would slow every disc flying over coordinates the base course also covers - the invisible
+    // obstruction the hole-6 tee report caught (a 53 mph drive bled 12.8 m/s in its first second
+    // over a fairway with no grass drawn on it). Save the field and release it for the round;
+    // RestoreSnapshots puts it back so a later base-course hole keeps its real grass.
+    private static void SaveGrassFieldIfPresent()
+    {
+        try
+        {
+            if (!GrassDetailField.HasField) return;
+            _savedGrassField = GrassDetailField.Save();
+            GrassDetailField.Release();
+            Plugin.LogSource.LogInfo("Released the hidden base course's baked grass field for this imported round; the game's grass sweep would otherwise drag discs over the base course's coordinates even though no grass is drawn on the imported map.");
+        }
+        catch (Exception ex)
+        {
+            Plugin.LogSource.LogWarning($"Could not save and release the base course's grass field: {ex.Message}");
+        }
+    }
+
+    private static void RestoreGrassField()
+    {
+        if (_savedGrassField == null) return;
+        try
+        {
+            GrassDetailField.Restore(_savedGrassField);
+        }
+        catch (Exception ex)
+        {
+            Plugin.LogSource.LogWarning($"Could not restore the base course's grass field: {ex.Message}");
+        }
+        _savedGrassField = null;
+    }
+
     private static void HideBaseCourse(CourseManager courseManager, string sceneName, int activeHoleCount, Light retainedBaseSun, string courseName)
     {
         var scene = default(Scene);
@@ -1265,6 +1307,8 @@ internal static partial class CourseScenePatcher
             foreach (var mapper in root.GetComponentsInChildren<SurfaceMapper>(true))
                 ImportedTerrainIsolation.SuspendMapper(mapper);
         }
+
+        SaveGrassFieldIfPresent();
 
         if (baseLightCount > 0)
         {
