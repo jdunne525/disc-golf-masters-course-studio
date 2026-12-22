@@ -242,6 +242,14 @@ kbd { font: 9px var(--mono); padding: 3px 5px; border: 1px solid #3b453b; border
 .hole-name { min-width: 0; display: grid; gap: 2px; }.hole-name b { overflow: hidden; color: #d2ddd0; font-size: 10px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }.hole-name small { color: #7d8879; font: 8px var(--mono); }
 .hole-par { color: #93a18d; font: 9px var(--mono); }.hole-row.active .hole-par { color: var(--green); }
 .hole-list-footer { height: 40px; display: flex; align-items: center; justify-content: space-between; padding: 0 13px; border-top: 1px solid var(--line-soft); color: #71806e; font: 8px var(--mono); }
+.layout-list { display: grid; gap: 5px; padding: 4px 0 8px; }
+.layout-row { display: flex; align-items: center; gap: 8px; padding: 5px 7px; border: 1px solid transparent; border-radius: 4px; }
+.layout-row:hover { background: #202820; }.layout-row.active { border-color: #475e3d; background: #28362a; }
+.layout-name { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid #344034; border-radius: 4px; background: #141a15; color: #d2ddd0; font: 10px var(--display); }
+.layout-row small { color: #7d8879; font: 8px var(--mono); white-space: nowrap; }
+.layout-row-actions { display: flex; align-items: center; gap: 5px; }
+.layout-delete { width: 22px; height: 22px; border: 1px solid #394739; border-radius: 4px; background: transparent; color: #b08a80; font-size: 13px; cursor: pointer; }.layout-delete:hover { background: #33211d; color: var(--red); }
+.hole-row .layout-override-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); display: inline-block; margin-left: 5px; vertical-align: middle; }
 .text-button { padding: 0; border: 0; background: transparent; color: #96a18f; font: inherit; cursor: pointer; }.text-button:hover { color: var(--red); }
 .hole-summary { min-height: 59px; display: flex; align-items: center; gap: 9px; padding: 10px 12px; background: #141a15; border-top: 1px solid var(--line-soft); }.summary-icon { color: var(--green); font-size: 19px; }.hole-summary div { min-width: 0; display: grid; gap: 3px; flex: 1; }.hole-summary b { overflow: hidden; color: #d8e3d3; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }.hole-summary small { color: #71806f; font-size: 8px; }.hole-summary button { border: 0; background: transparent; color: #859480; cursor: pointer; }
 

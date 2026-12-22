@@ -10,8 +10,9 @@ function renderEditor() {
   byId("current-hole-crumb").textContent = "Hole " + String(state.holeIndex + 1).padStart(2, "0");
   byId("course-description-short").textContent = state.draft.description || "Custom layout · Offline";
   byId("total-holes").textContent = holes.length;
-  byId("total-par").textContent = holes.reduce(function (sum, item) { return sum + (Number(item.par) || 0); }, 0);
-  byId("total-length").textContent = holes.reduce(function (sum, item) { return sum + (Number(item.lengthMeters) || 0); }, 0).toLocaleString();
+  // Header stats follow the layout being edited: a red layout shows its own pars and lengths.
+  byId("total-par").textContent = holes.reduce(function (sum, item, index) { const view = displayHoleAt(index); return sum + (Number(view.par) || 0); }, 0);
+  byId("total-length").textContent = holes.reduce(function (sum, item, index) { const view = displayHoleAt(index); return sum + (Number(view.lengthMeters) || 0); }, 0).toLocaleString();
   byId("hole-count-label").textContent = holes.length + " / 18";
   const isImported = state.draft.sourceMode === "imported";
   if (isImported && !state.draft.mapScene) state.draft.mapScene = { scenePath: "", bundlePath: "", dependencyBundlePaths: [] };
@@ -53,16 +54,19 @@ function renderEditor() {
     byId("map-albedo-brightness").value = lighting.albedoBrightness;
     byId("scene-bundle-status").textContent = state.sceneBundleFile ? state.sceneBundleFile.name : (state.draft.mapScene.bundlePath ? "Existing package path: " + state.draft.mapScene.bundlePath : "No scene bundle selected");
   }
-  renderBaseSelectors(); renderHoleList(); renderInspector(); setMapImage(); paintMap(); drawCardPreview(); saveState();
+  renderBaseSelectors(); renderHoleList(); renderLayoutPanel(); renderInspector(); setMapImage(); paintMap(); drawCardPreview(); saveState();
 }
 function renderHoleList() {
   const layout = selectedLayout();
+  const editing = editingLayout();
   byId("hole-list").innerHTML = state.draft.holes.map(function (hole, index) {
     const source = layout && layout.holes && layout.holes[index];
     const title = (source && source.name) || ("Hole " + String(index + 1).padStart(2, "0"));
+    const view = displayHoleAt(index);
+    const overridden = editing && findLayoutOverride(editing, index + 1);
     const limit = hole.shotLimit ? " · max " + hole.shotLimit : "";
     return '<button class="hole-row' + (index === state.holeIndex ? " active" : "") + '" data-index="' + index + '">' +
-      '<span class="hole-number">' + String(index + 1).padStart(2, "0") + '</span><span class="hole-name"><b>' + escapeHtml(title) + '</b><small>' + (hole.lengthMeters || 0) + ' m' + limit + '</small></span><span class="hole-par">P' + (hole.par || 3) + '</span></button>';
+      '<span class="hole-number">' + String(index + 1).padStart(2, "0") + '</span><span class="hole-name"><b>' + escapeHtml(title) + (overridden ? '<i class="layout-override-dot" title="This layout overrides this hole"></i>' : '') + '</b><small>' + (view.lengthMeters || 0) + ' m' + limit + '</small></span><span class="hole-par">P' + (view.par || 3) + '</span></button>';
   }).join("");
   byId("hole-list").querySelectorAll(".hole-row").forEach(function (row) {
     row.addEventListener("click", function () {
@@ -110,12 +114,14 @@ function worldPositionFields(position, prefix, yawField) {
     '</div>';
 }
 function renderInspector() {
-  const hole = currentHole();
+  const hole = displayHole();
   if (!hole) return;
+  const editing = editingLayout();
+  const layoutBanner = editing ? '<div class="note-box"><span>⚑</span><div>Editing the <b>' + escapeHtml(editing.name) + '</b> layout. Tee positions, lengths and pars you change here override this hole only; the other holes keep the base holes.' + (layoutOverrideFor(state.holeIndex + 1) ? ' <button class="inspector-button" data-action="clear-layout-override">Clear this hole\u2019s override</button>' : '') + '</div></div>' : '';
   document.querySelectorAll(".inspector-tab").forEach(function (button) { button.classList.toggle("active", button.dataset.inspector === state.inspector); });
   let html = "";
   if (state.inspector === "hole") {
-    html = '<div class="inspector-block"><div class="inspector-head"><h3>Hole ' + String(state.holeIndex + 1).padStart(2, "0") + '</h3><small>DESIGN SETTINGS</small></div>' +
+    html = layoutBanner + '<div class="inspector-block"><div class="inspector-head"><h3>Hole ' + String(state.holeIndex + 1).padStart(2, "0") + '</h3><small>DESIGN SETTINGS</small></div>' +
       '<div class="field-grid">' + field("PAR", "par", Number(hole.par) || 3, "number", 1, 8, 1) +
       field("LENGTH", "lengthMeters", Number(hole.lengthMeters) || 60, "m", 1, 2000, 1) +
       field("SHOT LIMIT", "shotLimit", Number(hole.shotLimit) || 0, "throws", 0, 20, 1, true) + '</div>' +
@@ -126,7 +132,7 @@ function renderInspector() {
       selectField("TEE", "teeVariant", ["Default", "Blue", "Red", "Yellow", "Black"], hole.teeVariant || "Default") +
       selectField("PIN", "pinVariant", ["Default", "Blue", "Red", "Yellow", "Black"], hole.pinVariant || "Default") + '</div></div>';
   } else if (state.inspector === "tee") {
-    html = '<div class="inspector-block"><div class="inspector-head"><h3>Starting tee</h3><small>HOLE ' + String(state.holeIndex + 1).padStart(2, "0") + '</small></div>' +
+    html = layoutBanner + '<div class="inspector-block"><div class="inspector-head"><h3>Starting tee</h3><small>HOLE ' + String(state.holeIndex + 1).padStart(2, "0") + '</small></div>' +
       switchRow("Show tee pad", "Show the tee pad artwork in game; the starting position remains usable.", "teeEnabled", hole.teeEnabled === true) +
       '<div class="field-label" style="margin:14px 0 9px">' + (isImportedMap() ? "POSITION IN MAP WORLD" : "POSITION RELATIVE TO ORIGINAL TEE") + '</div>' +
       (isImportedMap() ? worldPositionFields(hole.mapTeePosition, "mapTeePosition", "teeYawDegrees") : offsetFields(hole.teeOffset, "teeOffset")) +
@@ -134,7 +140,7 @@ function renderInspector() {
       '<button class="inspector-button" data-action="reset-tee">Reset position</button></div></div>' +
       '<div class="note-box"><span>⌖</span><div>' + (isImportedMap() ? "Drag the green tee or enter its world X, height Y and Z. If Y matches map ground Y, the game snaps it to nearby ground on load; enter a different Y to keep a deliberate elevation. Tee yaw rotates from the tee-to-basket direction." : "Drag the green tee on the map. Height is measured in Unity meters above the original tee pad.") + '</div></div>';
   } else if (state.inspector === "basket") {
-    html = '<div class="inspector-block"><div class="inspector-head"><h3>Basket position</h3><small>HOLE ' + String(state.holeIndex + 1).padStart(2, "0") + '</small></div>' +
+    html = layoutBanner + '<div class="inspector-block"><div class="inspector-head"><h3>Basket position</h3><small>HOLE ' + String(state.holeIndex + 1).padStart(2, "0") + '</small></div>' +
       switchRow("Basket marker", "Remove hides the basket art while keeping the game scoring trigger.", "basketEnabled", hole.basketEnabled !== false) +
       '<div class="field-label" style="margin:14px 0 9px">' + (isImportedMap() ? "POSITION IN MAP WORLD" : "POSITION RELATIVE TO ORIGINAL BASKET") + '</div>' +
       (isImportedMap() ? worldPositionFields(hole.mapBasketPosition, "mapBasketPosition", "basketYawDegrees") : offsetFields(hole.basketOffset, "basketOffset")) +
@@ -173,6 +179,7 @@ function bindInspector() {
   });
   content.querySelectorAll("[data-toggle]").forEach(function (button) {
     button.addEventListener("click", function () {
+      if (editingLayout()) { toast("That setting belongs to the base holes; edit the base holes to change it."); return; }
       const key = button.dataset.toggle; currentHole()[key] = !currentHole()[key];
       renderInspector(); paintMap(); saveState();
     });
@@ -186,10 +193,33 @@ function bindInspector() {
 }
 function applyField(name, rawValue) {
   const hole = currentHole();
+  const layout = editingLayout();
+  const holeNumber = state.holeIndex + 1;
+  const overridable = name === "par" || name === "lengthMeters" || name === "teeYawDegrees" || name === "basketYawDegrees" ||
+    name === "teeOffsetYaw" || name === "basketOffsetYaw" ||
+    name.indexOf("mapTeePosition.") === 0 || name.indexOf("mapBasketPosition.") === 0 ||
+    name.indexOf("teeOffset.") === 0 || name.indexOf("basketOffset.") === 0;
   let value = rawValue;
-  if (name === "par" || name === "lengthMeters" || name === "shotLimit" || name === "teeYawDegrees" || name === "basketYawDegrees" || name.indexOf("mapTeePosition.") === 0 || name.indexOf("mapBasketPosition.") === 0 ||
-      name.indexOf("Offset.") === 0 || name.indexOf("Yaw") > 0) {
+  if (overridable || name === "shotLimit" || name === "teeVariant" || name === "pinVariant" || name === "cardNote") {
     value = Number(rawValue); if (!Number.isFinite(value)) value = 0;
+  }
+  if (layout && !overridable && name !== "cardSubtitle") {
+    toast("That setting belongs to the base holes; edit the base holes to change it.");
+    return;
+  }
+  if (layout && overridable) {
+    // While a layout is selected the change lands on that layout's override, never the base hole.
+    const override = ensureLayoutOverride(holeNumber);
+    if (name === "par") override.par = Math.max(1, Math.min(8, Math.round(value)));
+    else if (name === "lengthMeters") override.lengthMeters = Math.max(1, Math.min(2000, Math.round(value)));
+    else if (name === "teeYawDegrees" || name === "teeOffsetYaw") override.teeYawDegrees = value;
+    else if (name === "basketYawDegrees" || name === "basketOffsetYaw") override.basketYawDegrees = value;
+    else if (name.indexOf("teeOffset.") === 0) override.teeOffset = Object.assign({ right: 0, up: 0, forward: 0 }, hole.teeOffset, override.teeOffset, { [name.split(".")[1]]: value });
+    else if (name.indexOf("basketOffset.") === 0) override.basketOffset = Object.assign({ right: 0, up: 0, forward: 0 }, hole.basketOffset, override.basketOffset, { [name.split(".")[1]]: value });
+    else if (name.indexOf("mapTeePosition.") === 0) override.mapTeePosition = Object.assign({ x: 0, y: 0, z: 0 }, hole.mapTeePosition, override.mapTeePosition, { [name.split(".")[1]]: value });
+    else if (name.indexOf("mapBasketPosition.") === 0) override.mapBasketPosition = Object.assign({ x: 0, y: 0, z: 0 }, hole.mapBasketPosition, override.mapBasketPosition, { [name.split(".")[1]]: value });
+    renderEditor();
+    return;
   }
   if (name === "par") hole.par = Math.max(1, Math.min(8, Math.round(value)));
   else if (name === "lengthMeters") hole.lengthMeters = Math.max(1, Math.min(2000, Math.round(value)));
@@ -210,6 +240,15 @@ function applyField(name, rawValue) {
 }
 function doAction(action, index) {
   const hole = currentHole();
+  if (action === "clear-layout-override") {
+    if (clearLayoutOverride(state.holeIndex + 1)) toast("This hole plays the base hole again in the edited layout.");
+    renderEditor();
+    return;
+  }
+  if (editingLayout()) {
+    toast("That action belongs to the base holes; edit the base holes to use it.");
+    return;
+  }
   if (action === "remove-tee") hole.teeEnabled = false;
   if (action === "add-tee") hole.teeEnabled = true;
   if (action === "remove-basket") hole.basketEnabled = false;

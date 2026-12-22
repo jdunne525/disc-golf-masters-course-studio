@@ -82,6 +82,12 @@
           <label class="meta-field layout-picker"><span>BASE LAYOUT</span><select id="base-layout"></select></label>
           </div>
         </details>
+        <details id="course-layouts" class="course-options">
+          <summary><b>Course layouts</b><span id="layouts-summary">Single layout · base holes</span><em>⌄</em></summary>
+          <p class="map-setup-help">One course can carry several layouts: each replaces the tees and lengths of the holes it moves, and every hole it does not override keeps the base hole - the way a red-tee layout fills its remaining holes with the white tees. The game offers the layouts on one course card and records a personal best per layout. Select <b>Edit</b> on a layout to move its tees on the map.</p>
+          <div id="layout-list" class="layout-list"></div>
+          <div class="import-buttons"><button class="inspector-button" id="add-layout">＋ Add layout</button><button class="inspector-button" id="edit-base-holes">Edit base holes</button></div>
+        </details>
         <div id="imported-map-panel" class="imported-map-panel" hidden>
           <details id="map-setup-details" class="map-setup-details">
             <summary><span><b>Map settings</b><small id="scene-bundle-status">No scene bundle selected</small></span><em>⌄</em></summary>
@@ -190,6 +196,7 @@
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="app-core.js"></script>
+  <script src="app-layouts.js"></script>
   <script src="app-library.js"></script>
   <script src="app-inspector.js"></script>
   <script src="app-map.js"></script>

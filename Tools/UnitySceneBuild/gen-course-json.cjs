@@ -3,19 +3,25 @@
 //
 //   node Tools/UnitySceneBuild/gen-course-json.cjs <courseDocument.json> --base-course <id> [options]
 //
-// Options:
+// Options (--split-layouts restores the one-record-per-layout emission):
+//
 //   --out <dir>            output directory (default: <repo>/_sandbox/studio-courses)
 //   --id <slug>            base course id; default: slug of the document name
 //   --scene-id <name>      the builder's scene id; default: slug of the document name
 //                          (scenePath defaults to Assets/Scenes/<scene-id>.unity)
 //   --bundle-folder <id>   the shared map folder; default: <id>-map (Maps/<folder>/scene.bundle)
 //   --layout <id|name>     emit only this Studio layout (repeatable); default: every layout
+//   --split-layouts         emit one course record per layout (<id>-<layout>.json) instead of the
+//                           default single course whose `layouts` array carries the variants
 //   --description <text>   course description; default names the Studio document
 //   --provenance <json>    extra provenance object merged into provenance.json
 //
-// Every Studio layout becomes one course record over the shared map folder (the plan's settled
-// multi-layout design): <id>.json for a single-layout course, <id>-<layout>.json per layout when
-// the document carries several. Positions stay document-direct (x = item.x ft, z = item.y ft,
+// A multi-layout document becomes ONE course record with a `layouts` array (the loader's proper
+// multi-layout support): the active layout is the base `holes` and the default variant, and every
+// other layout overrides the holes whose tee or pin it moves - holes it does not override play the
+// base (typically white) tees, which is how Dellwood's red and blue layouts fill their remaining
+// holes. `--split-layouts` keeps the older one-record-per-layout emission for compatibility.
+// Positions stay document-direct (x = item.x ft, z = item.y ft,
 // y = the document's own bilinear terrain height): the loader mirrors x about mapWorldBounds at
 // placement, exactly like the in-game-verified Thunder Hollow record. lengthMeters is the tee to
 // basket playing distance along the hole's dogleg turns. par comes from the document when it
@@ -143,62 +149,81 @@ const holes = (holesNumbered ? [...docHoles].sort((a, b) => a.number - b.number)
     .map((h, index) => (Number.isFinite(h.number) ? h : { ...h, number: index + 1 }));
 
 const round2 = (v) => Math.round(v * 100) / 100;
-function buildCourse(layout) {
-    const multi = selected.length > 1;
-    const layoutSlug = slug(layout.name || layout.id);
-    const id = multi ? `${baseId}-${layoutSlug}` : baseId;
-    if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(id)) { console.error(`layout '${layout.name}' derives an unsafe course id '${id}'`); process.exit(1); }
-    const name = (multi ? `${doc.name || baseId} (${layout.name || layout.id})` : (doc.name || baseId)).slice(0, 64);
 
+// The tee/basket pairing and playing distance one layout gives a hole, or null when the document
+// carries no tee (or no pin basket) for it - the merged course then leaves that hole on its base
+// (white) hole instead of dropping it.
+function layoutPairing(layout, hole) {
     const teeItems = (doc.items || []).filter((i) => i.type === 'tee' && (!layout.tee || !i.level || i.level === layout.tee));
     const basketItems = (doc.items || []).filter((i) => i.type === 'basket' && (!layout.pin || !i.position || i.position === layout.pin));
+    const tee = teeItems.find((i) => i.holeId === hole.id);
+    const basket = basketItems.find((i) => i.holeId === hole.id);
+    if (!tee || !basket) return null;
+    // Playing distance along the hole's own line: tee, dogleg turns, basket.
+    const line = [tee, ...(Array.isArray(hole.doglegs) ? hole.doglegs : []), basket];
+    let playingM = 0;
+    for (let i = 0; i + 1 < line.length; i++) {
+        playingM += Math.hypot(line[i + 1].x - line[i].x, line[i + 1].y - line[i].y) * FT;
+    }
+    const par = Number.isFinite(hole.par) && hole.par >= 1 && hole.par <= 8 ? Math.round(hole.par) : 3;
+    return {
+        par,
+        lengthMeters: Math.min(Math.max(Math.round(playingM), 1), 2000),
+        mapTeePosition: { x: round2(tee.x * FT), y: round2(heightAt(tee.x, tee.y)), z: round2(tee.y * FT) },
+        mapBasketPosition: { x: round2(basket.x * FT), y: round2(heightAt(basket.x, basket.y)), z: round2(basket.y * FT) },
+    };
+}
 
+function baseHoleFields() {
+    return {
+        shotLimit: 0,
+        pinVariant: 'Default',
+        teeVariant: 'Default',
+        teeYawDegrees: 0,
+        basketYawDegrees: 0,
+        teeEnabled: false,
+        cardEnabled: false,
+        basketEnabled: true,
+        obZones: [],
+    };
+}
+
+function buildCourseHoles(layout) {
     const courseHoles = [];
     for (const hole of holes) {
-        const tee = teeItems.find((i) => i.holeId === hole.id);
-        const basket = basketItems.find((i) => i.holeId === hole.id);
-        if (!tee || !basket) {
+        const pairing = layoutPairing(layout, hole);
+        if (!pairing) {
             console.warn(`layout ${layout.name || layout.id}: hole ${hole.number} has no ${layout.tee}/${layout.pin} tee/basket pair; skipped`);
             continue;
         }
-        // Playing distance along the hole's own line: tee, dogleg turns, basket.
-        const line = [tee, ...(Array.isArray(hole.doglegs) ? hole.doglegs : []), basket];
-        let playingM = 0;
-        for (let i = 0; i + 1 < line.length; i++) {
-            playingM += Math.hypot(line[i + 1].x - line[i].x, line[i + 1].y - line[i].y) * FT;
-        }
-        const par = Number.isFinite(hole.par) && hole.par >= 1 && hole.par <= 8 ? Math.round(hole.par) : 3;
-        courseHoles.push({
-            par,
-            lengthMeters: Math.min(Math.max(Math.round(playingM), 1), 2000),
-            shotLimit: 0,
-            pinVariant: 'Default',
-            teeVariant: 'Default',
-            teeYawDegrees: 0,
-            basketYawDegrees: 0,
-            teeEnabled: false,
-            cardEnabled: false,
-            basketEnabled: true,
-            obZones: [],
-            mapTeePosition: { x: round2(tee.x * FT), y: round2(heightAt(tee.x, tee.y)), z: round2(tee.y * FT) },
-            mapBasketPosition: { x: round2(basket.x * FT), y: round2(heightAt(basket.x, basket.y)), z: round2(basket.y * FT) },
-        });
+        courseHoles.push(Object.assign({ par: pairing.par, lengthMeters: pairing.lengthMeters }, baseHoleFields(), {
+            mapTeePosition: pairing.mapTeePosition,
+            mapBasketPosition: pairing.mapBasketPosition,
+        }));
     }
     if (courseHoles.length < 1 || courseHoles.length > 18) {
         console.error(`layout ${layout.name || layout.id}: ${courseHoles.length} paired holes; a course needs 1-18`);
         process.exit(1);
     }
+    return courseHoles;
+}
 
+const layoutEntryId = (layout) => {
+    const id = slug(layout.name || layout.id);
+    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(id)) { console.error(`layout '${layout.name}' derives an unsafe layout id '${id}'`); process.exit(1); }
+    return id;
+};
+
+function courseShell(id, name, description) {
     return {
         schemaVersion: 2,
         id,
         name,
         baseCourse,
         baseLayout: '',
-        description: (argValue('--description')
-            || `Generated from GlideLine Studio document '${doc.name || doc.id}' v${doc.version}, layout ${layout.name || layout.id} (tee ${layout.tee}, pin ${layout.pin}).`).slice(0, 500),
+        description: description.slice(0, 500),
         courseCardImage: '',
-        holes: courseHoles,
+        holes: [],
         mapScene: { scenePath, bundlePath, dependencyBundlePaths: [] },
         mapWorldBounds,
         mapLighting: {
@@ -210,16 +235,107 @@ function buildCourse(layout) {
     };
 }
 
+function buildSingleLayoutCourse(layout) {
+    const id = selected.length > 1 ? `${baseId}-${slug(layout.name || layout.id)}` : baseId;
+    if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(id)) { console.error(`layout '${layout.name}' derives an unsafe course id '${id}'`); process.exit(1); }
+    const name = (selected.length > 1 ? `${doc.name || baseId} (${layout.name || layout.id})` : (doc.name || baseId)).slice(0, 64);
+    const course = courseShell(id, name, argValue('--description')
+        || `Generated from GlideLine Studio document '${doc.name || doc.id}' v${doc.version}, layout ${layout.name || layout.id} (tee ${layout.tee}, pin ${layout.pin}).`);
+    course.holes = buildCourseHoles(layout);
+    return course;
+}
+
+// One course, several selectable layouts: the active layout's holes are the base (and the default
+// variant), each other layout overrides the holes it moves, and holes it does not override - no
+// tee of its colour - keep the base (white) tee.
+function buildMergedCourse() {
+    const active = selected.find((l) => l.id === doc.activeLayout) || selected[0];
+    const baseHoles = [];
+    const baseIndexByHoleId = new Map();
+    holes.forEach((hole) => {
+        const pairing = layoutPairing(active, hole);
+        if (!pairing) {
+            console.warn(`layout ${active.name || active.id}: hole ${hole.number} has no ${active.tee}/${active.pin} tee/basket pair; skipped`);
+            return;
+        }
+        baseIndexByHoleId.set(hole.id, baseHoles.length);
+        baseHoles.push(Object.assign({ par: pairing.par, lengthMeters: pairing.lengthMeters }, baseHoleFields(), {
+            mapTeePosition: pairing.mapTeePosition,
+            mapBasketPosition: pairing.mapBasketPosition,
+        }));
+    });
+    if (baseHoles.length < 1 || baseHoles.length > 18) {
+        console.error(`layout ${active.name || active.id}: ${baseHoles.length} paired holes; a course needs 1-18`);
+        process.exit(1);
+    }
+    const course = courseShell(baseId, (doc.name || baseId).slice(0, 64), argValue('--description')
+        || `Generated from GlideLine Studio document '${doc.name || doc.id}' v${doc.version}; layouts ${selected.map((l) => `${l.name || l.id} (tee ${l.tee}, pin ${l.pin})`).join(', ')}; holes without a layout tee play the ${active.name || active.id} (default) tees.`);
+    course.holes = baseHoles;
+    const layoutEntries = [];
+    for (const layout of selected) {
+        const isBase = layout === active;
+        const entry = { id: layoutEntryId(layout), name: layout.name || layout.id };
+        if (isBase) {
+            entry.default = true;
+            layoutEntries.push(entry);
+            continue;
+        }
+        const overrides = [];
+        for (const hole of holes) {
+            const baseIndex = baseIndexByHoleId.get(hole.id);
+            if (baseIndex === undefined) continue;
+            const pairing = layoutPairing(layout, hole);
+            if (!pairing) continue; // no tee of this colour: the hole keeps its base (white) tee
+            const base = baseHoles[baseIndex];
+            const override = { hole: baseIndex + 1, lengthMeters: pairing.lengthMeters, mapTeePosition: pairing.mapTeePosition };
+            const sameBasket = Math.abs(pairing.mapBasketPosition.x - base.mapBasketPosition.x) < 0.005
+                && Math.abs(pairing.mapBasketPosition.y - base.mapBasketPosition.y) < 0.005
+                && Math.abs(pairing.mapBasketPosition.z - base.mapBasketPosition.z) < 0.005;
+            if (!sameBasket) override.mapBasketPosition = pairing.mapBasketPosition;
+            overrides.push(override);
+        }
+        if (!overrides.length) {
+            console.warn(`layout ${layout.name || layout.id}: no hole pairs with a ${layout.tee}/${layout.pin} tee/basket; not emitted as a layout`);
+            continue;
+        }
+        entry.holes = overrides;
+        layoutEntries.push(entry);
+    }
+    if (layoutEntries.length < 2) { console.error('the merged course needs at least two layouts; use --split-layouts or --layout'); process.exit(1); }
+    course.layouts = layoutEntries;
+    return { course, baseLayout: active };
+}
+
 const outDir = path.resolve(argValue('--out') || path.join(repo, '_sandbox/studio-courses'));
 fs.mkdirSync(outDir, { recursive: true });
 
 const emitted = [];
-for (const layout of selected) {
-    const course = buildCourse(layout);
+const split = argv.includes('--split-layouts');
+if (!split && selected.length > 1) {
+    const { course, baseLayout } = buildMergedCourse();
     const file = path.join(outDir, `${course.id}.json`);
     fs.writeFileSync(file, JSON.stringify(course, null, 2) + '\n');
-    emitted.push({ courseId: course.id, name: course.name, layoutId: layout.id, file: path.basename(file), holes: course.holes.length });
-    console.log(`${course.id}.json: ${course.holes.length} holes, layout ${layout.name || layout.id} (tee ${layout.tee}, pin ${layout.pin})`);
+    emitted.push({
+        courseId: course.id, name: course.name, file: path.basename(file), holes: course.holes.length,
+        baseLayoutId: baseLayout.id,
+        layouts: course.layouts.map((entry) => {
+            const layout = selected.find((l) => layoutEntryId(l) === entry.id);
+            const paired = layout === (selected.find((l) => l.id === doc.activeLayout) || selected[0])
+                ? course.holes.length
+                : (entry.holes || []).length;
+            return { id: entry.id, name: entry.name, tee: layout.tee, pin: layout.pin, default: entry.default === true, holes: paired, overrides: (entry.holes || []).length };
+        }),
+    });
+    console.log(`${course.id}.json: ${course.holes.length} holes, ${course.layouts.length} layouts (${course.layouts.map((l) => `${l.name}${l.default ? ' (default)' : ''}`).join(', ')})`);
+}
+else {
+    for (const layout of selected) {
+        const course = buildSingleLayoutCourse(layout);
+        const file = path.join(outDir, `${course.id}.json`);
+        fs.writeFileSync(file, JSON.stringify(course, null, 2) + '\n');
+        emitted.push({ courseId: course.id, name: course.name, layoutId: layout.id, file: path.basename(file), holes: course.holes.length });
+        console.log(`${course.id}.json: ${course.holes.length} holes, layout ${layout.name || layout.id} (tee ${layout.tee}, pin ${layout.pin})`);
+    }
 }
 
 const provenance = Object.assign({

@@ -23,6 +23,36 @@ function exportDocument() {
   });
   if (draft.mapPreviewDataUrl && draft.mapPreviewImage) images.push({ name: draft.mapPreviewImage, dataUrl: draft.mapPreviewDataUrl });
   state.holeIndex = Math.min(state.holeIndex, draft.holes.length - 1);
+  // Course layouts: one course, several selectable tee variants. Only the fields a layout actually
+  // overrides are emitted; holes it does not override play the base (white) holes in game.
+  const layoutEntries = (Array.isArray(draft.layouts) ? draft.layouts : []).filter(function (entry) { return entry && entry.id; }).map(function (entry) {
+    const out = { id: entry.id, name: entry.name || entry.id };
+    if (entry.default) out.default = true;
+    const overrides = (Array.isArray(entry.holes) ? entry.holes : []).filter(function (override) {
+      return override && Number.isFinite(Number(override.hole)) && Number(override.hole) >= 1 && Number(override.hole) <= holes.length;
+    }).map(function (override) {
+      const clean = { hole: Math.round(Number(override.hole)) };
+      ["par", "lengthMeters", "teeYawDegrees", "basketYawDegrees"].forEach(function (key) { if (Number.isFinite(Number(override[key]))) clean[key] = Number(override[key]); });
+      ["teeOffset", "basketOffset"].forEach(function (key) {
+        const offset = override[key];
+        if (!offset) return;
+        const axes = {};
+        let any = false;
+        ["right", "up", "forward"].forEach(function (axis) { if (Number.isFinite(Number(offset[axis]))) { axes[axis] = Number(offset[axis]); any = true; } });
+        if (any) clean[key] = axes;
+      });
+      ["mapTeePosition", "mapBasketPosition"].forEach(function (key) {
+        const position = override[key];
+        if (position && [position.x, position.y, position.z].every(Number.isFinite)) clean[key] = { x: Number(position.x), y: Number(position.y), z: Number(position.z) };
+      });
+      return clean;
+    });
+    if (!entry.default && !overrides.length)
+      throw new Error("The '" + (entry.name || entry.id) + "' layout overrides no holes; move a tee while editing it, or delete the layout.");
+    if (overrides.length) out.holes = overrides;
+    return out;
+  });
+  if (layoutEntries.filter(function (entry) { return entry.default; }).length > 1) throw new Error("At most one layout may be marked default.");
   const documentData = {
     schemaVersion: 2, id: cleanId, name: draft.name || "Custom Course", baseCourse: draft.baseCourse,
     baseLayout: draft.baseLayout || "", description: draft.description || "",
@@ -31,6 +61,7 @@ function exportDocument() {
     mapLighting: draft.mapLighting || defaultMapLighting(),
     layoutGroundColliderExclusions: draft.layoutGroundColliderExclusions || []
   };
+  if (layoutEntries.length) documentData.layouts = layoutEntries;
   if (imported && draft.mapPreviewWorldBounds) documentData.mapPreviewWorldBounds = draft.mapPreviewWorldBounds;
   if (imported && draft._legacyObPreviewBounds) documentData.obPreviewRepairBounds = draft._legacyObPreviewBounds;
   if (imported) documentData.mapScene = {

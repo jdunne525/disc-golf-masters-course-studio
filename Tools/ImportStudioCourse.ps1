@@ -147,11 +147,15 @@ $stage = 6
 $dataDir = Join-Path $assetsDir 'Data'
 foreach ($entry in @($provenance.files)) {
     $courseFile = Join-Path $OutputDir $entry.file
-    # The layout each record was generated from decides its tee/pin pairing (Dellwood's Blue
-    # layout places one pad, White eighteen); the validator checks exactly that set.
-    $holesCheck = & node (Join-Path $PSScriptRoot 'VerifyGlideLineHoles.cjs') $docFull $courseFile (Join-Path $dataDir 'trees.json') --layout $entry.layoutId
+    # A merged multi-layout course carries a `layouts` array over its base (active-layout) holes;
+    # the validator checks the base and every variant. A --split-layouts record is checked for the
+    # one layout it was generated from (Dellwood's Blue layout places one pad, White eighteen).
+    $verifyArgs = @((Join-Path $PSScriptRoot 'VerifyGlideLineHoles.cjs'), $docFull, $courseFile, (Join-Path $dataDir 'trees.json'))
+    if (-not $entry.baseLayoutId) { $verifyArgs += @('--layout', $entry.layoutId) }
+    $holesCheck = & node @verifyArgs
     if ($LASTEXITCODE -ne 0) { throw "Hole validation failed for $($entry.courseId): `n$holesCheck" }
-    Report 'verify' 'ok' "$($entry.courseId) (layout $($entry.layoutId)) holes match the document"
+    $layoutNote = if ($entry.baseLayoutId) { "layouts $(@($entry.layouts).Count)" } else { "layout $($entry.layoutId)" }
+    Report 'verify' 'ok' "$($entry.courseId) ($layoutNote) holes match the document"
     if ($bundlePath) {
         $treeDump = Join-Path $UnityProject 'build\tree-dump.json'
         $worldCheck = & node (Join-Path $PSScriptRoot 'VerifyWorldMapping.cjs') $docFull (Join-Path $dataDir 'trees.json') (Join-Path $dataDir 'holes.json') (Join-Path $dataDir 'scenery.json') $courseFile 'x'

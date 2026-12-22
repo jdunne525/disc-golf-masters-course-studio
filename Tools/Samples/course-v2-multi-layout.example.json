@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 2,
+  "id": "multi-layout-example",
+  "name": "Multi Layout Example",
+  "baseCourse": "CanonPark",
+  "description": "One course, three selectable layouts. The base holes are the white tees and the layout marked default opens the course; the red and blue layouts replace only the holes whose tee they move (mapTeePosition, and lengthMeters when the playing distance changes), and every other hole falls back to the base white-tee hole. Holes the game shows in the layout picker are the entries in order, default first. Personal bests are recorded per layout, so each tee plays its own record. Automatic placement (autoLayout) cannot be combined with layouts.",
+  "mapScene": {
+    "scenePath": "Assets/Scenes/ExampleIsland.unity",
+    "bundlePath": "Maps/example-island/scene.bundle"
+  },
+  "mapWorldBounds": {
+    "minX": -150,
+    "maxX": 150,
+    "minZ": -150,
+    "maxZ": 150,
+    "groundY": 0
+  },
+  "layouts": [
+    {
+      "id": "red",
+      "name": "Red",
+      "holes": [
+        {
+          "hole": 1,
+          "lengthMeters": 84,
+          "mapTeePosition": { "x": -120, "y": 0.4, "z": -118 }
+        },
+        {
+          "hole": 2,
+          "lengthMeters": 141,
+          "mapTeePosition": { "x": -118, "y": 0.4, "z": 42 }
+        }
+      ]
+    },
+    {
+      "id": "white",
+      "name": "White",
+      "default": true
+    },
+    {
+      "id": "blue",
+      "name": "Blue",
+      "holes": [
+        {
+          "hole": 1,
+          "lengthMeters": 132,
+          "mapTeePosition": { "x": -134, "y": 0.4, "z": -126 }
+        },
+        {
+          "hole": 2,
+          "lengthMeters": 214,
+          "mapTeePosition": { "x": -132, "y": 0.4, "z": 30 }
+        },
+        {
+          "hole": 3,
+          "lengthMeters": 276,
+          "mapTeePosition": { "x": -96, "y": 0.4, "z": 96 }
+        }
+      ]
+    }
+  ],
+  "holes": [
+    {
+      "par": 4,
+      "lengthMeters": 120,
+      "mapTeePosition": { "x": -110, "y": 0.4, "z": -110 },
+      "mapBasketPosition": { "x": 10, "y": 0.4, "z": 20 }
+    },
+    {
+      "par": 4,
+      "lengthMeters": 180,
+      "mapTeePosition": { "x": -110, "y": 0.4, "z": 50 },
+      "mapBasketPosition": { "x": 60, "y": 0.4, "z": 110 }
+    },
+    {
+      "par": 5,
+      "lengthMeters": 260,
+      "mapTeePosition": { "x": -80, "y": 0.4, "z": 110 },
+      "mapBasketPosition": { "x": 120, "y": 0.4, "z": -40 }
+    }
+  ]
+}

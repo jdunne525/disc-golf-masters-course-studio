@@ -23,7 +23,9 @@ const state = {
   selectedMarker: "tee", calibrating: "", drawingOb: false, pendingObPoints: [],
   selectedZone: -1, spaceDown: false, toastTimer: 0, mapWidth: 400, cardTheme: "moss",
   sceneBundleFile: null, dependencyFiles: [], installedMaps: [], installedMapsLoaded: false,
-  installedMapsLoading: false, installedMapsError: "", installedMapFilter: "all", createdMapLayoutIds: new Set()
+  installedMapsLoading: false, installedMapsError: "", installedMapFilter: "all", createdMapLayoutIds: new Set(),
+  // Index into draft.layouts of the variant the map and inspector edit (-1 edits the base holes).
+  editingLayoutIndex: -1
 };
 const canvas = byId("course-map");
 const ctx = canvas.getContext("2d");
@@ -94,7 +96,7 @@ function makeCourse(courseId, layoutId) {
   state.draft = {
     schemaVersion: 2, id: slug(base.id + "-custom"), name: "New " + base.name + " Course",
     baseCourse: base.id, baseLayout: layout ? layout.id : "",
-    description: "A custom offline course on " + base.name + ".", courseCardImage: "", holes: [],
+    description: "A custom offline course on " + base.name + ".", courseCardImage: "", holes: [], layouts: [],
     sourceMode: "original", mapScene: null, mapPreviewImage: "", mapPreviewDataUrl: "",
     layoutGroundColliderExclusions: [],
     mapWorldBounds: { minX: -100, maxX: 100, minZ: -100, maxZ: 100, groundY: 0 },
@@ -102,6 +104,7 @@ function makeCourse(courseId, layoutId) {
     editorMapWidthMeters: Math.max(200, Math.min(1200, Math.round(length * 0.34))),
     cardSubtitle: "CUSTOM OFFLINE LAYOUT", cardTheme: "moss"
   };
+  state.editingLayoutIndex = -1;
   for (let i = 0; i < count; i++) state.draft.holes.push(defaultHole(layout && layout.holes ? layout.holes[i] : null, i, count, base.id));
   state.holeIndex = 0; state.inspector = "hole"; state.cardTheme = "moss";
   state.mapWidth = state.draft.editorMapWidthMeters; openEditor();
@@ -151,6 +154,7 @@ function normalizeCourse(value) {
     schemaVersion: 2, id: source.id || slug(base.id + "-custom"), name: source.name || "Untitled Course",
     baseCourse: base.id, baseLayout: source.baseLayout || (layout ? layout.id : ""),
     description: source.description || "", courseCardImage: source.courseCardImage || "", holes: holes,
+    layouts: normalizeCourseLayouts(source.layouts),
     sourceMode: source.mapScene || source.sourceMode === "imported" ? "imported" : "original",
     mapScene: source.mapScene || source.sourceMode === "imported" ? Object.assign({ scenePath: "", bundlePath: "", dependencyBundlePaths: [] }, source.mapScene || {}) : null,
     mapPreviewImage: source.mapPreviewImage || "", mapPreviewDataUrl: source.mapPreviewDataUrl || "",
@@ -177,6 +181,90 @@ function adoptGeneratedPreviewBounds(verifiedDataUrl) {
 function slug(value) {
   return String(value || "").toLowerCase().trim().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "custom-course";
 }
+
+// ---- Course layouts: one course, several selectable tee variants ----
+// A layout replaces per-hole fields of the base holes; holes it does not override play the base
+// (typically white) hole. This mirrors the loader's `layouts` array exactly.
+function normalizeCourseLayouts(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = {};
+  const out = [];
+  list.slice(0, 12).forEach(function (entry) {
+    if (!entry || typeof entry !== "object") return;
+    const id = slug(entry.id || entry.name || "").slice(0, 32);
+    if (!id || seen[id]) return;
+    seen[id] = true;
+    const holes = (Array.isArray(entry.holes) ? entry.holes : []).filter(function (item) {
+      return item && Number.isFinite(Number(item.hole)) && Number(item.hole) >= 1;
+    }).map(function (item) {
+      const override = { hole: Math.round(Number(item.hole)) };
+      const copyNumber = function (key) { if (Number.isFinite(Number(item[key]))) override[key] = Number(item[key]); };
+      copyNumber("par"); copyNumber("lengthMeters"); copyNumber("teeYawDegrees"); copyNumber("basketYawDegrees");
+      const copyOffset = function (key) {
+        const offset = item[key];
+        if (!offset || typeof offset !== "object") return;
+        const clean = {};
+        ["right", "up", "forward"].forEach(function (axis) { if (Number.isFinite(Number(offset[axis]))) clean[axis] = Number(offset[axis]); });
+        if (Object.keys(clean).length) override[key] = clean;
+      };
+      copyOffset("teeOffset"); copyOffset("basketOffset");
+      const copyPosition = function (key) {
+        const position = item[key];
+        if (!position || typeof position !== "object") return;
+        if (![position.x, position.y, position.z].every(Number.isFinite)) return;
+        override[key] = { x: Number(position.x), y: Number(position.y), z: Number(position.z) };
+      };
+      copyPosition("mapTeePosition"); copyPosition("mapBasketPosition");
+      return override;
+    });
+    out.push({ id: id, name: String(entry.name || id).slice(0, 64), default: entry.default === true, holes: holes });
+  });
+  return out;
+}
+function editingLayout() {
+  const list = state.draft && state.draft.layouts;
+  if (!Array.isArray(list) || state.editingLayoutIndex < 0 || state.editingLayoutIndex >= list.length) return null;
+  return list[state.editingLayoutIndex];
+}
+function layoutOverrideFor(holeNumber) {
+  const layout = editingLayout();
+  if (!layout || !Array.isArray(layout.holes)) return null;
+  return layout.holes.find(function (item) { return item.hole === holeNumber; }) || null;
+}
+function ensureLayoutOverride(holeNumber) {
+  const layout = editingLayout();
+  if (!layout) return null;
+  if (!Array.isArray(layout.holes)) layout.holes = [];
+  let override = layoutOverrideFor(holeNumber);
+  if (!override) { override = { hole: holeNumber }; layout.holes.push(override); }
+  return override;
+}
+function clearLayoutOverride(holeNumber) {
+  const layout = editingLayout();
+  if (!layout || !Array.isArray(layout.holes)) return false;
+  const index = layout.holes.findIndex(function (item) { return item.hole === holeNumber; });
+  if (index < 0) return false;
+  layout.holes.splice(index, 1);
+  return true;
+}
+// The hole as the edited layout plays it: base fields with the layout's overrides merged in.
+function displayHoleAt(index) {
+  const hole = state.draft && state.draft.holes[index];
+  if (!hole) return null;
+  const override = state.draft.layouts && state.editingLayoutIndex >= 0 ? findLayoutOverride(state.draft.layouts[state.editingLayoutIndex], index + 1) : null;
+  if (!override) return hole;
+  const view = Object.assign({}, hole);
+  ["par", "lengthMeters", "teeYawDegrees", "basketYawDegrees"].forEach(function (key) { if (Number.isFinite(override[key])) view[key] = override[key]; });
+  if (override.teeOffset) view.teeOffset = Object.assign({}, hole.teeOffset, override.teeOffset);
+  if (override.basketOffset) view.basketOffset = Object.assign({}, hole.basketOffset, override.basketOffset);
+  if (override.mapTeePosition) view.mapTeePosition = Object.assign({}, override.mapTeePosition);
+  if (override.mapBasketPosition) view.mapBasketPosition = Object.assign({}, override.mapBasketPosition);
+  return view;
+}
+function findLayoutOverride(layout, holeNumber) {
+  return layout && Array.isArray(layout.holes) ? layout.holes.find(function (item) { return item.hole === holeNumber; }) || null : null;
+}
+function displayHole() { return displayHoleAt(state.holeIndex); }
 function saveState() {
   if (!state.draft) return;
   state.draft.editorMapWidthMeters = state.mapWidth; state.draft.cardTheme = state.cardTheme;
@@ -191,6 +279,7 @@ function restoreState() {
     const saved = localStorage.getItem("dgm-course-studio-draft");
     if (!saved) return;
     state.draft = normalizeCourse(JSON.parse(saved));
+    state.editingLayoutIndex = -1;
     state.mapWidth = state.draft.editorMapWidthMeters; state.cardTheme = state.draft.cardTheme;
     state.holeIndex = 0; openEditor();
   } catch (error) { localStorage.removeItem("dgm-course-studio-draft"); }

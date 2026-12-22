@@ -199,9 +199,12 @@ validators pass), so the second-course path is the same code path, not a fork.
 -BaseCourse <game course> [-CourseId <id>]` runs the document probe, the Studio asset store
 (see `Tools/VendorStudioAssets.ps1`), the asset import and data regeneration, the optional Studio
 tree export, the Unity scene build, `Tools/UnitySceneBuild/gen-course-json.cjs` (one loader-format
-record per Studio layout, with provenance) and both validators, reporting each stage. When the tree
+record per document; a multi-layout document merges into a single course whose `layouts` array
+carries the variants - see `docs/COURSE_FORMAT.md#course-layouts` - with provenance) and both
+validators, reporting each stage. When the tree
 harness or Unity is missing it prints the hand-off command instead of failing silently. Creators set
 up the layer once with `Tools/Setup-CourseStudioCreator.ps1 -PluginRoot <plugin folder>`.
+`--split-layouts` keeps the older one-record-per-layout emission.
 
 The course JSON is **generated, not hand-assembled**: `gen-course-json.cjs` writes
 `schemaVersion 2` records with document-direct positions, terrain-sampled heights, dogleg playing
@@ -228,6 +231,9 @@ your custom courses and maps live"). The installed layout is:
 - `holes[]` — per hole: `par`, `lengthMeters`, `pinVariant`, `teeVariant`, `teeYawDegrees`,
   `basketYawDegrees`, `teeEnabled`, `cardEnabled`, `basketEnabled`, `shotLimit`, `obZones`,
   `mapTeePosition`, `mapBasketPosition`.
+- `layouts[]` — optional; a multi-layout document merges into one course whose variants override
+  per-hole fields over the base (active-layout) holes. Holes a variant does not override play the
+  base (white) tee. See `docs/COURSE_FORMAT.md#course-layouts`.
 - `mapScene` — `{ scenePath, bundlePath, dependencyBundlePaths }`.
 - `mapWorldBounds` — `{ minX, maxX, minZ, maxZ, groundY }`.
 - `mapLighting` — rendering/physics flags; the generator writes `experimentalFoliageInteractions: true`
@@ -237,8 +243,10 @@ The record's runtime `CourseLayout` is cloned from a base course layout matched 
 `baseLayout` (`Services/CourseRegistry.cs`), so `baseCourse` must name a real game course
 (`MinokaSprings`, `CanonPark`, …) for the layout — and therefore the autostart swap — to resolve.
 
-**Multi-layout map files.** One map-file package can carry every Studio layout as separate course
-records over one shared map folder (`New-CourseModPackage.ps1 -AdditionalCoursePaths`, manifest
+**Multi-layout map files.** A multi-layout Studio document now generates **one** course record
+whose `layouts` array carries the variants (the loader plays them as one course with a layout
+list); `--split-layouts` still emits the older separate course records over one shared map folder
+(`New-CourseModPackage.ps1 -AdditionalCoursePaths`, manifest
 `mapFileFormat 1` with `sourceStudioDocument`/`assetStoreVersion` provenance). Players install it
 either with `Install-CourseModPackage.ps1` or through the Course Editor GUI: the **Install map
 file…** button posts the ZIP to `/api/install-package`, which validates manifest, format version,
@@ -322,7 +330,7 @@ Closed by the any-course-import work (`plans/glideline-any-course-import.md`):
 | **Sun comes from the document** | `course-build.json` carries the document's `style.sunAngle`/`sunHeight` (Thunder 250/80, Dellwood 315/38); the builder reads it. |
 | **`par` mostly missing** | `gen-course-json.cjs` takes the document's `par` when present (1–8), else 3, and computes `lengthMeters` along the dogleg line. |
 | **No `mapLighting` block** | The generator writes the proven `mapLighting` block (`experimentalFoliageInteractions: true` and the render flags). |
-| **Multi-layout courses** | One map file carries every Studio layout as separate course records over one shared map folder (`mapFileFormat 1`); `VerifyGlideLineHoles.cjs --layout` validates each record against exactly the holes its layout pairs. Dellwood: White 18 holes, Red 6, Blue 1 — the document only places those pads. |
+| **Multi-layout courses** | A multi-layout document generates **one** course record whose `layouts` array carries the variants over the base (active-layout) holes; holes a variant does not override play the base (white) tee. Dellwood merged that way: White 18 base holes, Red 6 overrides, Blue 1. `VerifyGlideLineHoles.cjs` validates the base and every variant (or one with `--layout`); `--split-layouts` still emits the older separate records (`mapFileFormat 1`). |
 | **Rough grass streaked green lines across the sky** | Dellwood's single merged rough-grass renderer (7,690 tufts, 92,280 verts) streaked thin green lines across the sky in game on 2026-12-19 while every smaller tuft renderer stayed clean; the renderer was disabled in `.144` pending a cause. Fixed 2026-12-21: the game's own grass handling was checked first and is not usable on imported maps (the game grows grass as Terrain detail prototypes — `Dgm.FoliageSpawner`/`Dgm.GrassDetailField`/`Dgm.GrassDetailSystem` all key off a `UnityEngine.Terrain` — and the imported ground is a mesh with no Terrain, whose detail prototypes this build's interop cannot write), so the fix stays in the builder: merged tuft meshes pin 32-bit indices (the same 16-bit-wrap fix as the ground mesh, `.147`), and rough grass is chunked into ≤3,800-tuft renderers (≤45,600 verts, inside the range the fairway grass already proves clean) each with its own material asset so static batching cannot re-merge them into the oversized batch the shared tuft material once made. Rebuilt and verified in game: the loader census gained exactly the three chunk renderers (LeafCutout 8,554 → 8,557), tufts render, and no sky lines across the checked views. |
 
 Still open (fidelity, awaiting in-game acceptance to prioritise):
@@ -332,7 +340,7 @@ Still open (fidelity, awaiting in-game acceptance to prioritise):
 | **Per-hole fairway shaping unused** | Both documents carry `fairwayShape`, `fairwayShift` and `fairwayStations` (Studio's shaped fairway profile); the builder only uses the simple widened-corridor definition. Thunder Hollow's shape is ≈ `[1,1,1,1,1]`, which is why the verified baseline never needed it; Dellwood's holes vary 1.6–2.6× and would read blockier than in Studio. The plan says check Studio's own 3D fairway geometry before implementing. | `gen-unity-data.cjs` + builder |
 | **Per-tree `leaf`/`variant` unused** | 43 of Dellwood's 160 tree items carry per-item leaf colours/variants; the export harness derives bark/leaf from Studio's proto materials. | `Tools/ExportStudioTrees` + builder |
 | **1 400+ LiDAR trees not placed** | The document's `lidar.trees` holds 1 585 survey trees; only the 160 placed `items` become map trees. Whether Studio itself draws all of them in 3D needs checking before calling the sparse forest a fidelity loss. | investigation, then generator |
-| **Multi-layout tee furniture** | The scene carries one layout's tee furniture (the data folder's active layout); the Blue/Red records show the White pads until the builder emits per-layout furniture into the bundle. The plan's fallback (one map folder per layout) is the escape if multi-scene bundles prove flaky. | builder |
+| **Multi-layout tee furniture** | The scene carries one layout's tee furniture (the data folder's active layout); the merged course's Red/Blue layouts show the White pads until the builder emits per-layout furniture into the bundle. The plan's fallback (one map folder per layout) is the escape if multi-scene bundles prove flaky. | builder |
 
 ### Bottom line for a second course
 

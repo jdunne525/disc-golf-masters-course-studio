@@ -68,6 +68,39 @@ try {
     Assert-ValidationFails 'autoLayout cannot be combined with explicit map tee or basket positions'
     $valid = Write-ValidFixture
 
+    # Course layouts: a valid variant set passes; the loader's rejection reasons fail the package.
+    $valid.holes[0].mapTeePosition = @{ x = 1; y = 2; z = 3 }
+    $valid.holes[0].mapBasketPosition = @{ x = 4; y = 2; z = 7 }
+    $valid.layouts = @(
+        [ordered]@{ id = 'white'; name = 'White'; default = $true },
+        [ordered]@{ id = 'red'; name = 'Red'; holes = @([ordered]@{ hole = 1; lengthMeters = 45; mapTeePosition = @{ x = 0.5; y = 2; z = 1 } }) }
+    )
+    [IO.File]::WriteAllText($coursePath, ($valid | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
+    & $validator -CoursePath $coursePath -PluginDirectory $pluginRoot | Out-Null
+
+    $valid.layouts[1].id = 'RED'
+    [IO.File]::WriteAllText($coursePath, ($valid | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
+    Assert-ValidationFails 'lowercase slug'
+    $valid.layouts[1].id = 'white'
+    [IO.File]::WriteAllText($coursePath, ($valid | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
+    Assert-ValidationFails 'Duplicate course layout id'
+    $valid.layouts[1].id = 'red'
+    $valid.layouts[1].holes = @()
+    [IO.File]::WriteAllText($coursePath, ($valid | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
+    Assert-ValidationFails 'must override at least one hole'
+    $valid.layouts[1].holes = @([ordered]@{ hole = 2 })
+    [IO.File]::WriteAllText($coursePath, ($valid | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
+    Assert-ValidationFails 'hole must be a whole hole number between 1 and 1'
+    $valid.layouts[1].holes = @([ordered]@{ hole = 1; par = 9 })
+    [IO.File]::WriteAllText($coursePath, ($valid | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
+    Assert-ValidationFails 'par must be between 1 and 8'
+    $valid = Write-ValidFixture
+    $valid.autoLayout = 'long'
+    $valid.layouts = @([ordered]@{ id = 'red'; name = 'Red'; holes = @([ordered]@{ hole = 1; lengthMeters = 45 }) })
+    [IO.File]::WriteAllText($coursePath, ($valid | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
+    Assert-ValidationFails 'autoLayout cannot be combined with layouts'
+    $valid = Write-ValidFixture
+
     [IO.File]::WriteAllText($coursePath, '{', [Text.UTF8Encoding]::new($false))
     Assert-ValidationFails 'Could not parse course JSON'
     $valid = Write-ValidFixture

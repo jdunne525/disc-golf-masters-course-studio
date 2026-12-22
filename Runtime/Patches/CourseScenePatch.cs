@@ -16,7 +16,8 @@ internal static class ImportedMapPreloadPatch
         {
             var layout = __instance == null ? null : __instance.courseLayout;
             var custom = layout == null ? null : Plugin.Registry.FindByCourseId(layout.courseID);
-            Plugin.LogSource.LogInfo($"Course introduction scene hook: course={(layout == null ? "<null>" : layout.courseID.ToString())}, layout={(layout == null ? "<null>" : layout.layoutID)}, importedMap={(custom?.Definition.MapScene != null)}.");
+            custom?.SetActiveVariant(layout);
+            Plugin.LogSource.LogInfo($"Course introduction scene hook: course={(layout == null ? "<null>" : layout.courseID.ToString())}, layout={(layout == null ? "<null>" : layout.layoutID)}, variant={(custom?.ActiveVariant?.Name ?? "<none>")}, importedMap={(custom?.Definition.MapScene != null)}.");
             if (custom?.Definition.MapScene != null)
                 MapSceneRuntime.BeginPreload(custom);
         }
@@ -34,7 +35,13 @@ internal static class CourseScenePatch
     {
         var layout = __instance == null ? null : __instance.GetCurrentCourseLayout();
         var custom = layout == null ? null : Plugin.Registry.FindByCourseId(layout.courseID);
-        Plugin.LogSource.LogInfo($"Round scene hook: manager={(__instance == null ? "<null>" : __instance.GetType().Name)}, course={(layout == null ? "<null>" : layout.courseID.ToString())}, layout={(layout == null ? "<null>" : layout.layoutID)}, custom={(custom?.Definition.Id ?? "<none>")}.");
+        // The round names the layout it plays; every later Definition read (holes, pars, lengths,
+        // placement) resolves through this variant, so a Red-layout round plays the Red tees.
+        if (custom != null)
+            custom.SetActiveVariant(layout);
+        else
+            Plugin.Registry.ClearActiveVariants();
+        Plugin.LogSource.LogInfo($"Round scene hook: manager={(__instance == null ? "<null>" : __instance.GetType().Name)}, course={(layout == null ? "<null>" : layout.courseID.ToString())}, layout={(layout == null ? "<null>" : layout.layoutID)}, custom={(custom?.Definition.Id ?? "<none>")}, variant={(custom?.ActiveVariant?.Name ?? "<none>")}.");
 
 
         if (custom == null)

@@ -33,7 +33,14 @@ internal sealed class CourseDefinition
     public float WaterLandingClearanceMeters { get; init; } = 4f;
 
     [JsonPropertyName("holes")]
-    public List<HoleDefinition> Holes { get; init; } = new();
+    public List<HoleDefinition> Holes { get; set; } = new();
+
+    /// Extra tee/basket variants of this course. Each entry replaces per-hole fields of the base
+    /// `holes` list for one selectable layout; holes a layout does not override play the base hole,
+    /// which is how a red-tee layout fills its remaining holes with the white tees. An absent or
+    /// empty list keeps the single-layout behaviour every course had before.
+    [JsonPropertyName("layouts")]
+    public List<CourseLayoutDefinition> Layouts { get; init; } = new();
 
     [JsonPropertyName("mapScene")]
     public MapSceneDefinition MapScene { get; init; }
@@ -52,6 +59,77 @@ internal sealed class CourseDefinition
 
     [JsonIgnore]
     public string PreviewFingerprint { get; private set; } = "";
+
+    private Dictionary<string, IReadOnlyList<HoleDefinition>> _effectiveHoles;
+
+    [JsonIgnore]
+    public IReadOnlyList<CourseLayoutDefinition> DefinedLayouts => Layouts ?? (IReadOnlyList<CourseLayoutDefinition>)Array.Empty<CourseLayoutDefinition>();
+
+    /// True when the course JSON declares layout variants; without them the course keeps the
+    /// single-layout behaviour every course had before.
+    [JsonIgnore]
+    public bool HasMultipleLayouts => DefinedLayouts.Count > 0;
+
+    /// The layout the course opens on: the entry marked `default`, otherwise the first entry.
+    [JsonIgnore]
+    public CourseLayoutDefinition DefaultLayout
+    {
+        get
+        {
+            var list = DefinedLayouts;
+            if (list.Count == 0)
+                return null;
+            return list.FirstOrDefault(layout => layout != null && layout.IsDefault) ?? list[0];
+        }
+    }
+
+    /// The game-facing layout id for one variant: the default keeps the plain `custom_<course>` id
+    /// existing courses and personal bests already use, other variants get `custom_<course>__<layout>`.
+    public string RuntimeLayoutId(string layoutId) =>
+        string.IsNullOrEmpty(layoutId) ? $"custom_{Id.ToLowerInvariant()}" : $"custom_{Id.ToLowerInvariant()}__{layoutId.ToLowerInvariant()}";
+
+    /// The holes one layout plays: the base holes with that layout's per-hole overrides merged in.
+    /// The default layout with no overrides returns the base list itself.
+    public IReadOnlyList<HoleDefinition> GetEffectiveHoles(string layoutId)
+    {
+        _effectiveHoles ??= new Dictionary<string, IReadOnlyList<HoleDefinition>>(StringComparer.OrdinalIgnoreCase);
+        if (_effectiveHoles.TryGetValue(layoutId ?? "", out var cached))
+            return cached;
+
+        var layout = FindLayout(layoutId);
+        IReadOnlyList<HoleDefinition> holes;
+        if (layout == null || layout.Holes == null || layout.Holes.Count == 0)
+            holes = Holes;
+        else
+        {
+            // Only overridden holes are copied; ApplyOverride never mutates its source, so the
+            // fallback holes stay the base instances every other variant and read shares.
+            var merged = new List<HoleDefinition>(Holes);
+            foreach (var overrideHole in layout.Holes ?? (IReadOnlyList<HoleOverrideDefinition>)Array.Empty<HoleOverrideDefinition>())
+                merged[overrideHole.Hole - 1] = merged[overrideHole.Hole - 1].ApplyOverride(overrideHole);
+            holes = merged;
+        }
+
+        _effectiveHoles[layoutId ?? ""] = holes;
+        return holes;
+    }
+
+    /// A copy of this definition whose holes are one layout's effective holes; everything else -
+    /// id, name, map scene, bounds, lighting - is shared with the base definition.
+    internal CourseDefinition CloneWithHoles(IReadOnlyList<HoleDefinition> holes)
+    {
+        var clone = (CourseDefinition)MemberwiseClone();
+        clone.Holes = holes.ToList();
+        clone._effectiveHoles = null;
+        return clone;
+    }
+
+    internal CourseLayoutDefinition FindLayout(string layoutId)
+    {
+        if (string.IsNullOrEmpty(layoutId))
+            return DefaultLayout;
+        return DefinedLayouts.FirstOrDefault(layout => string.Equals(layout.Id, layoutId, StringComparison.OrdinalIgnoreCase));
+    }
 
     public static CourseDefinition Read(string path)
     {
@@ -85,6 +163,7 @@ internal sealed class CourseDefinition
             throw new InvalidDataException("autoLayout requires an imported map with no explicit tee or basket positions.");
         if (!float.IsFinite(WaterLandingClearanceMeters) || WaterLandingClearanceMeters is < 0f or > 25f)
             throw new InvalidDataException("waterLandingClearanceMeters must be between 0 and 25 meters.");
+        ValidateLayouts();
         if (LayoutGroundColliderExclusions == null || LayoutGroundColliderExclusions.Count > 8 || LayoutGroundColliderExclusions.Any(name => string.IsNullOrWhiteSpace(name) || name.Length > 64))
             throw new InvalidDataException("layoutGroundColliderExclusions must contain at most eight non-empty names of 64 characters or fewer.");
 
@@ -142,6 +221,68 @@ internal sealed class CourseDefinition
         }
     }
 
+    private void ValidateLayouts()
+    {
+        if (Layouts == null || Layouts.Count == 0)
+            return;
+        if (Layouts.Count > 12)
+            throw new InvalidDataException("layouts may contain at most 12 entries.");
+        if (!string.IsNullOrWhiteSpace(AutoLayout))
+            throw new InvalidDataException("autoLayout cannot be combined with layouts; automatic placement produces one layout.");
+
+        var declaredDefault = 0;
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < Layouts.Count; i++)
+        {
+            var layout = Layouts[i];
+            if (layout == null || string.IsNullOrWhiteSpace(layout.Id) || layout.Id.Length > 32 ||
+                layout.Id[0] is not (>= 'a' and <= 'z' or >= '0' and <= '9') ||
+                layout.Id.Any(c => !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c is '-' or '_')))
+                throw new InvalidDataException($"layouts[{i}].id must be a 1-32 character lowercase slug of ASCII letters, digits, hyphens, or underscores.");
+            if (!ids.Add(layout.Id))
+                throw new InvalidDataException($"Duplicate course layout id '{layout.Id}'.");
+            if (string.IsNullOrWhiteSpace(layout.Name) || layout.Name.Length > 64)
+                throw new InvalidDataException($"layouts[{i}].name must contain 1-64 characters.");
+            if (layout.IsDefault)
+                declaredDefault++;
+            if (declaredDefault > 1)
+                throw new InvalidDataException("At most one layout may be marked default.");
+            if (layout.Holes == null)
+                layout.Holes = new List<HoleOverrideDefinition>();
+            var isDefault = ReferenceEquals(layout, DefaultLayout);
+            if (!isDefault && layout.Holes.Count == 0)
+                throw new InvalidDataException($"Layout '{layout.Id}' overrides no holes; a non-default layout must override at least one hole.");
+
+            var seen = new HashSet<int>();
+            for (var j = 0; j < layout.Holes.Count; j++)
+            {
+                var overrideHole = layout.Holes[j];
+                if (overrideHole == null)
+                    throw new InvalidDataException($"layouts[{i}].holes[{j}] is null.");
+                if (overrideHole.Hole < 1 || overrideHole.Hole > Holes.Count)
+                    throw new InvalidDataException($"layouts[{i}].holes[{j}].hole must be a hole number between 1 and {Holes.Count}.");
+                if (!seen.Add(overrideHole.Hole))
+                    throw new InvalidDataException($"Layout '{layout.Id}' overrides hole {overrideHole.Hole} more than once.");
+                overrideHole.Validate($"layouts[{i}].holes[{j}]");
+            }
+        }
+
+        // Every effective hole must stay a valid hole: the merged positions keep the both-or-neither
+        // rule and the merged numbers stay inside their ranges.
+        foreach (var layout in DefinedLayouts)
+        {
+            var holes = GetEffectiveHoles(string.IsNullOrEmpty(layout.Id) ? "" : layout.Id);
+            for (var i = 0; i < holes.Count; i++)
+            {
+                var hole = holes[i];
+                if ((hole.MapTeePosition == null) != (hole.MapBasketPosition == null))
+                    throw new InvalidDataException($"Layout '{layout.Id}' hole {i + 1}: mapTeePosition and mapBasketPosition must be supplied together.");
+                if (hole.Par is < 1 or > 8 || hole.LengthMeters is < 1 or > 2000)
+                    throw new InvalidDataException($"Layout '{layout.Id}' hole {i + 1}: par or lengthMeters is outside its range after the override.");
+            }
+        }
+    }
+
     private static void ValidateImageName(string name, string field)
     {
         if (string.IsNullOrWhiteSpace(name))
@@ -154,6 +295,10 @@ internal sealed class CourseDefinition
 
 internal sealed class HoleDefinition
 {
+    public HoleDefinition()
+    {
+    }
+
     [JsonPropertyName("par")]
     public int Par { get; set; } = 3;
 
@@ -209,6 +354,131 @@ internal sealed class HoleDefinition
 
     [JsonPropertyName("mapBasketPosition")]
     public MapWorldPosition MapBasketPosition { get; init; }
+
+    /// A field-for-field copy; the layout merge clones base holes before applying overrides so a
+    /// variant never mutates the definition other variants share.
+    internal HoleDefinition Clone() => new HoleDefinition(this, null);
+
+    /// A copy of this hole with one layout override's present fields replacing the base values.
+    internal HoleDefinition ApplyOverride(HoleOverrideDefinition overrideHole) => new HoleDefinition(this, overrideHole);
+
+    private HoleDefinition(HoleDefinition source, HoleOverrideDefinition o)
+    {
+        Par = o?.Par ?? source.Par;
+        LengthMeters = o?.LengthMeters ?? source.LengthMeters;
+        PinVariant = source.PinVariant;
+        TeeVariant = source.TeeVariant;
+        TeeOffset = o?.TeeOffset != null
+            ? new LocalOffset { Right = o.TeeOffset.Right ?? source.TeeOffset.Right, Up = o.TeeOffset.Up ?? source.TeeOffset.Up, Forward = o.TeeOffset.Forward ?? source.TeeOffset.Forward }
+            : source.TeeOffset;
+        BasketOffset = o?.BasketOffset != null
+            ? new LocalOffset { Right = o.BasketOffset.Right ?? source.BasketOffset.Right, Up = o.BasketOffset.Up ?? source.BasketOffset.Up, Forward = o.BasketOffset.Forward ?? source.BasketOffset.Forward }
+            : source.BasketOffset;
+        BasketAnchor = source.BasketAnchor;
+        TeeYawDegrees = o?.TeeYawDegrees ?? source.TeeYawDegrees;
+        BasketYawDegrees = o?.BasketYawDegrees ?? source.BasketYawDegrees;
+        TeeEnabled = source.TeeEnabled;
+        CardEnabled = source.CardEnabled;
+        BasketEnabled = source.BasketEnabled;
+        ShotLimit = source.ShotLimit;
+        CardImage = source.CardImage;
+        ObZones = source.ObZones;
+        MapTeePosition = o?.MapTeePosition ?? source.MapTeePosition;
+        MapBasketPosition = o?.MapBasketPosition ?? source.MapBasketPosition;
+    }
+}
+
+/// One selectable variant of a course: per-hole overrides on top of the course's base `holes`.
+/// Holes the layout does not override play the base hole, so a tee-colour layout only lists the
+/// holes whose tee it moves and the rest keep the default (white) tees.
+internal sealed class CourseLayoutDefinition
+{
+    [JsonPropertyName("id")]
+    public string Id { get; init; } = "";
+
+    [JsonPropertyName("name")]
+    public string Name { get; init; } = "";
+
+    /// Marks the layout the course opens on and the one personal bests and autostart resolve to
+    /// when no layout is named. At most one entry may set it; without any, the first entry is the
+    /// default. The default layout's holes are the course's base `holes` unless it overrides some.
+    [JsonPropertyName("default")]
+    public bool IsDefault { get; init; }
+
+    [JsonPropertyName("holes")]
+    public List<HoleOverrideDefinition> Holes { get; set; } = new();
+}
+
+/// One hole's replacement fields inside a layout variant. Only the fields present override the
+/// base hole; `hole` is the 1-based hole number.
+internal sealed class HoleOverrideDefinition
+{
+    [JsonPropertyName("hole")]
+    public int Hole { get; init; }
+
+    [JsonPropertyName("par")]
+    public int? Par { get; init; }
+
+    [JsonPropertyName("lengthMeters")]
+    public int? LengthMeters { get; init; }
+
+    [JsonPropertyName("teeYawDegrees")]
+    public float? TeeYawDegrees { get; init; }
+
+    [JsonPropertyName("basketYawDegrees")]
+    public float? BasketYawDegrees { get; init; }
+
+    [JsonPropertyName("teeOffset")]
+    public LocalOffsetOverride TeeOffset { get; init; }
+
+    [JsonPropertyName("basketOffset")]
+    public LocalOffsetOverride BasketOffset { get; init; }
+
+    [JsonPropertyName("mapTeePosition")]
+    public MapWorldPosition MapTeePosition { get; init; }
+
+    [JsonPropertyName("mapBasketPosition")]
+    public MapWorldPosition MapBasketPosition { get; init; }
+
+    internal void Validate(string prefix)
+    {
+        if (Par is < 1 or > 8)
+            throw new InvalidDataException($"{prefix}.par must be between 1 and 8.");
+        if (LengthMeters is < 1 or > 2000)
+            throw new InvalidDataException($"{prefix}.lengthMeters must be between 1 and 2000.");
+        if (TeeYawDegrees is not null && !float.IsFinite(TeeYawDegrees.Value))
+            throw new InvalidDataException($"{prefix}.teeYawDegrees must be finite.");
+        if (BasketYawDegrees is not null && !float.IsFinite(BasketYawDegrees.Value))
+            throw new InvalidDataException($"{prefix}.basketYawDegrees must be finite.");
+        TeeOffset?.Validate($"{prefix}.teeOffset");
+        BasketOffset?.Validate($"{prefix}.basketOffset");
+        MapTeePosition?.Validate($"{prefix}.mapTeePosition");
+        MapBasketPosition?.Validate($"{prefix}.mapBasketPosition");
+    }
+}
+
+/// A layout override's local offset: each axis is optional, so an override can move a tee
+/// sideways without restating its height.
+internal sealed class LocalOffsetOverride
+{
+    [JsonPropertyName("right")]
+    public float? Right { get; init; }
+
+    [JsonPropertyName("up")]
+    public float? Up { get; init; }
+
+    [JsonPropertyName("forward")]
+    public float? Forward { get; init; }
+
+    internal void Validate(string name)
+    {
+        if (Right is not null && (!float.IsFinite(Right.Value) || Math.Abs(Right.Value) > 2000))
+            throw new InvalidDataException($"{name}.right must be finite and within 2000 meters.");
+        if (Up is not null && (!float.IsFinite(Up.Value) || Math.Abs(Up.Value) > 200))
+            throw new InvalidDataException($"{name}.up must be finite and within 200 meters.");
+        if (Forward is not null && (!float.IsFinite(Forward.Value) || Math.Abs(Forward.Value) > 2000))
+            throw new InvalidDataException($"{name}.forward must be finite and within 2000 meters.");
+    }
 }
 
 internal sealed class MapSceneDefinition

@@ -120,6 +120,78 @@ if (-not [string]::IsNullOrWhiteSpace([string]$course.autoLayout)) {
     }
 }
 
+# Course layouts: selectable tee/basket variants over the same holes. Mirrors the loader's
+# Domain/CourseDefinition.cs validation so a package cannot ship a layout the loader rejects.
+$layoutList = @()
+if ($null -ne $course.layouts) {
+    $layoutList = @($course.layouts)
+    if ($layoutList.Count -gt 12) { Add-Error 'layouts may contain at most 12 entries.' }
+    if (-not [string]::IsNullOrWhiteSpace([string]$course.autoLayout)) { Add-Error 'autoLayout cannot be combined with layouts; automatic placement produces one layout.' }
+    $layoutIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $declaredDefault = 0
+    $layoutIndex = 0
+    foreach ($layout in $layoutList) {
+        if ($null -eq $layout -or $layout.id -isnot [string] -or $layout.id -cnotmatch '^[a-z0-9][a-z0-9_-]{0,31}$') {
+            Add-Error "layouts[$layoutIndex].id must be a 1-32 character lowercase slug of ASCII letters, digits, hyphens, or underscores."
+        }
+        elseif (-not $layoutIds.Add($layout.id)) {
+            Add-Error "Duplicate course layout id '$($layout.id)'."
+        }
+        if ($null -eq $layout -or $layout.name -isnot [string] -or [string]::IsNullOrWhiteSpace([string]$layout.name) -or $layout.name.Length -gt 64) {
+            Add-Error "layouts[$layoutIndex].name must contain 1-64 characters."
+        }
+        if ($null -ne $layout -and $layout.PSObject.Properties.Name -contains 'default' -and $layout.default) { $declaredDefault++ }
+        $layoutHoles = @()
+        if ($null -ne $layout.holes) { $layoutHoles = @($layout.holes) }
+        $isDefault = $declaredDefault -eq 1 -and $null -ne $layout -and $layout.PSObject.Properties.Name -contains 'default' -and $layout.default
+        $isFirst = $layoutIndex -eq 0
+        if ($layoutHoles.Count -eq 0 -and -not $isDefault -and -not ($isFirst -and $declaredDefault -eq 0)) {
+            Add-Error "Layout '$($layout.id)' overrides no holes; a non-default layout must override at least one hole."
+        }
+        $seenHoleNumbers = @{}
+        $holeIndexInLayout = 0
+        foreach ($overrideHole in $layoutHoles) {
+            if ($null -eq $overrideHole) { Add-Error "layouts[$layoutIndex].holes[$holeIndexInLayout] is null."; $holeIndexInLayout++; continue }
+            if (-not (Test-Number $overrideHole.hole) -or [double]$overrideHole.hole -lt 1 -or [double]$overrideHole.hole -gt $holes.Count -or [double]$overrideHole.hole -ne [math]::Truncate([double]$overrideHole.hole)) {
+                Add-Error "layouts[$layoutIndex].holes[$holeIndexInLayout].hole must be a whole hole number between 1 and $($holes.Count)."
+            }
+            elseif ($seenHoleNumbers.ContainsKey([int]$overrideHole.hole)) {
+                Add-Error "Layout '$($layout.id)' overrides hole $($overrideHole.hole) more than once."
+            }
+            else { $seenHoleNumbers[[int]$overrideHole.hole] = $true }
+            if ($null -ne $overrideHole.par -and (-not (Test-Number $overrideHole.par) -or [double]$overrideHole.par -lt 1 -or [double]$overrideHole.par -gt 8)) {
+                Add-Error "layouts[$layoutIndex].holes[$holeIndexInLayout].par must be between 1 and 8."
+            }
+            if ($null -ne $overrideHole.lengthMeters -and (-not (Test-Number $overrideHole.lengthMeters) -or [double]$overrideHole.lengthMeters -lt 1 -or [double]$overrideHole.lengthMeters -gt 2000)) {
+                Add-Error "layouts[$layoutIndex].holes[$holeIndexInLayout].lengthMeters must be between 1 and 2000."
+            }
+            foreach ($positionName in @('mapTeePosition', 'mapBasketPosition')) {
+                $position = $overrideHole.$positionName
+                if ($null -ne $position) {
+                    foreach ($axis in @('x', 'y', 'z')) {
+                        if (-not (Test-Number $position.$axis) -or [math]::Abs([double]$position.$axis) -gt 10000) {
+                            Add-Error "layouts[$layoutIndex].holes[$holeIndexInLayout].$positionName.$axis is outside the supported range."
+                        }
+                    }
+                }
+            }
+            foreach ($offsetName in @('teeOffset', 'basketOffset')) {
+                $offset = $overrideHole.$offsetName
+                if ($null -ne $offset) {
+                    foreach ($axis in @('right', 'up', 'forward')) {
+                        if ($null -ne $offset.$axis -and (-not (Test-Number $offset.$axis))) {
+                            Add-Error "layouts[$layoutIndex].holes[$holeIndexInLayout].$offsetName.$axis must be a number."
+                        }
+                    }
+                }
+            }
+            $holeIndexInLayout++
+        }
+        $layoutIndex++
+    }
+    if ($declaredDefault -gt 1) { Add-Error 'At most one layout may be marked default.' }
+}
+
 if (-not [string]::IsNullOrWhiteSpace([string]$course.courseCardImage)) {
     if ([IO.Path]::GetFileName([string]$course.courseCardImage) -cne [string]$course.courseCardImage -or $course.courseCardImage -notmatch '\.png$') {
         Add-Error 'courseCardImage must be a PNG filename beside the course JSON.'

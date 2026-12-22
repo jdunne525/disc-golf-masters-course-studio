@@ -207,7 +207,8 @@ try {
     New-TestGameRoot $conflictGame
     $conflictCourses = Join-Path $conflictGame 'BepInEx\plugins\CustomCourseLoader\Courses'
     New-Item -ItemType Directory -Force -Path $conflictCourses | Out-Null
-    $conflictCourse = [ordered]@{ schemaVersion = 2; id = 'layout-smoke'; name = 'Someone Else’s Layout'; baseCourse = 'CanonPark'; holes = @(@{ par = 3; lengthMeters = 70 }) }
+    # Double quotes: PowerShell reads the curly apostrophe as a string delimiter.
+    $conflictCourse = [ordered]@{ schemaVersion = 2; id = 'layout-smoke'; name = "Someone Else’s Layout"; baseCourse = 'CanonPark'; holes = @(@{ par = 3; lengthMeters = 70 }) }
     Write-CourseJson (Join-Path $conflictCourses 'someone-elses-layout.json') $conflictCourse
     Assert-ExpectedFailure {
         & (Join-Path $multiExtract 'Install-CourseModPackage.ps1') -GameRoot $conflictGame

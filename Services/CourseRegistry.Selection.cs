@@ -264,6 +264,7 @@ internal sealed partial class CourseRegistry
     // the swap on its own start call resolves to the gated course, and once the selector binds the
     // loader starts the round itself. First line of autostart.txt: a course id or course name.
     private CustomCourseRecord _autostartRecord;
+    private CourseLayoutVariant _autostartVariant;
     private bool _autostartResolved;
     private bool _autostartStarted;
 
@@ -300,16 +301,40 @@ internal sealed partial class CourseRegistry
         // cache a negative for the whole session and leave the swap silently unused.
         EnsureLayoutsRegistered();
 
+        // The needle may name one layout of a multi-layout course: 'course-id#layout-id' or
+        // 'course-id:layout-id', with the layout given by its id or display name. Without a
+        // separator the course's default layout plays, as before.
+        var separator = needle.IndexOfAny(new[] { '#', ':' });
+        var courseNeedle = separator < 0 ? needle : needle.Substring(0, separator);
+        var layoutNeedle = separator < 0 ? "" : needle.Substring(separator + 1).Trim();
+
         foreach (var record in _records)
         {
             if (record.Layout == null)
                 continue;
 
-            if (string.Equals(record.Definition.Id, needle, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(record.Definition.Name, needle, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(record.Definition.Id, courseNeedle, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(record.Definition.Name, courseNeedle, StringComparison.OrdinalIgnoreCase))
             {
                 _autostartRecord = record;
-                _log.LogInfo($"Autostart gate: '{gate}' names '{record.Definition.Name}' ({record.Definition.Id}).");
+                if (layoutNeedle.Length > 0)
+                {
+                    var variant = record.Variants.FirstOrDefault(v =>
+                        v.Layout != null && (string.Equals(v.SourceLayoutId, layoutNeedle, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(v.Name, layoutNeedle, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(v.Layout.layoutID, $"custom_{record.Definition.Id.ToLowerInvariant()}__{layoutNeedle.ToLowerInvariant()}", StringComparison.OrdinalIgnoreCase)));
+                    if (variant != null)
+                    {
+                        _autostartVariant = variant;
+                        _log.LogInfo($"Autostart gate: '{gate}' names '{record.Definition.Name}' layout '{variant.Name}' ({variant.LayoutId}).");
+                    }
+                    else
+                    {
+                        _log.LogWarning($"Autostart gate '{gate}' names layout '{layoutNeedle}', which '{record.Definition.Name}' does not have; using its default layout.");
+                    }
+                }
+                else
+                    _log.LogInfo($"Autostart gate: '{gate}' names '{record.Definition.Name}' ({record.Definition.Id}).");
                 return record;
             }
         }
@@ -321,11 +346,15 @@ internal sealed partial class CourseRegistry
     public void SwapLayoutToGatedCourseIfAny(ref CourseLayout layout)
     {
         var record = ResolveAutostartRecord();
-        if (record == null || ReferenceEquals(layout, record.Layout))
+        if (record == null)
             return;
 
-        layout = record.Layout;
-        _log.LogInfo($"Autostart gate: swapped the requested layout to '{record.Definition.Name}'.");
+        var gated = _autostartVariant?.Layout ?? record.Layout;
+        if (ReferenceEquals(layout, gated))
+            return;
+
+        layout = gated;
+        _log.LogInfo($"Autostart gate: swapped the requested layout to '{record.Definition.Name}' ({_autostartVariant?.Name ?? "default"}).");
     }
 
     public void TryAutoStartGatedCourse()
@@ -344,8 +373,9 @@ internal sealed partial class CourseRegistry
         }
 
         _autostartStarted = true;
-        _soloController.StartPlayingNewRound(record.Layout);
-        _log.LogInfo($"Autostart gate: starting a '{record.Definition.Name}' round from the selector.");
+        var gated = _autostartVariant?.Layout ?? record.Layout;
+        _soloController.StartPlayingNewRound(gated);
+        _log.LogInfo($"Autostart gate: starting a '{record.Definition.Name}' ({_autostartVariant?.Name ?? "default"}) round from the selector.");
     }
 
     // The game binds the selector twice: our cards land in the grid on the first pass, and the
@@ -589,14 +619,23 @@ internal sealed partial class CourseRegistry
             courseLogoImage = record.Layout.GetCourseLogo()
         };
 
-        var soloLayout = new SoloConfiguration.SoloLayout
+        // One SoloLayout per course layout: the game's own course card offers the list, so a
+        // multi-layout course reads as one course with Red/White/Blue choices instead of three
+        // separate cards. The default layout leads, matching CreateLayoutList.
+        var variants = new List<CourseLayoutVariant>();
+        if (record.DefaultVariant != null)
+            variants.Add(record.DefaultVariant);
+        variants.AddRange(record.Variants.Where(v => !ReferenceEquals(v, record.DefaultVariant)));
+        var soloLayouts = new Il2CppReferenceArray<SoloConfiguration.SoloLayout>(variants.Count);
+        for (var i = 0; i < variants.Count; i++)
         {
-            layout = record.Layout,
-            challengeScore = 0,
-            reward = 0
-        };
-        var soloLayouts = new Il2CppReferenceArray<SoloConfiguration.SoloLayout>(1);
-        soloLayouts[0] = soloLayout;
+            soloLayouts[i] = new SoloConfiguration.SoloLayout
+            {
+                layout = variants[i].Layout,
+                challengeScore = 0,
+                reward = 0
+            };
+        }
         soloCourse.layouts = soloLayouts;
         return soloCourse;
     }

@@ -73,6 +73,16 @@ if (layoutArg && !doc.layouts.some((l) => l.id === layoutArg || l.name === layou
   console.error(`document has no layout '${layoutArg}'`); process.exit(2);
 }
 
+// A merged course's layout entries carry per-hole overrides over the base holes; match each entry
+// to its document layout by the slug the generator derives from the layout name.
+const mergedLayouts = Array.isArray(course.layouts) && course.layouts.length ? course.layouts : null;
+const slugOf = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'course';
+const courseLayoutFor = (docLayout) => mergedLayouts && mergedLayouts.find((entry) =>
+  entry.id === slugOf(docLayout.name || docLayout.id) || String(entry.name || '').toLowerCase() === String(docLayout.name || docLayout.id).toLowerCase());
+if (mergedLayouts && !courseLayoutFor(layout)) {
+  console.error(`the course does not carry layout '${layout.name || layout.id}'; it declares ${mergedLayouts.map((l) => l.name || l.id).join(', ')}`); process.exit(2);
+}
+
 // Hole order: the document's numbers when every hole carries one, document order otherwise. The
 // fallback numbers are assigned here so every message and the in-game log check share them.
 const docHoles = doc.holes || [];
@@ -80,8 +90,17 @@ const holes = (docHoles.every((h) => Number.isFinite(h.number))
   ? [...docHoles].sort((a, b) => a.number - b.number)
   : docHoles).map((h, index) => (Number.isFinite(h.number) ? h : { ...h, number: index + 1 }));
 const items = doc.items || [];
-const teeOf = (holeId) => items.find((i) => i.type === 'tee' && i.holeId === holeId && i.level === layout.tee);
-const basketOf = (holeId) => items.find((i) => i.type === 'basket' && i.holeId === holeId && i.position === layout.pin);
+// A merged course's base holes are its DEFAULT entry's document layout (the generator uses the
+// document's active layout); --layout then picks which variant layout to check on top of it.
+const docLayoutById = (entry) => (doc.layouts || []).find((l) =>
+  slugOf(l.name || l.id) === entry.id || String(l.name || l.id).toLowerCase() === String(entry.name || '').toLowerCase());
+const baseCourseEntry = mergedLayouts && (mergedLayouts.find((entry) => entry.default === true) || mergedLayouts[0]);
+const baseDocLayout = mergedLayouts ? docLayoutById(baseCourseEntry) : layout;
+if (mergedLayouts && !baseDocLayout) {
+  console.error(`the course's default layout '${baseCourseEntry.id}' matches no document layout`); process.exit(2);
+}
+const teeOf = (holeId) => items.find((i) => i.type === 'tee' && i.holeId === holeId && i.level === baseDocLayout.tee);
+const basketOf = (holeId) => items.find((i) => i.type === 'basket' && i.holeId === holeId && i.position === baseDocLayout.pin);
 
 // A layout course covers only the holes this layout actually places pads and pins for (Dellwood's
 // Blue layout carries one pad); those unpaired holes are reported, not failures.
@@ -92,7 +111,7 @@ const installed = course.holes || [];
 let failures = 0;
 const note = (msg) => { console.log(`FAIL ${msg}`); failures++; };
 
-console.log(`document: ${doc.name} layout=${layout.id} tee=${layout.tee} pin=${layout.pin} holes=${pairedHoles.length}${unpairedHoles ? ` of ${holes.length} (${unpairedHoles} without a ${layout.tee}/${layout.pin} pair)` : ''}${holesNumberedNote(docHoles)}`);
+console.log(`document: ${doc.name} layout=${baseDocLayout.id} tee=${baseDocLayout.tee} pin=${baseDocLayout.pin} holes=${pairedHoles.length}${unpairedHoles ? ` of ${holes.length} (${unpairedHoles} without a ${baseDocLayout.tee}/${baseDocLayout.pin} pair)` : ''}${holesNumberedNote(docHoles)}`);
 function holesNumberedNote(list) { return list.every((h) => Number.isFinite(h.number)) ? '' : ' (holes numbered by document order)'; }
 console.log(`package:  ${course.name || coursePath} holes=${installed.length} id=${course.id || '?'}`);
 
@@ -113,8 +132,8 @@ pairedHoles.forEach((hole, index) => {
   if (!got) { note(`hole ${hole.number}: missing from package`); return; }
   const tee = teeOf(hole.id);
   const basket = basketOf(hole.id);
-  if (!tee) { note(`hole ${hole.number}: no ${layout.tee} tee item for ${hole.id}`); return; }
-  if (!basket) { note(`hole ${hole.number}: no ${layout.pin} basket item for ${hole.id}`); return; }
+  if (!tee) { note(`hole ${hole.number}: no ${baseDocLayout.tee} tee item for ${hole.id}`); return; }
+  if (!basket) { note(`hole ${hole.number}: no ${baseDocLayout.pin} basket item for ${hole.id}`); return; }
 
   const expTee = { x: tee.x * FT, z: tee.y * FT, y: heightAt(tee.x, tee.y) * FT };
   const expBasket = { x: basket.x * FT, z: basket.y * FT, y: heightAt(basket.x, basket.y) * FT };
@@ -138,6 +157,66 @@ pairedHoles.forEach((hole, index) => {
   if (bad.length) note(`hole ${hole.number} (${hole.id}): ${bad.join('; ')}`);
   else console.log(`hole ${String(hole.number).padStart(2)} ok: tee (${expTee.x.toFixed(2)}, ${expTee.z.toFixed(2)}, h ${expTee.y.toFixed(2)}) basket (${expBasket.x.toFixed(2)}, ${expBasket.z.toFixed(2)}, h ${expBasket.y.toFixed(2)}) length ${docDist.toFixed(1)} m par ${got.par ?? '?'}`);
 });
+
+// Merged-course variants: every layout entry the course declares (--layout's pick only, when
+// given) must match the document holes it overrides, and holes the document gives no pad of that
+// colour must stay unoverridden so the loader plays their base (white) tee.
+if (mergedLayouts) {
+  const wantLayout = layoutArg ? (doc.layouts || []).find((l) => l.id === layoutArg || l.name === layoutArg) : null;
+  for (const entry of mergedLayouts) {
+    if (entry === baseCourseEntry) continue;
+    const docLayout = docLayoutById(entry);
+    if (!docLayout) { note(`layout '${entry.id}' matches no document layout`); continue; }
+    if (wantLayout && docLayout !== wantLayout) continue;
+    const teeItems = items.filter((i) => i.type === 'tee' && (!docLayout.tee || !i.level || i.level === docLayout.tee));
+    const basketItems = items.filter((i) => i.type === 'basket' && (!docLayout.pin || !i.position || i.position === docLayout.pin));
+    const overrides = new Map();
+    for (const o of entry.holes || []) {
+      if (overrides.has(o.hole)) { note(`layout ${entry.id}: overrides hole ${o.hole} twice`); continue; }
+      overrides.set(o.hole, o);
+    }
+    let checked = 0;
+    pairedHoles.forEach((hole, index) => {
+      const override = overrides.get(index + 1);
+      const tee = teeItems.find((i) => i.holeId === hole.id);
+      const basket = basketItems.find((i) => i.holeId === hole.id);
+      if (!tee || !basket) {
+        if (override) note(`layout ${entry.id} hole ${hole.number}: overrides a hole the document has no ${docLayout.tee}/${docLayout.pin} pair for; it must keep the base tee`);
+        return;
+      }
+      if (!override) { note(`layout ${entry.id} hole ${hole.number}: the document has a ${docLayout.tee} tee but the layout does not override it`); return; }
+      const bad = [];
+      const gotTee = override.mapTeePosition;
+      if (!gotTee) bad.push('override has no mapTeePosition');
+      else {
+        const dTee = Math.hypot(gotTee.x - tee.x * FT, gotTee.z - tee.y * FT);
+        if (dTee > POS_TOL_M) bad.push(`tee plan offset ${dTee.toFixed(3)} m`);
+      }
+      // The generator only overrides the basket when the pin moves, so a missing mapBasketPosition
+      // must mean the document's basket sits on the base hole's basket.
+      const baseBasket = installed[index] && installed[index].mapBasketPosition;
+      const gotBasket = override.mapBasketPosition || baseBasket;
+      if (!gotBasket) bad.push('override has no mapBasketPosition and the base hole has none');
+      else {
+        const dBasket = Math.hypot(gotBasket.x - basket.x * FT, gotBasket.z - basket.y * FT);
+        if (dBasket > POS_TOL_M) bad.push(`basket plan offset ${dBasket.toFixed(3)} m`);
+      }
+      if (Number.isFinite(override.lengthMeters)) {
+        const line = [tee, ...(Array.isArray(hole.doglegs) ? hole.doglegs : []), basket];
+        let playingM = 0;
+        for (let i = 0; i + 1 < line.length; i++) playingM += Math.hypot(line[i + 1].x - line[i].x, line[i + 1].y - line[i].y) * FT;
+        if (Math.abs(override.lengthMeters - Math.min(Math.max(Math.round(playingM), 1), 2000)) > 1)
+          bad.push(`lengthMeters ${override.lengthMeters} vs document ${Math.round(playingM)}`);
+      }
+      if (bad.length) note(`layout ${entry.id} hole ${hole.number}: ${bad.join('; ')}`);
+      else checked++;
+    });
+    for (const holeNumber of overrides.keys())
+      if (holeNumber < 1 || holeNumber > pairedHoles.length)
+        note(`layout ${entry.id}: override for hole ${holeNumber} outside the course's ${pairedHoles.length} holes`);
+    console.log(`layout ${entry.id} (${docLayout.name || docLayout.id}, tee ${docLayout.tee}, pin ${docLayout.pin}): ${checked} override hole(s) match the document`);
+  }
+}
 
 // Trees, when a trees sidecar is given: same plan positions, in metres. Tree-type items inside a
 // clearTrees hole's fairway corridor are expected absent - gen-unity-data drops them, so the

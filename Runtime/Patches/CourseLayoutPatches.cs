@@ -40,11 +40,13 @@ internal static class GetLayoutPatch
 {
     private static bool Prefix(string layoutID, ref CourseLayout __result)
     {
-        var custom = Plugin.Registry.FindByLayoutId(layoutID);
-        if (custom?.Layout == null)
+        // Resolve the exact variant: a multi-layout course answers for every layout id it
+        // registers, not just its default.
+        var variant = Plugin.Registry.FindByLayoutId(layoutID)?.FindVariantByLayoutId(layoutID);
+        if (variant?.Layout == null)
             return true;
 
-        __result = custom.Layout;
+        __result = variant.Layout;
         return false;
     }
 }

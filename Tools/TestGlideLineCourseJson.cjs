@@ -94,25 +94,26 @@ test("gen-unity-data honours hole numbers and document order fallback", () => wi
     assert.deepStrictEqual(holes2.holes.map((h) => h.holeId), ["hole-1", "hole-2", "hole-3"]);
 }));
 
-test("gen-course-json emits one record per Studio layout with document-direct positions", () => withTempDir((dir) => {
+test("gen-course-json merges a multi-layout document into one course with layout variants", () => withTempDir((dir) => {
     const gen = run("UnitySceneBuild/gen-course-json.cjs", [fixtureDoc, "--base-course", "MinokaSprings", "--out", dir, "--scene-id", "SampleMeadow"]);
     assert.strictEqual(gen.status, 0, gen.stderr || gen.stdout);
     const files = fs.readdirSync(dir).filter((f) => f.endsWith(".json") && f !== "provenance.json").sort();
     // The fixture document is named "Synthetic Hollow Three"; without --id the slugged name decides.
-    assert.deepStrictEqual(files, ["synthetic-hollow-three-blue.json", "synthetic-hollow-three-gold.json"], "multi-layout documents get one suffixed record each");
+    // One course, not one record per layout: the loader plays the layouts as variants of it.
+    assert.deepStrictEqual(files, ["synthetic-hollow-three.json"], "multi-layout documents merge into one course record");
 
     const doc = readFixture();
-    const blue = JSON.parse(fs.readFileSync(path.join(dir, "synthetic-hollow-three-blue.json"), "utf8"));
-    assert.strictEqual(blue.schemaVersion, 2);
-    assert.strictEqual(blue.baseCourse, "MinokaSprings");
-    assert.strictEqual(blue.holes.length, 3);
-    assert.strictEqual(blue.mapScene.scenePath, "Assets/Scenes/SampleMeadow.unity");
-    assert.strictEqual(blue.mapScene.bundlePath, "Maps/synthetic-hollow-three-map/scene.bundle");
-    assert.strictEqual(blue.mapLighting.experimentalFoliageInteractions, true);
-    assert.ok(blue.mapWorldBounds.maxX > 0 && blue.mapWorldBounds.maxZ > 0);
+    const course = JSON.parse(fs.readFileSync(path.join(dir, "synthetic-hollow-three.json"), "utf8"));
+    assert.strictEqual(course.schemaVersion, 2);
+    assert.strictEqual(course.baseCourse, "MinokaSprings");
+    assert.strictEqual(course.holes.length, 3);
+    assert.strictEqual(course.mapScene.scenePath, "Assets/Scenes/SampleMeadow.unity");
+    assert.strictEqual(course.mapScene.bundlePath, "Maps/synthetic-hollow-three-map/scene.bundle");
+    assert.strictEqual(course.mapLighting.experimentalFoliageInteractions, true);
+    assert.ok(course.mapWorldBounds.maxX > 0 && course.mapWorldBounds.maxZ > 0);
 
-    // The active layout's tee (blue) and pin (A) pair every hole; positions stay document-direct.
-    for (const [index, hole] of blue.holes.entries()) {
+    // The base holes are the active layout's (blue tee, pin A); positions stay document-direct.
+    for (const [index, hole] of course.holes.entries()) {
         const docHole = doc.holes.find((h) => h.id === hole.holeId || h.number === index + 1);
         const tee = doc.items.find((i) => i.type === "tee" && i.level === "blue" && i.holeId === docHole.id);
         const basket = doc.items.find((i) => i.type === "basket" && i.position === "A" && i.holeId === docHole.id);
@@ -124,29 +125,63 @@ test("gen-course-json emits one record per Studio layout with document-direct po
     }
 
     // Hole 2 has a dogleg turn at (260,300); its playing distance must exceed the straight line.
-    const hole2 = blue.holes[1];
+    const hole2 = course.holes[1];
     const straight = Math.hypot(200 - 200, 500 - 100) * FT;
     assert.ok(hole2.lengthMeters > Math.round(straight), "dogleg distance grows the hole length");
 
-    const gold = JSON.parse(fs.readFileSync(path.join(dir, "synthetic-hollow-three-gold.json"), "utf8"));
-    assert.strictEqual(gold.holes.length, 3);
+    // Layouts: the active layout is the marked default with no overrides; Gold overrides every
+    // hole it pairs, with its own tee and (pin B differs from the base pin A) its own basket.
+    assert.ok(Array.isArray(course.layouts) && course.layouts.length === 2);
+    const [blueEntry, goldEntry] = course.layouts;
+    assert.strictEqual(blueEntry.id, "blue");
+    assert.strictEqual(blueEntry.name, "Blue");
+    assert.strictEqual(blueEntry.default, true);
+    assert.strictEqual(blueEntry.holes, undefined, "the default layout carries no overrides; it plays the base holes");
+    assert.strictEqual(goldEntry.id, "gold");
+    assert.strictEqual(goldEntry.name, "Gold");
+    assert.strictEqual(goldEntry.holes.length, 3);
+    for (const [index, override] of goldEntry.holes.entries()) {
+        const docHole = doc.holes[index];
+        assert.strictEqual(override.hole, index + 1, "overrides number holes from 1 in course order");
+        const tee = doc.items.find((i) => i.type === "tee" && i.level === "gold" && i.holeId === docHole.id);
+        const basket = doc.items.find((i) => i.type === "basket" && i.position === "B" && i.holeId === docHole.id);
+        assert.ok(Math.abs(override.mapTeePosition.x - tee.x * FT) < 0.011, `gold hole ${index + 1} tee x`);
+        assert.ok(override.mapBasketPosition, `gold hole ${index + 1}: pin B differs from the base pin A, so the basket moves`);
+        assert.ok(Math.abs(override.mapBasketPosition.z - basket.y * FT) < 0.011, `gold hole ${index + 1} basket z`);
+        assert.ok(override.lengthMeters >= 1, "override carries the playing distance");
+    }
+
     const provenance = JSON.parse(fs.readFileSync(path.join(dir, "provenance.json"), "utf8"));
     assert.strictEqual(provenance.sourceStudioDocument.version, 1);
     assert.strictEqual(provenance.layouts.length, 2);
+    assert.strictEqual(provenance.files.length, 1);
+    assert.strictEqual(provenance.files[0].baseLayoutId, "layout-blue");
+    assert.deepStrictEqual(provenance.files[0].layouts.map((l) => [l.id, l.default, l.overrides]), [["blue", true, 0], ["gold", false, 3]]);
+
+    // --split-layouts keeps the older one-record-per-layout emission for compatibility.
+    const splitDir = path.join(dir, "split");
+    const split = run("UnitySceneBuild/gen-course-json.cjs", [fixtureDoc, "--base-course", "MinokaSprings", "--out", splitDir, "--split-layouts"]);
+    assert.strictEqual(split.status, 0, split.stderr || split.stdout);
+    const splitFiles = fs.readdirSync(splitDir).filter((f) => f.endsWith(".json") && f !== "provenance.json").sort();
+    assert.deepStrictEqual(splitFiles, ["synthetic-hollow-three-blue.json", "synthetic-hollow-three-gold.json"]);
 }));
 
-test("both validators pass over the generated courses", () => withTempDir((dir) => {
+test("both validators pass over the generated course and its layout variants", () => withTempDir((dir) => {
     const dataDir = path.join(dir, "data");
     assert.strictEqual(run("UnitySceneBuild/gen-unity-data.cjs", [fixtureDoc, dataDir]).status, 0);
     assert.strictEqual(run("UnitySceneBuild/gen-course-json.cjs", [fixtureDoc, "--base-course", "MinokaSprings", "--out", dir]).status, 0);
-    for (const [file, layout] of [["synthetic-hollow-three-blue.json", "Blue"], ["synthetic-hollow-three-gold.json", "Gold"]]) {
-        const verify = run("VerifyGlideLineHoles.cjs", [fixtureDoc, path.join(dir, file), path.join(dataDir, "trees.json"), "--layout", layout]);
-        assert.strictEqual(verify.status, 0, `${file}: ${verify.stdout}\n${verify.stderr}`);
-        assert.match(verify.stdout, /VALIDATION PASSED/);
-    }
+    // Without --layout the validator checks the base holes and every declared variant.
+    const verifyAll = run("VerifyGlideLineHoles.cjs", [fixtureDoc, path.join(dir, "synthetic-hollow-three.json"), path.join(dataDir, "trees.json")]);
+    assert.strictEqual(verifyAll.status, 0, verifyAll.stdout + verifyAll.stderr);
+    assert.match(verifyAll.stdout, /gold \(Gold, tee gold, pin B\): 3 override hole\(s\) match the document/);
+    assert.match(verifyAll.stdout, /VALIDATION PASSED/);
+    // --layout still checks a single variant of the merged course.
+    const verifyGold = run("VerifyGlideLineHoles.cjs", [fixtureDoc, path.join(dir, "synthetic-hollow-three.json"), path.join(dataDir, "trees.json"), "--layout", "Gold"]);
+    assert.strictEqual(verifyGold.status, 0, verifyGold.stdout + verifyGold.stderr);
+    assert.match(verifyGold.stdout, /VALIDATION PASSED/);
     const world = run("VerifyWorldMapping.cjs", [
         fixtureDoc, path.join(dataDir, "trees.json"), path.join(dataDir, "holes.json"),
-        path.join(dataDir, "scenery.json"), path.join(dir, "synthetic-hollow-three-blue.json"), "x",
+        path.join(dataDir, "scenery.json"), path.join(dir, "synthetic-hollow-three.json"), "x",
     ]);
     assert.strictEqual(world.status, 0, world.stdout + world.stderr);
     assert.match(world.stdout, /VALIDATION PASSED/);
@@ -167,7 +202,7 @@ test("clearTrees drops trees inside the fairway corridor and the validators foll
 
     // gen-course-json and both validators agree with the filtered tree set.
     assert.strictEqual(run("UnitySceneBuild/gen-course-json.cjs", [file, "--base-course", "MinokaSprings", "--out", path.join(dir, "courses")]).status, 0);
-    const verify = run("VerifyGlideLineHoles.cjs", [file, path.join(dir, "courses", "synthetic-hollow-three-blue.json"), path.join(dir, "trees.json")]);
+    const verify = run("VerifyGlideLineHoles.cjs", [file, path.join(dir, "courses", "synthetic-hollow-three.json"), path.join(dir, "trees.json")]);
     assert.strictEqual(verify.status, 0, verify.stdout + verify.stderr);
     assert.match(verify.stdout, /VALIDATION PASSED/);
 }));

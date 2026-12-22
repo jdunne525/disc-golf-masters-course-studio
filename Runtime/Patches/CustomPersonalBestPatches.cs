@@ -15,9 +15,12 @@ internal static class CustomPersonalBestRecordPatch
         {
             var layout = __instance == null ? null : __instance.GetCurrentCourseLayout();
             var custom = layout == null ? null : Plugin.Registry.FindByCourseId(layout.courseID);
-            if (custom == null || !string.Equals(layout.layoutID, custom.Layout.layoutID, StringComparison.OrdinalIgnoreCase)) return;
+            // Any layout variant of a custom course records, each under its own layout id, so the
+            // Red and White layouts of one course keep separate personal bests.
+            var variant = custom?.FindVariant(layout);
+            if (variant == null) return;
 
-            var expected = custom.Definition.Holes.Count;
+            var expected = variant.Definition.Holes.Count;
             var round = __instance.GetCurrentRoundScore();
             var id = __instance.GetLocalClientID();
             var scores = round == null ? null : round.GetAllHoleScores(id);

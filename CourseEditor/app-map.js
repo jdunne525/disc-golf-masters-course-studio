@@ -69,6 +69,21 @@ function basketAnchorFor(hole, anchors) {
 }
 function markerMapPosition(hole, type) {
   const anchors = mapAnchors(hole);
+  // While a course layout is being edited, the markers show that layout's overrides: the tee the
+  // game would place for this hole in this layout, not the base hole's.
+  const override = findLayoutOverride(editingLayout(), state.draft.holes.indexOf(hole) + 1);
+  if (override) {
+    if (state.draft.sourceMode === "imported") {
+      const position = type === "tee" ? override.mapTeePosition : override.mapBasketPosition;
+      if (position) return worldToMapNorm(position, type === "tee" ? anchors.tee : anchors.basket);
+    } else {
+      const offsets = type === "tee" ? override.teeOffset : override.basketOffset;
+      if (offsets) {
+        const merged = Object.assign({}, type === "tee" ? hole.teeOffset : hole.basketOffset, offsets);
+        return type === "tee" ? offsetToMap(anchors.tee, merged, hole) : offsetToMap(basketAnchorFor(hole, anchors), merged, hole);
+      }
+    }
+  }
   if (state.draft && state.draft.sourceMode === "imported") {
     const fallback = type === "tee" ? anchors.tee : anchors.basket;
     return worldToMapNorm(type === "tee" ? hole.mapTeePosition : hole.mapBasketPosition, fallback);
@@ -108,6 +123,21 @@ function realignLegacyObZones() {
 }
 function updateMarkerFromMap(hole, type, position) {
   const anchors = mapAnchors(hole);
+  // While a course layout is being edited, the drag moves that layout's override; the base hole
+  // keeps its position so the other layouts and the default stay untouched.
+  const override = findLayoutOverride(editingLayout(), state.draft.holes.indexOf(hole) + 1);
+  if (override) {
+    if (state.draft.sourceMode === "imported") {
+      const world = mapNormToWorld(position, hole.mapTeePosition);
+      if (type === "tee") override.mapTeePosition = world; else override.mapBasketPosition = world;
+    } else {
+      const offset = mapToOffset(position, type === "tee" ? anchors.tee : basketAnchorFor(hole, anchors), hole);
+      const base = type === "tee" ? hole.teeOffset : hole.basketOffset;
+      const key = type === "tee" ? "teeOffset" : "basketOffset";
+      override[key] = { right: offset.right, up: Number(base.up) || 0, forward: offset.forward };
+    }
+    return;
+  }
   if (state.draft && state.draft.sourceMode === "imported") {
     if (type === "tee") hole.mapTeePosition = mapNormToWorld(position, hole.mapTeePosition);
     else hole.mapBasketPosition = mapNormToWorld(position, hole.mapBasketPosition);

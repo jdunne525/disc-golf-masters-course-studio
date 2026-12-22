@@ -3,102 +3,291 @@
   "$id": "urn:dgm-course-schema:v2",
   "title": "Disc Golf Masters custom course",
   "type": "object",
-  "required": ["schemaVersion", "id", "name", "baseCourse", "holes"],
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "baseCourse",
+    "holes"
+  ],
   "properties": {
-    "schemaVersion": { "const": 2 },
-    "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,48}$" },
-    "name": { "type": "string", "minLength": 1, "maxLength": 64 },
-    "baseCourse": { "enum": ["CanonPark", "MinokaSprings", "BaldurDgc", "MapleHill", "ChampionsLanding", "WinthropGold", "NokiaDiscGolfPark", "Terminalen"] },
-    "baseLayout": { "type": "string" },
-    "description": { "type": "string", "maxLength": 180 },
-    "courseCardImage": { "$ref": "#/$defs/pngName" },
-    "autoLayout": { "enum": ["", "long"] },
+    "schemaVersion": {
+      "const": 2
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,48}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "baseCourse": {
+      "enum": [
+        "CanonPark",
+        "MinokaSprings",
+        "BaldurDgc",
+        "MapleHill",
+        "ChampionsLanding",
+        "WinthropGold",
+        "NokiaDiscGolfPark",
+        "Terminalen"
+      ]
+    },
+    "baseLayout": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 180
+    },
+    "courseCardImage": {
+      "$ref": "#/$defs/pngName"
+    },
+    "autoLayout": {
+      "enum": [
+        "",
+        "long"
+      ]
+    },
     "layoutGroundColliderExclusions": {
-      "type": "array", "maxItems": 8,
-      "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
     },
-    "waterLandingClearanceMeters": { "type": "number", "minimum": 0, "maximum": 25 },
+    "waterLandingClearanceMeters": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 25
+    },
     "holes": {
-      "type": "array", "minItems": 1, "maxItems": 18,
-      "items": { "$ref": "#/$defs/hole" }
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 18,
+      "items": {
+        "$ref": "#/$defs/hole"
+      }
     },
-    "mapScene": { "$ref": "#/$defs/mapScene" },
-    "mapWorldBounds": { "$ref": "#/$defs/mapWorldBounds" },
-    "mapLighting": { "$ref": "#/$defs/mapLighting" },
-    "editorMapWidthMeters": { "type": "number", "exclusiveMinimum": 0 },
-    "mapPreviewImage": { "$ref": "#/$defs/pngName" },
-    "cardSubtitle": { "type": "string" },
-    "cardTheme": { "type": "string" }
+    "mapScene": {
+      "$ref": "#/$defs/mapScene"
+    },
+    "mapWorldBounds": {
+      "$ref": "#/$defs/mapWorldBounds"
+    },
+    "mapLighting": {
+      "$ref": "#/$defs/mapLighting"
+    },
+    "editorMapWidthMeters": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "mapPreviewImage": {
+      "$ref": "#/$defs/pngName"
+    },
+    "cardSubtitle": {
+      "type": "string"
+    },
+    "cardTheme": {
+      "type": "string"
+    },
+    "layouts": {
+      "type": "array",
+      "maxItems": 12,
+      "description": "Optional tee/basket variants of this course. Each entry replaces per-hole fields of the base holes list for one selectable layout; holes a layout does not override play the base hole. At most one entry may be marked default (the first entry is the default when none is); a non-default layout must override at least one hole.",
+      "items": {
+        "$ref": "#/$defs/courseLayout"
+      }
+    }
   },
   "additionalProperties": true,
   "$defs": {
-    "pngName": { "type": "string", "pattern": "^[^/\\\\]+\\.png$" },
+    "pngName": {
+      "type": "string",
+      "pattern": "^[^/\\\\]+\\.png$"
+    },
     "vector3": {
-      "type": "object", "required": ["x", "y", "z"],
+      "type": "object",
+      "required": [
+        "x",
+        "y",
+        "z"
+      ],
       "properties": {
-        "x": { "type": "number", "minimum": -10000, "maximum": 10000 },
-        "y": { "type": "number", "minimum": -10000, "maximum": 10000 },
-        "z": { "type": "number", "minimum": -10000, "maximum": 10000 }
+        "x": {
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
+        },
+        "y": {
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
+        },
+        "z": {
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
+        }
       },
       "additionalProperties": true
     },
     "localOffset": {
       "type": "object",
       "properties": {
-        "right": { "type": "number", "minimum": -2000, "maximum": 2000 },
-        "up": { "type": "number", "minimum": -200, "maximum": 200 },
-        "forward": { "type": "number", "minimum": -2000, "maximum": 2000 }
+        "right": {
+          "type": "number",
+          "minimum": -2000,
+          "maximum": 2000
+        },
+        "up": {
+          "type": "number",
+          "minimum": -200,
+          "maximum": 200
+        },
+        "forward": {
+          "type": "number",
+          "minimum": -2000,
+          "maximum": 2000
+        }
       },
       "additionalProperties": true
     },
     "planPoint": {
-      "type": "object", "required": ["right", "forward"],
+      "type": "object",
+      "required": [
+        "right",
+        "forward"
+      ],
       "properties": {
-        "right": { "type": "number", "minimum": -1000, "maximum": 1000 },
-        "forward": { "type": "number", "minimum": -1000, "maximum": 1000 }
+        "right": {
+          "type": "number",
+          "minimum": -1000,
+          "maximum": 1000
+        },
+        "forward": {
+          "type": "number",
+          "minimum": -1000,
+          "maximum": 1000
+        }
       },
       "additionalProperties": true
     },
     "obZone": {
       "type": "object",
       "properties": {
-        "name": { "type": "string" },
-        "points": { "type": "array", "minItems": 3, "maxItems": 64, "items": { "$ref": "#/$defs/planPoint" } }
+        "name": {
+          "type": "string"
+        },
+        "points": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/planPoint"
+          }
+        }
       },
-      "required": ["points"],
+      "required": [
+        "points"
+      ],
       "additionalProperties": true
     },
     "hole": {
       "type": "object",
       "properties": {
-        "par": { "type": "integer", "minimum": 1, "maximum": 8 },
-        "lengthMeters": { "type": "integer", "minimum": 1, "maximum": 2000 },
-        "shotLimit": { "type": "integer", "minimum": 0, "maximum": 20 },
-        "pinVariant": { "type": "string" },
-        "teeVariant": { "type": "string" },
-        "teeOffset": { "$ref": "#/$defs/localOffset" },
-        "basketOffset": { "$ref": "#/$defs/localOffset" },
-        "basketAnchor": { "enum": ["basket", "tee"] },
-        "teeYawDegrees": { "type": "number" },
-        "basketYawDegrees": { "type": "number" },
-        "teeEnabled": { "type": "boolean" },
-        "cardEnabled": { "type": "boolean" },
-        "basketEnabled": { "type": "boolean" },
-        "obZones": { "type": "array", "maxItems": 12, "items": { "$ref": "#/$defs/obZone" } },
-        "cardImage": { "$ref": "#/$defs/pngName" },
-        "mapTeePosition": { "$ref": "#/$defs/vector3" },
-        "mapBasketPosition": { "$ref": "#/$defs/vector3" }
+        "par": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "lengthMeters": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000
+        },
+        "shotLimit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
+        },
+        "pinVariant": {
+          "type": "string"
+        },
+        "teeVariant": {
+          "type": "string"
+        },
+        "teeOffset": {
+          "$ref": "#/$defs/localOffset"
+        },
+        "basketOffset": {
+          "$ref": "#/$defs/localOffset"
+        },
+        "basketAnchor": {
+          "enum": [
+            "basket",
+            "tee"
+          ]
+        },
+        "teeYawDegrees": {
+          "type": "number"
+        },
+        "basketYawDegrees": {
+          "type": "number"
+        },
+        "teeEnabled": {
+          "type": "boolean"
+        },
+        "cardEnabled": {
+          "type": "boolean"
+        },
+        "basketEnabled": {
+          "type": "boolean"
+        },
+        "obZones": {
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "$ref": "#/$defs/obZone"
+          }
+        },
+        "cardImage": {
+          "$ref": "#/$defs/pngName"
+        },
+        "mapTeePosition": {
+          "$ref": "#/$defs/vector3"
+        },
+        "mapBasketPosition": {
+          "$ref": "#/$defs/vector3"
+        }
       },
       "additionalProperties": true
     },
     "mapScene": {
-      "type": "object", "required": ["scenePath", "bundlePath"],
+      "type": "object",
+      "required": [
+        "scenePath",
+        "bundlePath"
+      ],
       "properties": {
-        "scenePath": { "type": "string", "pattern": "^[^/].*\\.unity$" },
-        "bundlePath": { "type": "string", "pattern": "^(?!/)(?!.*(^|/)\\.\\.?(/|$)).+$" },
+        "scenePath": {
+          "type": "string",
+          "pattern": "^[^/].*\\.unity$"
+        },
+        "bundlePath": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*(^|/)\\.\\.?(/|$)).+$"
+        },
         "dependencyBundlePaths": {
           "type": "array",
-          "items": { "type": "string", "pattern": "^(?!/)(?!.*(^|/)\\.\\.?(/|$)).+$" }
+          "items": {
+            "type": "string",
+            "pattern": "^(?!/)(?!.*(^|/)\\.\\.?(/|$)).+$"
+          }
         }
       },
       "additionalProperties": true
@@ -107,58 +296,270 @@
       "type": "object",
       "description": "Imported X/Z bounds set editor coordinates, automatic hole-sampling extent, and the fallback normal-play rectangle (expanded by 5% of the larger span, clamped to 10-40 m). groundY guides marker snapping and sampled-ground selection. Does not rescale the scene.",
       "properties": {
-        "minX": { "type": "number", "minimum": -10000, "maximum": 10000 },
-        "maxX": { "type": "number", "minimum": -10000, "maximum": 10000 },
-        "minZ": { "type": "number", "minimum": -10000, "maximum": 10000 },
-        "maxZ": { "type": "number", "minimum": -10000, "maximum": 10000 },
-        "groundY": { "type": "number", "minimum": -10000, "maximum": 10000 }
+        "minX": {
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
+        },
+        "maxX": {
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
+        },
+        "minZ": {
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
+        },
+        "maxZ": {
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
+        },
+        "groundY": {
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
+        }
       },
       "additionalProperties": true
     },
     "mapLighting": {
       "type": "object",
       "properties": {
-        "preserveLightmaps": { "type": "boolean" },
-        "supplementLighting": { "type": "boolean" },
-        "forceFallbackMaterials": { "type": "boolean" },
-        "forceUnlitMaterials": { "type": "boolean" },
-        "ignoreSourceTint": { "type": "boolean" },
-        "repairTerrainMaterials": { "type": "boolean" },
-        "repairTerrainTextureDetails": { "type": "boolean" },
-        "useBaseSkybox": { "type": "boolean" },
-        "disableCameraOcclusionCulling": { "type": "boolean" },
-        "hideHoloWalls": { "type": "boolean" },
-        "forceTreeMeshLods": { "type": "boolean" },
-        "exportFoliageDiagnostics": { "type": "boolean" },
-        "useLitFoliageMaterials": { "type": "boolean" },
-        "realtimeMapShadows": { "type": "boolean" },
-        "hideImportedParticles": { "type": "boolean" },
-        "generateTreeCanopyColliders": { "type": "boolean" },
-        "experimentalFoliageInteractions": { "type": "boolean" },
-        "useGameFoliageShader": { "type": "boolean" },
-        "preferBaseCourseSun": { "type": "boolean" },
-        "localLightIntensityMultiplier": { "type": "number", "minimum": 0, "maximum": 5 },
-        "suppressedEmissionTextures": { "type": "array", "maxItems": 32, "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S" } },
-        "hiddenLightFixtureTextures": { "type": "array", "maxItems": 32, "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S" } },
-        "suppressedLightRoots": { "type": "array", "maxItems": 32, "items": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "\\S" } },
-        "albedoBrightness": { "type": "number", "minimum": 0.5, "maximum": 3 },
-        "ambientIntensity": { "type": "number", "minimum": 0, "maximum": 2.5 },
-        "keyLightIntensity": { "type": "number", "minimum": 0, "maximum": 5 },
-        "keyLightYawDegrees": { "type": "number" },
-        "keyLightPitchDegrees": { "type": "number", "minimum": -89, "maximum": 89 },
-        "ambientColor": { "$ref": "#/$defs/color" },
-        "keyLightColor": { "$ref": "#/$defs/color" }
+        "preserveLightmaps": {
+          "type": "boolean"
+        },
+        "supplementLighting": {
+          "type": "boolean"
+        },
+        "forceFallbackMaterials": {
+          "type": "boolean"
+        },
+        "forceUnlitMaterials": {
+          "type": "boolean"
+        },
+        "ignoreSourceTint": {
+          "type": "boolean"
+        },
+        "repairTerrainMaterials": {
+          "type": "boolean"
+        },
+        "repairTerrainTextureDetails": {
+          "type": "boolean"
+        },
+        "useBaseSkybox": {
+          "type": "boolean"
+        },
+        "disableCameraOcclusionCulling": {
+          "type": "boolean"
+        },
+        "hideHoloWalls": {
+          "type": "boolean"
+        },
+        "forceTreeMeshLods": {
+          "type": "boolean"
+        },
+        "exportFoliageDiagnostics": {
+          "type": "boolean"
+        },
+        "useLitFoliageMaterials": {
+          "type": "boolean"
+        },
+        "realtimeMapShadows": {
+          "type": "boolean"
+        },
+        "hideImportedParticles": {
+          "type": "boolean"
+        },
+        "generateTreeCanopyColliders": {
+          "type": "boolean"
+        },
+        "experimentalFoliageInteractions": {
+          "type": "boolean"
+        },
+        "useGameFoliageShader": {
+          "type": "boolean"
+        },
+        "preferBaseCourseSun": {
+          "type": "boolean"
+        },
+        "localLightIntensityMultiplier": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "suppressedEmissionTextures": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "\\S"
+          }
+        },
+        "hiddenLightFixtureTextures": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "\\S"
+          }
+        },
+        "suppressedLightRoots": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "\\S"
+          }
+        },
+        "albedoBrightness": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 3
+        },
+        "ambientIntensity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2.5
+        },
+        "keyLightIntensity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "keyLightYawDegrees": {
+          "type": "number"
+        },
+        "keyLightPitchDegrees": {
+          "type": "number",
+          "minimum": -89,
+          "maximum": 89
+        },
+        "ambientColor": {
+          "$ref": "#/$defs/color"
+        },
+        "keyLightColor": {
+          "$ref": "#/$defs/color"
+        }
       },
       "additionalProperties": true
     },
     "color": {
-      "type": "object", "required": ["r", "g", "b"],
+      "type": "object",
+      "required": [
+        "r",
+        "g",
+        "b"
+      ],
       "properties": {
-        "r": { "type": "number", "minimum": 0, "maximum": 1 },
-        "g": { "type": "number", "minimum": 0, "maximum": 1 },
-        "b": { "type": "number", "minimum": 0, "maximum": 1 }
+        "r": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "g": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "b": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
       },
       "additionalProperties": true
+    },
+    "courseLayout": {
+      "type": "object",
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "default": {
+          "type": "boolean"
+        },
+        "holes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/holeOverride"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "holeOverride": {
+      "type": "object",
+      "required": [
+        "hole"
+      ],
+      "properties": {
+        "hole": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "par": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "lengthMeters": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000
+        },
+        "teeYawDegrees": {
+          "type": "number"
+        },
+        "basketYawDegrees": {
+          "type": "number"
+        },
+        "teeOffset": {
+          "$ref": "#/$defs/localOffsetOverride"
+        },
+        "basketOffset": {
+          "$ref": "#/$defs/localOffsetOverride"
+        },
+        "mapTeePosition": {
+          "$ref": "#/$defs/vector3"
+        },
+        "mapBasketPosition": {
+          "$ref": "#/$defs/vector3"
+        }
+      },
+      "additionalProperties": false
+    },
+    "localOffsetOverride": {
+      "type": "object",
+      "properties": {
+        "right": {
+          "type": "number"
+        },
+        "up": {
+          "type": "number"
+        },
+        "forward": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
     }
   }
 }
