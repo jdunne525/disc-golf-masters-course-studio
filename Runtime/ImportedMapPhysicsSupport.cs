@@ -14,6 +14,17 @@ internal static class ImportedMapPhysicsSupport
     {
         private readonly List<(Vector3 A, Vector3 B, Vector3 C)> _footprintTriangles = new();
 
+        // A uniform 2 m grid over the footprint decides which triangles a query can touch. The old
+        // per-query scan walked every footprint triangle - fine while a misplaced river never passed
+        // the bounds test, but a river draped around the holes put every in-bounds query through
+        // ~18k triangle tests with per-triangle allocations, and the game's per-step water and OB
+        // queries piled physics steps up until the session ground to a halt (100% CPU, frozen frame).
+        private const float GridCellMeters = 2f;
+        private bool _gridBuilt;
+        private float _gridMinX, _gridMinZ;
+        private int _gridW, _gridH;
+        private List<int>[] _grid = System.Array.Empty<List<int>>();
+
         public string Name { get; }
         public Bounds Bounds { get; }
         public float SurfaceY { get; }
@@ -26,6 +37,41 @@ internal static class ImportedMapPhysicsSupport
             Name = name;
             Bounds = bounds;
             SurfaceY = bounds.max.y;
+        }
+
+        private void BuildGrid()
+        {
+            _gridBuilt = true;
+            if (_footprintTriangles.Count == 0)
+            {
+                _grid = System.Array.Empty<List<int>>();
+                return;
+            }
+
+            _gridMinX = Bounds.min.x;
+            _gridMinZ = Bounds.min.z;
+            _gridW = Mathf.Max(1, Mathf.CeilToInt(Bounds.size.x / GridCellMeters));
+            _gridH = Mathf.Max(1, Mathf.CeilToInt(Bounds.size.z / GridCellMeters));
+            _grid = new List<int>[_gridW * _gridH];
+            for (var t = 0; t < _footprintTriangles.Count; t++)
+            {
+                var tri = _footprintTriangles[t];
+                var minX = Mathf.Min(tri.A.x, Mathf.Min(tri.B.x, tri.C.x));
+                var maxX = Mathf.Max(tri.A.x, Mathf.Max(tri.B.x, tri.C.x));
+                var minZ = Mathf.Min(tri.A.z, Mathf.Min(tri.B.z, tri.C.z));
+                var maxZ = Mathf.Max(tri.A.z, Mathf.Max(tri.B.z, tri.C.z));
+                var x0 = Mathf.Clamp(Mathf.FloorToInt((minX - _gridMinX) / GridCellMeters), 0, _gridW - 1);
+                var x1 = Mathf.Clamp(Mathf.FloorToInt((maxX - _gridMinX) / GridCellMeters), 0, _gridW - 1);
+                var z0 = Mathf.Clamp(Mathf.FloorToInt((minZ - _gridMinZ) / GridCellMeters), 0, _gridH - 1);
+                var z1 = Mathf.Clamp(Mathf.FloorToInt((maxZ - _gridMinZ) / GridCellMeters), 0, _gridH - 1);
+                for (var gz = z0; gz <= z1; gz++)
+                    for (var gx = x0; gx <= x1; gx++)
+                    {
+                        var slot = gz * _gridW + gx;
+                        if (_grid[slot] == null) _grid[slot] = new List<int>(4);
+                        _grid[slot].Add(t);
+                    }
+            }
         }
 
         public void AddFootprintMesh(Mesh mesh, Transform meshTransform)
@@ -55,6 +101,7 @@ internal static class ImportedMapPhysicsSupport
                         continue;
 
                     _footprintTriangles.Add((a, b, c));
+                    _gridBuilt = false;
                 }
             }
             catch (Exception ex)
@@ -72,27 +119,39 @@ internal static class ImportedMapPhysicsSupport
                 return false;
             if (_footprintTriangles.Count == 0)
                 return true;
+            if (!_gridBuilt)
+                BuildGrid();
 
-            var p = new Vector2(point.x, point.z);
-            for (var i = 0; i < _footprintTriangles.Count; i++)
+            var px = point.x;
+            var pz = point.z;
+            var gx = Mathf.Clamp(Mathf.FloorToInt((px - _gridMinX) / GridCellMeters), 0, _gridW - 1);
+            var gz = Mathf.Clamp(Mathf.FloorToInt((pz - _gridMinZ) / GridCellMeters), 0, _gridH - 1);
+            var cell = _grid[gz * _gridW + gx];
+            if (cell == null)
+                return false;
+
+            for (var ci = 0; ci < cell.Count; ci++)
             {
-                var triangle = _footprintTriangles[i];
-                var a = new Vector2(triangle.A.x, triangle.A.z);
-                var b = new Vector2(triangle.B.x, triangle.B.z);
-                var c = new Vector2(triangle.C.x, triangle.C.z);
-                var ab = b - a;
-                var ac = c - a;
-                var ap = p - a;
-                var denominator = Cross(ab, ac);
+                var tri = _footprintTriangles[cell[ci]];
+                var a = tri.A;
+                var b = tri.B;
+                var c = tri.C;
+                var abx = b.x - a.x;
+                var abz = b.z - a.z;
+                var acx = c.x - a.x;
+                var acz = c.z - a.z;
+                var apx = px - a.x;
+                var apz = pz - a.z;
+                var denominator = abx * acz - abz * acx;
                 if (Mathf.Abs(denominator) < 0.01f)
                     continue;
-                var weightB = Cross(ap, ac) / denominator;
-                var weightC = Cross(ab, ap) / denominator;
+                var weightB = (apx * acz - apz * acx) / denominator;
+                var weightC = (abx * apz - abz * apx) / denominator;
                 var weightA = 1f - weightB - weightC;
                 if (weightA < -0.01f || weightB < -0.01f || weightC < -0.01f)
                     continue;
 
-                surfaceY = triangle.A.y * weightA + triangle.B.y * weightB + triangle.C.y * weightC;
+                surfaceY = a.y * weightA + b.y * weightB + c.y * weightC;
                 return true;
             }
             return false;
@@ -200,9 +259,14 @@ internal static class ImportedMapPhysicsSupport
     private static int _waterHazardMarkerCount;
     private static int _waterObAreaCount;
 
-    public static void Prepare(Scene scene, string courseName, float waterLandingClearanceMeters = DefaultWaterLandingClearanceMeters)
+    public static void Prepare(
+        Scene scene,
+        string courseName,
+        float waterLandingClearanceMeters = DefaultWaterLandingClearanceMeters,
+        string bundleRelativePath = null)
     {
         Restore();
+        // Scene.isLoaded reads false on this build's interop; validity is what matters here.
         // Scene.isLoaded reads false on this build's interop; validity is what matters here.
         if (!scene.IsValid())
             return;
@@ -213,6 +277,7 @@ internal static class ImportedMapPhysicsSupport
             _waterLandingClearanceMeters = Mathf.Clamp(waterLandingClearanceMeters, 0f, 25f);
             _terrainLayer = LayerMask.NameToLayer(DiscCollision.k_TerrainLayerName);
             _waterLayer = ResolveWaterLayer(scene);
+            LoadWaterOutlines(bundleRelativePath, courseName);
 
             var roots = scene.GetRootGameObjects();
             var rejectedWaterCandidateCount = 0;
@@ -605,6 +670,7 @@ internal static class ImportedMapPhysicsSupport
         }
         TemporaryObjects.Clear();
         WaterSurfaces.Clear();
+        _waterOutlines.Clear();
         SeenWaterMeshes.Clear();
         WaterCutColliders.Clear();
         HandledDiscs.Clear();
@@ -901,14 +967,91 @@ internal static class ImportedMapPhysicsSupport
         area.insideIsOB = true;
         area.isHazard = false;
         area.hideLineAndFlagpoles = true;
-        area.bounds = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector2>(4);
-        area.bounds[0] = new Vector2(bounds.min.x, bounds.min.z);
-        area.bounds[1] = new Vector2(bounds.min.x, bounds.max.z);
-        area.bounds[2] = new Vector2(bounds.max.x, bounds.max.z);
-        area.bounds[3] = new Vector2(bounds.max.x, bounds.min.z);
+        // A river or lake outline from the map's water manifest wins over the renderer's
+        // bounding box: the box of a long winding water surface covers most of the map and
+        // would make nearly every landing out of bounds.
+        List<Vector2> outline = null;
+        if (!string.IsNullOrEmpty(sourceName) && _waterOutlines.TryGetValue(sourceName, out var candidate) && candidate != null && candidate.Count >= 3)
+            outline = candidate;
+        if (outline != null)
+        {
+            area.bounds = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector2>(outline.Count);
+            for (var i = 0; i < outline.Count; i++)
+                area.bounds[i] = outline[i];
+            Plugin.LogSource.LogInfo($"Registered the water OB area for '{sourceName}' from the map's water-manifest outline ({outline.Count} points) instead of its bounding box.");
+        }
+        else
+        {
+            area.bounds = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector2>(4);
+            area.bounds[0] = new Vector2(bounds.min.x, bounds.min.z);
+            area.bounds[1] = new Vector2(bounds.min.x, bounds.max.z);
+            area.bounds[2] = new Vector2(bounds.max.x, bounds.max.z);
+            area.bounds[3] = new Vector2(bounds.max.x, bounds.min.z);
+        }
         CourseScenePatcher.RegisterImportedWaterObArea(area);
         _waterObAreaCount++;
         return area;
+    }
+
+    // Water outlines a map ships beside its bundle ("Maps/<folder>/scene.bundle" ->
+    // <library>/Maps/<folder>/water-manifest.json): the designed water outline per water-surface
+    // object name, in scene metres. The OB registration uses these so a river's OB follows the
+    // river instead of the rectangle around it. Missing or malformed manifests leave the
+    // bounding-box fallback in place.
+    private static readonly Dictionary<string, List<Vector2>> _waterOutlines = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxWaterOutlinePoints = 4000;
+
+    internal static void LoadWaterOutlines(string bundleRelativePath, string courseName)
+    {
+        _waterOutlines.Clear();
+        if (string.IsNullOrWhiteSpace(bundleRelativePath))
+            return;
+        var normalized = bundleRelativePath.Replace('/', System.IO.Path.DirectorySeparatorChar)
+                                           .Replace('\\', System.IO.Path.DirectorySeparatorChar);
+        var folder = System.IO.Path.GetDirectoryName(normalized);
+        if (string.IsNullOrEmpty(folder))
+            return;
+        var path = System.IO.Path.Combine(ContentRoots.LibraryFolder, folder, "water-manifest.json");
+        if (!System.IO.File.Exists(path))
+            return;
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(path));
+            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object ||
+                !document.RootElement.TryGetProperty("surfaces", out var surfaces) ||
+                surfaces.ValueKind != System.Text.Json.JsonValueKind.Array)
+            {
+                Plugin.LogSource.LogWarning($"Water manifest '{path}' has no 'surfaces' array; water OB will fall back to bounding boxes.");
+                return;
+            }
+            foreach (var surface in surfaces.EnumerateArray())
+            {
+                if (surface.ValueKind != System.Text.Json.JsonValueKind.Object ||
+                    !surface.TryGetProperty("name", out var nameElement) || nameElement.ValueKind != System.Text.Json.JsonValueKind.String ||
+                    !surface.TryGetProperty("outline", out var outlineElement) || outlineElement.ValueKind != System.Text.Json.JsonValueKind.Array)
+                    continue;
+                var name = nameElement.GetString();
+                if (string.IsNullOrWhiteSpace(name) || _waterOutlines.ContainsKey(name))
+                    continue;
+                var outline = new List<Vector2>();
+                foreach (var point in outlineElement.EnumerateArray())
+                {
+                    if (point.ValueKind != System.Text.Json.JsonValueKind.Array || point.GetArrayLength() < 2)
+                        continue;
+                    if (outline.Count >= MaxWaterOutlinePoints)
+                        break;
+                    outline.Add(new Vector2(point[0].GetSingle(), point[1].GetSingle()));
+                }
+                if (outline.Count >= 3)
+                    _waterOutlines[name] = outline;
+            }
+            if (_waterOutlines.Count > 0)
+                Plugin.LogSource.LogInfo($"Loaded {_waterOutlines.Count} water outline(s) from '{path}' for '{courseName}'; water OB areas will follow the outlines.");
+        }
+        catch (Exception ex)
+        {
+            Plugin.LogSource.LogWarning($"Could not read the water manifest '{path}': {ex.Message}; water OB will fall back to bounding boxes.");
+        }
     }
 
     private static GameObject CreateWaterHazardObject(Scene scene, Vector3 position, Quaternion rotation, string courseName, string sourceName)

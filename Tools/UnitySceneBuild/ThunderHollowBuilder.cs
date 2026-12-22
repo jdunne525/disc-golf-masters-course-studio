@@ -12,6 +12,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -316,6 +317,7 @@ public static class ThunderHollowBuilder
             if (holesJson != null) BuildTeeFurniture(terrainJson, holesJson);
             if (groundJson != null && holesJson != null) BuildTufts(terrainJson, groundJson, holesJson, treesJson);
             BuildLighting(terrainJson);
+            var waterManifest = groundJson != null ? BuildWaterSurfaces(groundJson, terrainJson) : null;
 
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene, ScenePath);
@@ -325,6 +327,15 @@ public static class ThunderHollowBuilder
             SanitizeRenderers();
             AddSceneToBuildSettings();
             BuildBundle();
+            if (waterManifest != null)
+            {
+                // The designed water outlines ship beside the bundle (the trees-manifest pattern):
+                // the loader's water OB registration follows the river's shape instead of the
+                // rectangle around it.
+                var manifestPath = Path.Combine(Path.GetFullPath(BuildDir), "water-manifest.json");
+                File.WriteAllText(manifestPath, waterManifest.ToString());
+                Debug.Log($"{Cfg.courseId}: water manifest written to {manifestPath}");
+            }
             Debug.Log($"{Cfg.courseId}: BUILD COMPLETE");
         }
         catch (Exception e)
@@ -2145,30 +2156,22 @@ public static class ThunderHollowBuilder
         // albedo lands on the Studio colour instead of half as dark.
         var dirtMat = MakeScanRibbonMaterial($"{Cfg.courseId}PathDirtMaterial", 5f, HexColor("#9f8450"));
         var roadMat = MakeScanRibbonMaterial($"{Cfg.courseId}RoadMaterial", 6f, HexColor("#6b7280"));
-        // Streams are water, not paths: the name carries the water token the loader's water
-        // material rebind looks for, so the ribbon lands on the game's own water shader in game
-        // instead of shipping a source shader the game cannot migrate.
-        var waterMat = MakeScanRibbonMaterial($"{Cfg.courseId}WaterMaterial", 4f, HexColor("#2b8fd6"));
-
         var dirtVerts = new List<Vector3>(); var dirtUvs = new List<Vector2>(); var dirtTris = new List<int>();
         var roadVerts = new List<Vector3>(); var roadUvs = new List<Vector2>(); var roadTris = new List<int>();
-        var waterVerts = new List<Vector3>(); var waterUvs = new List<Vector2>(); var waterTris = new List<int>();
 
         foreach (var line in g.lines)
         {
             if (line.points == null || line.points.Count < 2) continue;
-            string kind = (line.kind ?? "").ToLowerInvariant();
-            if (kind == "wall")
-            {
-                // A wall is not a surface; drawing it as a dirt ribbon put a brown stripe where
-                // the map's own wall stands.
-                continue;
-            }
-            bool water = kind == "stream" || kind == "water" || kind == "river";
-            bool road = kind == "road";
-            var verts = road ? roadVerts : (water ? waterVerts : dirtVerts);
-            var uvs = road ? roadUvs : (water ? waterUvs : dirtUvs);
-            var tris = road ? roadTris : (water ? waterTris : dirtTris);
+            // A stream is water, not a walk: the draped water surfaces and the albedo's blue paint
+            // carry it, and a dirt ribbon over the river read as a walking path crossing the water.
+            if (string.Equals(line.kind, "stream", StringComparison.OrdinalIgnoreCase)) continue;
+            // A wall is not a surface either: a dirt ribbon put a brown stripe where the map's
+            // own wall stands.
+            if (string.Equals(line.kind, "wall", StringComparison.OrdinalIgnoreCase)) continue;
+            bool road = string.Equals(line.kind, "road", StringComparison.OrdinalIgnoreCase);
+            var verts = road ? roadVerts : dirtVerts;
+            var uvs = road ? roadUvs : dirtUvs;
+            var tris = road ? roadTris : dirtTris;
             float halfW = Math.Max(line.widthFt, 2f) * 0.5f * 0.9f * 0.3048f; // metres, inside the baked ribbon's feathered edge
             float alongFeet = 0f;
             for (int k = 0; k + 1 < line.points.Count; k++)
@@ -2211,7 +2214,6 @@ public static class ThunderHollowBuilder
 
         CreateRibbonObject($"{Cfg.courseId}PathOverlay", "th-path-overlay-dirt", dirtVerts, dirtUvs, dirtTris, dirtMat);
         CreateRibbonObject($"{Cfg.courseId}RoadOverlay", "th-path-overlay-road", roadVerts, roadUvs, roadTris, roadMat);
-        CreateRibbonObject($"{Cfg.courseId}WaterOverlay", "th-path-overlay-water", waterVerts, waterUvs, waterTris, waterMat);
         Debug.Log($"{Cfg.courseId}: path overlay ribbons built with Studio scan tiles (dirt paths, asphalt roads, water streams)");
     }
 
@@ -2530,6 +2532,131 @@ public static class ThunderHollowBuilder
         if (!File.Exists(bundleFile))
             throw new InvalidOperationException("AssetBundle build produced no 'scene' bundle file");
         Debug.Log($"{Cfg.courseId}: bundle written to {bundleFile} ({new FileInfo(bundleFile).Length / 1024f:F0} KB)");
+    }
+
+    // ---- water surfaces ----
+    // The document's water areas (the OSM river and lake imports) are painted flat into the ground
+    // bake. This pass adds them as real water surfaces draped over the terrain, so the loader finds
+    // them (water-named objects and a water-named material), rebinds them to the game's own water
+    // rendering, and registers the game's water hazards and OB areas over them. Each surface's
+    // designed outline ships beside the bundle as water-manifest.json.
+    const float WaterLiftMeters = 0.06f;
+
+    static StringBuilder BuildWaterSurfaces(GroundJson g, TerrainDataJson t)
+    {
+        var manifest = new StringBuilder();
+        manifest.Append("{\"surfaces\":[");
+        var first = true;
+        var waterMat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "Water Surface Mat" };
+        waterMat.SetColor("_BaseColor", new Color(0.16f, 0.42f, 0.55f, 1f));
+        waterMat.SetColor("_SpecularColor", Color.black);
+        waterMat.SetFloat("_Smoothness", 0f);
+        System.IO.Directory.CreateDirectory($"{AssetRoot}/Meshes");
+        int built = 0;
+        for (int wi = 0; wi < g.areas.Count; wi++)
+        {
+            var area = g.areas[wi];
+            if ((area.kind ?? "").ToLowerInvariant() != "water" || area.points == null || area.points.Count < 3)
+                continue;
+
+            // ground.json points to scene metres, the same mapping the albedo bake and the path
+            // ribbons use. The generator already mirrors the document's X when it writes the area,
+            // so mirroring again here put every river a map-width away from where the map paints it;
+            // the span maps are the ground mesh's own feet-to-metres extents.
+            float waterSpanX = Math.Max(g.maxXFt - g.minXFt, 1f);
+            float waterSpanY = Math.Max(g.maxYFt - g.minYFt, 1f);
+            var poly = new List<Vector2>(area.points.Count);
+            foreach (var p in area.points)
+                poly.Add(new Vector2((p.x - g.minXFt) / waterSpanX * t.widthMeters, (p.y - g.minYFt) / waterSpanY * t.lengthMeters));
+
+            // A ~1 m grid mask over the polygon decides which cells carry water.
+            const float cell = 1f;
+            float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
+            foreach (var p in poly)
+            {
+                minX = Mathf.Min(minX, p.x); maxX = Mathf.Max(maxX, p.x);
+                minZ = Mathf.Min(minZ, p.y); maxZ = Mathf.Max(maxZ, p.y);
+            }
+            int gw = Mathf.Max(2, Mathf.CeilToInt((maxX - minX) / cell) + 1);
+            int gh = Mathf.Max(2, Mathf.CeilToInt((maxZ - minZ) / cell) + 1);
+            if ((long)gw * gh > 1_000_000)
+            {
+                Debug.LogWarning($"{Cfg.courseId}: water area {wi + 1} spans {gw}x{gh} cells; skipped as too large for the water drape.");
+                continue;
+            }
+            var gridPts = new Vector2[poly.Count];
+            for (int k = 0; k < poly.Count; k++)
+                gridPts[k] = new Vector2((poly[k].x - minX) / cell, (poly[k].y - minZ) / cell);
+            var fill = new Color[gw * gh];
+            var mask = new bool[gw * gh];
+            FillPolygon(fill, gw, gridPts, Color.white, 1f, mask);
+
+            // Drape the mesh over the masked cells: every corner sits on the terrain with a small
+            // lift, so the water reads as filling the riverbed and follows its slope.
+            var verts = new List<Vector3>();
+            var tris = new List<int>();
+            var uvs = new List<Vector2>();
+            var normals = new List<Vector3>();
+            var at = new int[gw * gh];
+            for (int idx = 0; idx < at.Length; idx++) at[idx] = -1;
+            int VertexAt(int i, int j)
+            {
+                int slot = j * gw + i;
+                if (at[slot] >= 0) return at[slot];
+                float x = minX + i * cell, z = minZ + j * cell;
+                int vi = verts.Count;
+                verts.Add(new Vector3(x, SampleTerrainMeters(t, x, z) + WaterLiftMeters, z));
+                uvs.Add(new Vector2(x * 0.05f, z * 0.05f));
+                normals.Add(Vector3.up);
+                at[slot] = vi;
+                return vi;
+            }
+            for (int j = 0; j + 1 < gh; j++)
+                for (int i = 0; i + 1 < gw; i++)
+                {
+                    if (!mask[j * gw + i]) continue;
+                    // Up-facing quad: (x0,z0), (x0,z1), (x1,z1), (x1,z0).
+                    int v0 = VertexAt(i, j), v1 = VertexAt(i, j + 1), v2 = VertexAt(i + 1, j + 1), v3 = VertexAt(i + 1, j);
+                    tris.Add(v0); tris.Add(v1); tris.Add(v2);
+                    tris.Add(v0); tris.Add(v2); tris.Add(v3);
+                }
+            if (tris.Count == 0)
+            {
+                Debug.LogWarning($"{Cfg.courseId}: water area {wi + 1} painted no cells; skipped.");
+                continue;
+            }
+
+            var mesh = new Mesh { name = $"water-surface-{wi + 1}", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+            mesh.vertices = verts.ToArray();
+            mesh.triangles = tris.ToArray();
+            mesh.uv = uvs.ToArray();
+            mesh.normals = normals.ToArray();
+            mesh.RecalculateBounds();
+            AssetDatabase.CreateAsset(mesh, $"{AssetRoot}/Meshes/water-{wi + 1}.mesh");
+
+            var go = new GameObject($"Water Surface {built + 1}");
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = waterMat;
+            var mc = go.AddComponent<MeshCollider>();
+            mc.sharedMesh = mesh;
+            mc.convex = false;
+            built++;
+
+            if (!first) manifest.Append(',');
+            first = false;
+            manifest.Append("{\"name\":\"").Append(go.name).Append("\",\"outline\":[");
+            for (int k = 0; k < poly.Count; k++)
+            {
+                if (k > 0) manifest.Append(',');
+                manifest.Append('[')
+                    .Append(poly[k].x.ToString("R", CultureInfo.InvariantCulture)).Append(',')
+                    .Append(poly[k].y.ToString("R", CultureInfo.InvariantCulture)).Append(']');
+            }
+            manifest.Append("]}");
+        }
+        manifest.Append("]}");
+        Debug.Log($"{Cfg.courseId}: {built} water surface(s) draped over the document's water areas; the loader rebinds them to the game water and registers their hazards.");
+        return manifest;
     }
 
     // ---- ground bake ----
