@@ -14,6 +14,9 @@ internal static class ImportedTerrainIsolation
     private static readonly Dictionary<int, (SurfaceMapper Mapper, bool Enabled)> Mappers = new();
     private static readonly Dictionary<int, (DiscBehaviour Disc, Terrain Terrain)> Discs = new();
 
+    // The mappers this pass suspended, for the surface bridge to adopt one of.
+    internal static System.Collections.Generic.IEnumerable<SurfaceMapper> SuspendedMappers => Mappers.Values.Select(entry => entry.Mapper);
+
     public static void RememberHiddenTerrain(Terrain terrain)
     {
         if (terrain != null)
