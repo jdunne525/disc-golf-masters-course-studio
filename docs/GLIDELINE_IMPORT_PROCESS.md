@@ -313,9 +313,12 @@ cleanly (table above). What it reveals beyond Thunder Hollow:
 - The new item schema: `area` (woods/rough/green/field/water/sand), `line` (road/path/stream),
   `structure` (148 buildings with wall/trim/roof colours, 3 shelters), `amenity` (parking,
   restrooms) — all exported by stage 1b.
-- Tee/basket pairing across multiple layouts: Dellwood has 3 layouts (Blue/White/Red) and its
-  `items` hold 25 tees (18 white, 6 red, 1 blue) and 27 baskets (18 at position A, 9 at B). The
-  generator filters by the active layout's tee level and pin position and pairs all 18 holes.
+- Tee/basket pairing across multiple layouts: Dellwood's export carries 3 layouts (Blue/White/Red,
+  all pin A) and its `items` hold 25 tees (18 white, 6 red, 1 blue) and 27 baskets (18 at position
+  A, 9 at B). The generator filters by the active layout's tee level and pin position and pairs all
+  18 holes. The local document copy (backed up before editing) was later extended to six layouts -
+  the A set renamed "Blue/White/Red A" plus "Blue/White/Red B" over the same 9 B-pin baskets - and
+  the generator merges them into the one installed course.
 - The embedded background photo decodes.
 
 ### What Dellwood needs that Thunder Hollow never exercised
@@ -330,7 +333,7 @@ Closed by the any-course-import work (`plans/glideline-any-course-import.md`):
 | **Sun comes from the document** | `course-build.json` carries the document's `style.sunAngle`/`sunHeight` (Thunder 250/80, Dellwood 315/38); the builder reads it. |
 | **`par` mostly missing** | `gen-course-json.cjs` takes the document's `par` when present (1–8), else 3, and computes `lengthMeters` along the dogleg line. |
 | **No `mapLighting` block** | The generator writes the proven `mapLighting` block (`experimentalFoliageInteractions: true` and the render flags). |
-| **Multi-layout courses** | A multi-layout document generates **one** course record whose `layouts` array carries the variants over the base (active-layout) holes; holes a variant does not override play the base (white) tee. Dellwood merged that way: White 18 base holes, Red 6 overrides, Blue 1. `VerifyGlideLineHoles.cjs` validates the base and every variant (or one with `--layout`); `--split-layouts` still emits the older separate records (`mapFileFormat 1`). |
+| **Multi-layout courses** | A multi-layout document generates **one** course record whose `layouts` array carries the variants over the base (active-layout) holes; holes a variant does not override play the base (white) tee. Dellwood merged that way into six layouts - Blue/White/Red on pin A (White 18 base holes, Red 6 overrides, Blue 1) plus Blue/White/Red on pin B (1/9/3 overrides over the document's nine B-pin baskets). `VerifyGlideLineHoles.cjs` validates the base and every variant (or one with `--layout`); `--split-layouts` still emits the older separate records (`mapFileFormat 1`). |
 | **Rough grass streaked green lines across the sky** | Dellwood's single merged rough-grass renderer (7,690 tufts, 92,280 verts) streaked thin green lines across the sky in game on 2026-12-19 while every smaller tuft renderer stayed clean; the renderer was disabled in `.144` pending a cause. Fixed 2026-12-21: the game's own grass handling was checked first and is not usable on imported maps (the game grows grass as Terrain detail prototypes — `Dgm.FoliageSpawner`/`Dgm.GrassDetailField`/`Dgm.GrassDetailSystem` all key off a `UnityEngine.Terrain` — and the imported ground is a mesh with no Terrain, whose detail prototypes this build's interop cannot write), so the fix stays in the builder: merged tuft meshes pin 32-bit indices (the same 16-bit-wrap fix as the ground mesh, `.147`), and rough grass is chunked into ≤3,800-tuft renderers (≤45,600 verts, inside the range the fairway grass already proves clean) each with its own material asset so static batching cannot re-merge them into the oversized batch the shared tuft material once made. Rebuilt and verified in game: the loader census gained exactly the three chunk renderers (LeafCutout 8,554 → 8,557), tufts render, and no sky lines across the checked views. |
 
 Still open (fidelity, awaiting in-game acceptance to prioritise):
