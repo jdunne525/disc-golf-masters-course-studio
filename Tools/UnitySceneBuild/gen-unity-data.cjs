@@ -239,7 +239,12 @@ for (const item of (doc.items || [])) {
 // same manifest the builder reads: feet to metres like everything else, appended after the drawn
 // trees in both files, in the manifest's own order. Exports without src tags (version-1 style)
 // contribute nothing, so an old manifest leaves trees.json exactly as it was.
-const MANIFEST = process.argv[4] || path.join(path.resolve(OUT), '..', '..', 'studio-tree-export', 'manifest.json');
+// argv[4] is the manifest path only when it was given one: ImportGlideLineAssets.cjs passes
+// '--course-id <id>' after the two positional args, so argv[4] can be that flag, and reading
+// it as a path finds nothing and silently drops the forest.
+const MANIFEST = process.argv[4] && !process.argv[4].startsWith('--')
+  ? process.argv[4]
+  : path.join(path.resolve(OUT), '..', '..', 'studio-tree-export', 'manifest.json');
 let forestAdded = 0;
 if (fs.existsSync(MANIFEST)) {
   const manifest = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));

@@ -29,12 +29,19 @@ param(
     [string]$BaseCourse = 'MinokaSprings',
     # Course id: the GameObject prefix, the Assets/ folder and the scene name. Default: a slug of the document name.
     [string]$CourseId = '',
+    # The loader course id written into the JSON (and the Maps/<id>-map folder the bundle goes
+    # to). Default: the same slug of the document name. Set it to build a second copy of a
+    # document under its own id - a pipeline test that must not touch the installed course.
+    [string]$Id = '',
     # The GlideLine Studio checkout (asset source and, for tree export, the dev server root).
     [string]$StudioRoot = 'G:\work\git\GlideLine',
     # Vendored Studio asset store root (VendorStudioAssets.ps1 writes <StoreRoot>\<version>).
     [string]$StoreRoot = '',
     # Unity project the scene is built in. Defaults to the existing thunder-unity sandbox project.
     [string]$UnityProject = '',
+    # Unity editor used for the batch build. Default: the version the project itself names
+    # (ProjectSettings/ProjectVersion.txt), looked for under C:\UnityEditors and the Unity Hub.
+    [string]$UnityExe = '',
     # Where the loader course JSONs and provenance.json are written.
     [string]$OutputDir = '',
     # Studio tree export and the Unity build are optional; pass to force-skip them.
@@ -56,7 +63,21 @@ if (-not $OutputDir) { $OutputDir = Join-Path $repo ('_sandbox\' + $CourseId.ToL
 if (-not (Test-Path -LiteralPath $UnityProject -PathType Container)) {
     throw "Unity project $UnityProject not found; create one with the Unity scene-build setup or pass -UnityProject."
 }
-$UnityExe = 'C:\Program Files\Unity\Hub\Editor\6000.3.27f1\Editor\Unity.exe'
+if (-not $UnityExe) {
+    # The sandbox project moves with the editor it was last opened in; build with the version
+    # its ProjectVersion.txt names instead of a pinned one that may not match its packages.
+    $versionFile = Join-Path $UnityProject 'ProjectSettings\ProjectVersion.txt'
+    $editorVersion = ''
+    if (Test-Path -LiteralPath $versionFile -PathType Leaf) {
+        $line = Get-Content -LiteralPath $versionFile | Select-String -Pattern 'm_EditorVersion:' | Select-Object -First 1
+        if ($line) { $editorVersion = ($line.Line -split ':', 2)[1].Trim() }
+    }
+    foreach ($root in @('C:\UnityEditors', 'C:\Program Files\Unity\Hub\Editor')) {
+        $candidate = if ($editorVersion) { Join-Path $root "$editorVersion\Editor\Unity.exe" } else { '' }
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) { $UnityExe = $candidate; break }
+    }
+}
+if (-not $UnityExe) { $UnityExe = 'C:\Program Files\Unity\Hub\Editor\6000.3.27f1\Editor\Unity.exe' }
 
 $stage = 0
 function Report([string]$Name, [string]$State, [string]$Detail) {
@@ -77,8 +98,78 @@ if (-not $doc.layouts -or @($doc.layouts).Count -lt 1) { $problems += 'the docum
 if ($problems.Count) { throw ("Document probe failed: " + ($problems -join '; ') + ".") }
 Report 'validate' 'ok' "$([IO.Path]::GetFileName($docFull)): $(@($doc.holes).Count) holes, $(@($doc.layouts).Count) layouts, course id '$CourseId'"
 
-# ---- 2. Assets: store + data ----
+# ---- 2. Studio tree export ----
+# The export is what makes an imported course look like the Studio document it came from:
+# the classic look-alikes the builder falls back to are flat crowns on bare cylinders whose
+# materials point at textures the export is the one that copies into the project, and the
+# measured/woods trees of a real forest area only exist in it. It runs BEFORE the data stage,
+# because gen-unity-data appends the manifest's trees to trees.json one-to-one and the builder
+# refuses a manifest and a trees.json that disagree. The two dev servers it needs (the GlideLine
+# vite dev server on 5199 and serve-doc.cjs on 8791) are started here when nothing answers on
+# their ports and stopped again afterwards when this script started them.
 $stage = 2
+if ($SkipTreeExport) {
+    Report 'trees' 'skipped' '-SkipTreeExport; the builder uses its classic tree look-alikes, which do NOT match a course built with Studio trees'
+} else {
+    $exportScript = Join-Path $PSScriptRoot 'ExportStudioTrees\run-export.cjs'
+    $canExport = (Test-Path -LiteralPath (Join-Path $StudioRoot 'node_modules\playwright') -PathType Container)
+    if (-not $canExport) {
+        Report 'trees' 'hand-off' "no Studio node_modules at $StudioRoot; run 'npm install' there, then: node Tools\ExportStudioTrees\run-export.cjs --doc `"$docFull`" --unity `"$UnityProject`""
+    } else {
+        # A port in LISTEN is not a server that answers: a vite shutting down keeps its socket
+        # for a moment, so readiness is an HTTP answer, the way the export page reaches it.
+        function Wait-Server([string]$Url, [int]$Tries) {
+            for ($i = 0; $i -lt $Tries; $i++) {
+                try {
+                    Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop | Out-Null
+                    return $true
+                } catch { Start-Sleep -Milliseconds 500 }
+            }
+            return $false
+        }
+        $mine = @()
+        $ready = $true
+        foreach ($spec in @(
+            @{ Port = 5199; Name = 'vite dev server'; Url = 'http://localhost:5199/export-trees.html' },
+            @{ Port = 8791; Name = 'serve-doc'; Url = 'http://127.0.0.1:8791/__doc.json' }
+        )) {
+            if (-not (Get-NetTCPConnection -LocalPort $spec.Port -State Listen -ErrorAction SilentlyContinue)) {
+                $proc = if ($spec.Port -eq 5199) {
+                    Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', 'npx', 'vite', '--port', '5199', '--strictPort' `
+                        -WorkingDirectory $StudioRoot -WindowStyle Hidden -PassThru
+                } else {
+                    # The document path carries spaces and parentheses; quote it or node reads a
+                    # truncated path and exits before the port ever listens.
+                    Start-Process -FilePath 'node' -ArgumentList ('"' + (Join-Path $PSScriptRoot 'ExportStudioTrees\serve-doc.cjs') + '"'), ('"' + $docFull + '"') `
+                        -WindowStyle Hidden -PassThru
+                }
+                $mine += $proc
+            }
+            if (-not (Wait-Server $spec.Url 60)) {
+                $ready = $false
+                Report 'trees' 'hand-off' "$($spec.Name) did not answer on port $($spec.Port) within 30 s; start it yourself and re-run"
+            }
+        }
+        if ($ready) {
+            Write-Host 'Exporting Studio tree meshes (the dev servers are up or were started here)...'
+            & node $exportScript --doc $docFull --unity $UnityProject --glideline $StudioRoot
+            if ($LASTEXITCODE -ne 0) {
+                Report 'trees' 'hand-off' "export failed (exit $LASTEXITCODE); the servers this run started are stopped - start 'npx vite --port 5199 --strictPort' in the Studio repo and 'node Tools\ExportStudioTrees\serve-doc.cjs', then re-run"
+            } else {
+                Report 'trees' 'ok' 'Studio tree meshes exported'
+            }
+        }
+        foreach ($proc in $mine) {
+            # The vite entry is a cmd.exe wrapper; killing only its pid leaves npx and node
+            # listening, so take the whole tree.
+            try { & taskkill.exe /F /T /PID $proc.Id 2>$null | Out-Null } catch { }
+            try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch { }
+        }
+    }
+}
+
+# ---- 3. Assets: store + data ----
+$stage = 3
 $studioVersion = ''
 try { $studioVersion = [string](Get-Content -LiteralPath (Join-Path $StudioRoot 'package.json') -Raw | ConvertFrom-Json).version } catch { $studioVersion = '' }
 if (-not (Test-Path -LiteralPath (Join-Path $StudioRoot 'public') -PathType Container)) {
@@ -94,25 +185,6 @@ $assetsDir = Join-Path $UnityProject 'Assets'
 if ($LASTEXITCODE -ne 0) { throw "Asset import failed with exit code $LASTEXITCODE." }
 Report 'assets' 'ok' "Studio $studioVersion; data regenerated into $assetsDir\Data"
 
-# ---- 3. Studio tree export (optional) ----
-$stage = 3
-if ($SkipTreeExport) {
-    Report 'trees' 'skipped' '-SkipTreeExport; the builder uses its classic tree look-alikes'
-} else {
-    $exportScript = Join-Path $PSScriptRoot 'ExportStudioTrees\run-export.cjs'
-    $canExport = (Test-Path -LiteralPath (Join-Path $StudioRoot 'node_modules\playwright') -PathType Container)
-    if ($canExport) {
-        Write-Host 'Exporting Studio tree meshes (needs the GlideLine vite dev server on 5199 and serve-doc on 8791)...'
-        & node $exportScript --doc $docFull --unity $UnityProject --glideline $StudioRoot
-        if ($LASTEXITCODE -ne 0) {
-            Report 'trees' 'hand-off' "export failed (exit $LASTEXITCODE); start 'npx vite --port 5199 --strictPort' in the Studio repo and 'node Tools\ExportStudioTrees\serve-doc.cjs', then re-run"
-        } else {
-            Report 'trees' 'ok' 'Studio tree meshes exported'
-        }
-    } else {
-        Report 'trees' 'hand-off' "no Studio node_modules at $StudioRoot; run 'npm install' there, then: node Tools\ExportStudioTrees\run-export.cjs --doc `"$docFull`" --unity `"$UnityProject`""
-    }
-}
 
 # ---- 4. Unity scene build (optional) ----
 $bundlePath = ''
@@ -120,7 +192,7 @@ $stage = 4
 if ($SkipUnityBuild) {
     Report 'unity' 'skipped' '-SkipUnityBuild'
 } elseif (-not (Test-Path -LiteralPath $UnityExe -PathType Leaf)) {
-    Report 'unity' 'hand-off' "no Unity 6000.3.27f1 at $UnityExe; run: `"$UnityExe`" -batchmode -nographics -projectPath `"$UnityProject`" -executeMethod ThunderHollowBuilder.Run -quit"
+    Report 'unity' 'hand-off' "no Unity editor at $UnityExe; run: `"$UnityExe`" -batchmode -nographics -projectPath `"$UnityProject`" -executeMethod ThunderHollowBuilder.Run -quit"
 } else {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'UnitySceneBuild\ThunderHollowBuilder.cs'), (Join-Path $PSScriptRoot 'UnitySceneBuild\StudioTreeKit.cs') -Destination (Join-Path $UnityProject 'Assets\Editor') -Force
     $unityLog = Join-Path $env:TEMP ('dgm-studio-course-build-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
@@ -137,6 +209,7 @@ if ($SkipUnityBuild) {
 $stage = 5
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 $courseArgs = @((Join-Path $PSScriptRoot 'UnitySceneBuild\gen-course-json.cjs'), $docFull, '--base-course', $BaseCourse, '--out', $OutputDir, '--scene-id', $CourseId)
+if ($Id) { $courseArgs += @('--id', $Id) }
 & node @courseArgs
 if ($LASTEXITCODE -ne 0) { throw "Course JSON generation failed with exit code $LASTEXITCODE." }
 $provenance = Get-Content -LiteralPath (Join-Path $OutputDir 'provenance.json') -Raw | ConvertFrom-Json

@@ -242,8 +242,13 @@ if (treesPath) {
   });
   const treesDoc = (doc.items || []).filter((i) => i.type === 'tree' && !inClearedCorridor(i));
   const treesJson = JSON.parse(fs.readFileSync(treesPath, 'utf8')).trees || [];
-  if (treesJson.length !== treesDoc.length)
+  // The sidecar carries the document's drawn trees first and the export's measured/forest
+  // trees appended after them, so it is allowed to hold more trees than the document; fewer
+  // would mean drawn trees went missing, which is the mismatch worth failing on.
+  if (treesJson.length < treesDoc.length)
     note(`tree count: document ${treesDoc.length}, sidecar ${treesJson.length}`);
+  else if (treesJson.length !== treesDoc.length)
+    console.log(`tree count: document ${treesDoc.length}, sidecar ${treesJson.length} (${treesJson.length - treesDoc.length} measured/forest trees from the export appended)`);
   let worst = 0, worstAt = -1;
   const n = Math.min(treesJson.length, treesDoc.length);
   for (let i = 0; i < n; i++) {

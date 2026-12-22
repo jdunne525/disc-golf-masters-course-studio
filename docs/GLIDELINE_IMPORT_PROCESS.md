@@ -119,6 +119,14 @@ node Tools\ExportStudioTrees\serve-doc.cjs "<course document>"        # + vite o
 node Tools\ExportStudioTrees\run-export.cjs --doc "<course document>" --unity <project> --glideline <studio repo>
 ```
 
+`Tools/ImportStudioCourse.ps1` runs this export by default, before the data stage - gen-unity-data
+appends the manifest's trees to `trees.json` one-to-one and the builder refuses a manifest and a
+`trees.json` that disagree - and starts the two dev servers it needs when nothing answers on their
+ports, stopping them again afterwards when it started them. `-SkipTreeExport` remains as an explicit
+opt-out; the log says its result does not match a course built with Studio trees, because the
+look-alikes the builder then places are flat crowns on bare cylinders and the measured forest area
+of the document simply is not there.
+
 A headless Chromium grows all course trees through Studio's real `create3dTree` path
 (`@dgreenheck/ez-tree`) and writes, per unique tree proto (Thunder Hollow: 117 protos):
 `tree_N_{bark,leaves}.obj` (positions, normals, UVs), the 12 runtime textures as vertically
@@ -196,15 +204,18 @@ validators pass), so the second-course path is the same code path, not a fork.
 ## Stage 3 — Assemble and install the map package
 
 **One command runs the creator chain.** `Tools/ImportStudioCourse.ps1 -DocumentPath <course.dgcourse>
--BaseCourse <game course> [-CourseId <id>]` runs the document probe, the Studio asset store
-(see `Tools/VendorStudioAssets.ps1`), the asset import and data regeneration, the optional Studio
-tree export, the Unity scene build, `Tools/UnitySceneBuild/gen-course-json.cjs` (one loader-format
+-BaseCourse <game course> [-CourseId <id>] [-Id <course id>]` runs the document probe, the Studio
+tree export (stage 2, with its dev servers started and stopped by the script), the Studio asset
+store (see `Tools/VendorStudioAssets.ps1`) and the asset import and data regeneration, the Unity
+scene build, `Tools/UnitySceneBuild/gen-course-json.cjs` (one loader-format
 record per document; a multi-layout document merges into a single course whose `layouts` array
 carries the variants - see `docs/COURSE_FORMAT.md#course-layouts` - with provenance) and both
 validators, reporting each stage. When the tree
 harness or Unity is missing it prints the hand-off command instead of failing silently. Creators set
 up the layer once with `Tools/Setup-CourseStudioCreator.ps1 -PluginRoot <plugin folder>`.
-`--split-layouts` keeps the older one-record-per-layout emission.
+`--split-layouts` keeps the older one-record-per-layout emission, and `-Id` writes the loader
+course id into the JSON and its `Maps/<id>-map` bundle folder, so one document can be built under
+ a second id - a pipeline test that must not touch the installed course.
 
 The course JSON is **generated, not hand-assembled**: `gen-course-json.cjs` writes
 `schemaVersion 2` records with document-direct positions, terrain-sampled heights, dogleg playing
