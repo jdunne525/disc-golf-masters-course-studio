@@ -2163,6 +2163,9 @@ public static class ThunderHollowBuilder
         foreach (var line in g.lines)
         {
             if (line.points == null || line.points.Count < 2) continue;
+            // A stream is water, not a walk: the draped water surfaces and the albedo's blue paint
+            // carry it, and a dirt ribbon over the river read as a walking path crossing the water.
+            if (string.Equals(line.kind, "stream", StringComparison.OrdinalIgnoreCase)) continue;
             bool road = string.Equals(line.kind, "road", StringComparison.OrdinalIgnoreCase);
             var verts = road ? roadVerts : dirtVerts;
             var uvs = road ? roadUvs : dirtUvs;
@@ -2554,11 +2557,15 @@ public static class ThunderHollowBuilder
             if ((area.kind ?? "").ToLowerInvariant() != "water" || area.points == null || area.points.Count < 3)
                 continue;
 
-            // Document feet to scene metres, the same mapping the ground bake uses: the scene is
-            // mirrored about X, so scene x = (maxXFt - docX) * FtToM and scene z = docY * FtToM.
+            // ground.json points to scene metres, the same mapping the albedo bake and the path
+            // ribbons use. The generator already mirrors the document's X when it writes the area,
+            // so mirroring again here put every river a map-width away from where the map paints it;
+            // the span maps are the ground mesh's own feet-to-metres extents.
+            float waterSpanX = Math.Max(g.maxXFt - g.minXFt, 1f);
+            float waterSpanY = Math.Max(g.maxYFt - g.minYFt, 1f);
             var poly = new List<Vector2>(area.points.Count);
             foreach (var p in area.points)
-                poly.Add(new Vector2((g.maxXFt - p.x) * FtToM, p.y * FtToM));
+                poly.Add(new Vector2((p.x - g.minXFt) / waterSpanX * t.widthMeters, (p.y - g.minYFt) / waterSpanY * t.lengthMeters));
 
             // A ~1 m grid mask over the polygon decides which cells carry water.
             const float cell = 1f;
