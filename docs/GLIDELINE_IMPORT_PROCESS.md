@@ -233,7 +233,15 @@ your custom courses and maps live"). The installed layout is:
 <library>/Courses/<id>-card.png      card image
 <library>/Maps/<id>-map/scene.bundle        the AssetBundle
 <library>/Maps/<id>-map/trees-manifest.json the tree manifest (plain file)
+<library>/Maps/<id>-map/water-manifest.json  the water outlines (plain file, optional)
 ```
+
+The scene builder drapes a real water surface over every `water` area of the document (the OSM
+river and lake imports), named `Water Surface n` with the `Water Surface Mat` material, so the
+loader rebinds them to the game water and registers hazards. `water-manifest.json` carries each
+surface's outline (`{"surfaces":[{"name":"Water Surface 1","outline":[[x,z],...]}]}`, scene
+metres) and the loader's water OB registration follows those outlines instead of bounding boxes;
+a map without it falls back to bounding-box OB.
 
 - `schemaVersion` — must be `1` or `2` (the loader rejects anything else with
   `Unsupported schemaVersion`). **This is the field most often broken by hand-editing.**
