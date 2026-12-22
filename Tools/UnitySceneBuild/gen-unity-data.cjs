@@ -318,6 +318,29 @@ for (const item of (doc.items || [])) {
     lines.push({ kind: item.kind, color: def.color, widthFt: width, points: item.points.map(pt) });
   }
 }
+// Streams are water, not paths: the scene builder drapes water surfaces and cuts water OB from
+// water areas only, so every stream/water/river line is expanded into a ribbon polygon of its own
+// width and carried as a water area. Without this a map whose river is drawn as a line (Knoch
+// Knolls) gets no water at all once the path bake stops drawing streams as walking paths.
+for (const line of lines) {
+  if (!['stream', 'water', 'river'].includes((line.kind || '').toLowerCase())) continue;
+  const half = Math.max(line.widthFt, 2) / 2;
+  const left = [];
+  const right = [];
+  for (let i = 0; i < line.points.length; i++) {
+    const p = line.points[i];
+    const prev = line.points[Math.max(0, i - 1)];
+    const next = line.points[Math.min(line.points.length - 1, i + 1)];
+    let dx = next.x - prev.x;
+    let dy = next.y - prev.y;
+    const len = Math.hypot(dx, dy) || 1;
+    dx /= len; dy /= len;
+    left.push({ x: p.x - dy * half, y: p.y + dx * half });
+    right.push({ x: p.x + dy * half, y: p.y - dx * half });
+  }
+  right.reverse();
+  areas.push({ kind: 'water', color: (STYLE_AREA && STYLE_AREA.water) || '#2b8fd6', alpha: 0.55, points: left.concat(right) });
+}
 // Painted ground squares: one texel per painted square, as Studio's ground paint. The document's
 // groundPaint is a map of "<grid x>,<grid y>" keys; values may be a colour or { color }.
 const paint = [];

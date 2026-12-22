@@ -90,6 +90,8 @@ internal sealed partial class CourseRegistry
 
     private bool NeedsCourseEntries(CourseSelectionViewController view)
     {
+        if (_soloConfigRegistrationLive)
+            return false;
         var entryKey = GridEntryKey(view);
         return _records.Any(record =>
             (record.Layout == null && !record.BaseCourseWarningLogged) ||
@@ -98,6 +100,15 @@ internal sealed partial class CourseRegistry
 
     public void TickCourseSelectionLoading()
     {
+        // The game fills SoloConfiguration.courses late in its start-up; retry once a second until
+        // an instance holds a list, so registration stops depending on which moment the first
+        // attempt caught.
+        if (!_soloConfigRegistrationLive && Time.unscaledTime >= _nextSoloConfigRetry)
+        {
+            _nextSoloConfigRetry = Time.unscaledTime + 1f;
+            RegisterCoursesIntoSoloConfiguration();
+        }
+
         if (_pendingCourseSelectionView != null && _selectionLoadGate.ReadyToPrepare(Time.frameCount))
             PreparePendingCourseSelection();
 
@@ -157,6 +168,13 @@ internal sealed partial class CourseRegistry
     }
 
     private readonly System.Collections.Generic.Dictionary<System.IntPtr, int> _lastGoodChildCount = new();
+
+    // Once the game's own solo course list has taken our courses, the game draws the cards from
+    // that list on every bind; pushing our own copies on top of it is what stacked a second card
+    // beside each course after a re-entry. From that point on the push path stays idle and the
+    // game's list is the only source of the cards.
+    private bool _soloConfigRegistrationLive;
+    private float _nextSoloConfigRetry;
 
     private SoloModeViewController _soloController;
     private bool _autoStarted;
@@ -443,6 +461,7 @@ internal sealed partial class CourseRegistry
                 }
 
                 _log.LogInfo($"SoloConfiguration registration: instance {instances} holds {cfg.courses.Count} course(s).");
+                _soloConfigRegistrationLive = true;
 
                 foreach (var record in _records)
                 {
@@ -473,6 +492,13 @@ internal sealed partial class CourseRegistry
     {
         if (view == null)
             return;
+
+        if (_soloConfigRegistrationLive)
+        {
+            // The game draws our cards from SoloConfiguration.courses itself; pushing copies here
+            // would stack a second card beside each one the next time the grid is built.
+            return;
+        }
 
         var grid = view.coursesGrid;
         var entryKeyPrefix = GridEntryKey(view);
