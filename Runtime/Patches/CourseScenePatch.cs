@@ -738,7 +738,7 @@ internal static partial class CourseScenePatcher
 
         ClearImportedMapOutOfBounds(courseManager, count, custom.Definition.Name, mapScene, mapBounds);
 
-        ImportedMapPhysicsSupport.Prepare(mapScene, custom.Definition.Name, custom.Definition.WaterLandingClearanceMeters);
+        ImportedMapPhysicsSupport.Prepare(mapScene, custom.Definition.Name, custom.Definition.WaterLandingClearanceMeters, custom.Definition.MapScene?.BundlePath);
 
         var spawnTeePos = Vector3.zero;
         var spawnBasketPos = Vector3.zero;

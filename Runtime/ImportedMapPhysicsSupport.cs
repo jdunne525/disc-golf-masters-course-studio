@@ -200,7 +200,11 @@ internal static class ImportedMapPhysicsSupport
     private static int _waterHazardMarkerCount;
     private static int _waterObAreaCount;
 
-    public static void Prepare(Scene scene, string courseName, float waterLandingClearanceMeters = DefaultWaterLandingClearanceMeters)
+    public static void Prepare(
+        Scene scene,
+        string courseName,
+        float waterLandingClearanceMeters = DefaultWaterLandingClearanceMeters,
+        string bundleRelativePath = null)
     {
         Restore();
         // Scene.isLoaded reads false on this build's interop; validity is what matters here.
@@ -213,6 +217,7 @@ internal static class ImportedMapPhysicsSupport
             _waterLandingClearanceMeters = Mathf.Clamp(waterLandingClearanceMeters, 0f, 25f);
             _terrainLayer = LayerMask.NameToLayer(DiscCollision.k_TerrainLayerName);
             _waterLayer = ResolveWaterLayer(scene);
+            LoadWaterOutlines(bundleRelativePath, courseName);
 
             var roots = scene.GetRootGameObjects();
             var rejectedWaterCandidateCount = 0;
@@ -605,6 +610,7 @@ internal static class ImportedMapPhysicsSupport
         }
         TemporaryObjects.Clear();
         WaterSurfaces.Clear();
+        _waterOutlines.Clear();
         SeenWaterMeshes.Clear();
         WaterCutColliders.Clear();
         HandledDiscs.Clear();
@@ -901,14 +907,91 @@ internal static class ImportedMapPhysicsSupport
         area.insideIsOB = true;
         area.isHazard = false;
         area.hideLineAndFlagpoles = true;
-        area.bounds = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector2>(4);
-        area.bounds[0] = new Vector2(bounds.min.x, bounds.min.z);
-        area.bounds[1] = new Vector2(bounds.min.x, bounds.max.z);
-        area.bounds[2] = new Vector2(bounds.max.x, bounds.max.z);
-        area.bounds[3] = new Vector2(bounds.max.x, bounds.min.z);
+        // A river or lake outline from the map's water manifest wins over the renderer's
+        // bounding box: the box of a long winding water surface covers most of the map and
+        // would make nearly every landing out of bounds.
+        List<Vector2> outline = null;
+        if (!string.IsNullOrEmpty(sourceName) && _waterOutlines.TryGetValue(sourceName, out var candidate) && candidate != null && candidate.Count >= 3)
+            outline = candidate;
+        if (outline != null)
+        {
+            area.bounds = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector2>(outline.Count);
+            for (var i = 0; i < outline.Count; i++)
+                area.bounds[i] = outline[i];
+            Plugin.LogSource.LogInfo($"Registered the water OB area for '{sourceName}' from the map's water-manifest outline ({outline.Count} points) instead of its bounding box.");
+        }
+        else
+        {
+            area.bounds = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector2>(4);
+            area.bounds[0] = new Vector2(bounds.min.x, bounds.min.z);
+            area.bounds[1] = new Vector2(bounds.min.x, bounds.max.z);
+            area.bounds[2] = new Vector2(bounds.max.x, bounds.max.z);
+            area.bounds[3] = new Vector2(bounds.max.x, bounds.min.z);
+        }
         CourseScenePatcher.RegisterImportedWaterObArea(area);
         _waterObAreaCount++;
         return area;
+    }
+
+    // Water outlines a map ships beside its bundle ("Maps/<folder>/scene.bundle" ->
+    // <library>/Maps/<folder>/water-manifest.json): the designed water outline per water-surface
+    // object name, in scene metres. The OB registration uses these so a river's OB follows the
+    // river instead of the rectangle around it. Missing or malformed manifests leave the
+    // bounding-box fallback in place.
+    private static readonly Dictionary<string, List<Vector2>> _waterOutlines = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxWaterOutlinePoints = 4000;
+
+    internal static void LoadWaterOutlines(string bundleRelativePath, string courseName)
+    {
+        _waterOutlines.Clear();
+        if (string.IsNullOrWhiteSpace(bundleRelativePath))
+            return;
+        var normalized = bundleRelativePath.Replace('/', System.IO.Path.DirectorySeparatorChar)
+                                           .Replace('\\', System.IO.Path.DirectorySeparatorChar);
+        var folder = System.IO.Path.GetDirectoryName(normalized);
+        if (string.IsNullOrEmpty(folder))
+            return;
+        var path = System.IO.Path.Combine(ContentRoots.LibraryFolder, folder, "water-manifest.json");
+        if (!System.IO.File.Exists(path))
+            return;
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(path));
+            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object ||
+                !document.RootElement.TryGetProperty("surfaces", out var surfaces) ||
+                surfaces.ValueKind != System.Text.Json.JsonValueKind.Array)
+            {
+                Plugin.LogSource.LogWarning($"Water manifest '{path}' has no 'surfaces' array; water OB will fall back to bounding boxes.");
+                return;
+            }
+            foreach (var surface in surfaces.EnumerateArray())
+            {
+                if (surface.ValueKind != System.Text.Json.JsonValueKind.Object ||
+                    !surface.TryGetProperty("name", out var nameElement) || nameElement.ValueKind != System.Text.Json.JsonValueKind.String ||
+                    !surface.TryGetProperty("outline", out var outlineElement) || outlineElement.ValueKind != System.Text.Json.JsonValueKind.Array)
+                    continue;
+                var name = nameElement.GetString();
+                if (string.IsNullOrWhiteSpace(name) || _waterOutlines.ContainsKey(name))
+                    continue;
+                var outline = new List<Vector2>();
+                foreach (var point in outlineElement.EnumerateArray())
+                {
+                    if (point.ValueKind != System.Text.Json.JsonValueKind.Array || point.GetArrayLength() < 2)
+                        continue;
+                    if (outline.Count >= MaxWaterOutlinePoints)
+                        break;
+                    outline.Add(new Vector2(point[0].GetSingle(), point[1].GetSingle()));
+                }
+                if (outline.Count >= 3)
+                    _waterOutlines[name] = outline;
+            }
+            if (_waterOutlines.Count > 0)
+                Plugin.LogSource.LogInfo($"Loaded {_waterOutlines.Count} water outline(s) from '{path}' for '{courseName}'; water OB areas will follow the outlines.");
+        }
+        catch (Exception ex)
+        {
+            Plugin.LogSource.LogWarning($"Could not read the water manifest '{path}': {ex.Message}; water OB will fall back to bounding boxes.");
+        }
     }
 
     private static GameObject CreateWaterHazardObject(Scene scene, Vector3 position, Quaternion rotation, string courseName, string sourceName)
