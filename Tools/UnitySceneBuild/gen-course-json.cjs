@@ -11,6 +11,10 @@
 //                          (scenePath defaults to Assets/Scenes/<scene-id>.unity)
 //   --bundle-folder <id>   the shared map folder; default: <id>-map (Maps/<folder>/scene.bundle)
 //   --layout <id|name>     emit only this Studio layout (repeatable); default: every layout
+//   --layout-file <path>    a Tools/CourseLayouts.cjs layout file: per-hole tee/pin selections
+//                           on top of each layout's uniform one, so a layout can split a hole
+//                           (hole 8 white-to-B inside a white-to-A layout) and a course keeps its
+//                           layout setup across a map re-import
 //   --split-layouts         emit one course record per layout (<id>-<layout>.json) instead of the
 //                           default single course whose `layouts` array carries the variants
 //   --description <text>   course description; default names the Studio document
@@ -150,12 +154,40 @@ const holes = (holesNumbered ? [...docHoles].sort((a, b) => a.number - b.number)
 
 const round2 = (v) => Math.round(v * 100) / 100;
 
+// A layout file's per-hole selections, keyed by layout id and name then by in-game hole number.
+const layoutFilePath = argValue('--layout-file');
+const layoutFileSelections = new Map();
+if (layoutFilePath) {
+    const file = JSON.parse(fs.readFileSync(layoutFilePath, 'utf8'));
+    const slugKey = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+    for (const entry of file.layouts || []) {
+        // The file's ids are the human-facing course layout ids; the document's are its own, so
+        // register every spelling a layout may answer to.
+        for (const key of [entry.id, entry.name, slugKey(entry.id), slugKey(entry.name)]) {
+            if (!key || layoutFileSelections.has(key)) continue;
+            const perHole = new Map();
+            for (const [holeNumber, sel] of Object.entries(entry.holes || {})) perHole.set(String(holeNumber), sel);
+            layoutFileSelections.set(key, perHole);
+        }
+    }
+}
+function holeSelection(layout, inGameHole) {
+    const perHole = layoutFileSelections.get(layout.id) || layoutFileSelections.get(layout.name);
+    const sel = perHole && inGameHole ? perHole.get(String(inGameHole)) : null;
+    return {
+        tee: (sel && sel.tee) || layout.tee || '',
+        pin: (sel && sel.pin) || layout.pin || '',
+    };
+}
+
 // The tee/basket pairing and playing distance one layout gives a hole, or null when the document
 // carries no tee (or no pin basket) for it - the merged course then leaves that hole on its base
-// (white) hole instead of dropping it.
-function layoutPairing(layout, hole) {
-    const teeItems = (doc.items || []).filter((i) => i.type === 'tee' && (!layout.tee || !i.level || i.level === layout.tee));
-    const basketItems = (doc.items || []).filter((i) => i.type === 'basket' && (!layout.pin || !i.position || i.position === layout.pin));
+// (white) hole instead of dropping it. inGameHole is the course's 1-based hole number when the
+// layout file carries per-hole selections for this layout.
+function layoutPairing(layout, hole, inGameHole) {
+    const sel = holeSelection(layout, inGameHole);
+    const teeItems = (doc.items || []).filter((i) => i.type === 'tee' && (!sel.tee || !i.level || i.level === sel.tee));
+    const basketItems = (doc.items || []).filter((i) => i.type === 'basket' && (!sel.pin || !i.position || i.position === sel.pin));
     const tee = teeItems.find((i) => i.holeId === hole.id);
     const basket = basketItems.find((i) => i.holeId === hole.id);
     if (!tee || !basket) return null;
@@ -191,7 +223,7 @@ function baseHoleFields() {
 function buildCourseHoles(layout) {
     const courseHoles = [];
     for (const hole of holes) {
-        const pairing = layoutPairing(layout, hole);
+        const pairing = layoutPairing(layout, hole, courseHoles.length + 1);
         if (!pairing) {
             console.warn(`layout ${layout.name || layout.id}: hole ${hole.number} has no ${layout.tee}/${layout.pin} tee/basket pair; skipped`);
             continue;
@@ -253,7 +285,7 @@ function buildMergedCourse() {
     const baseHoles = [];
     const baseIndexByHoleId = new Map();
     holes.forEach((hole) => {
-        const pairing = layoutPairing(active, hole);
+        const pairing = layoutPairing(active, hole, baseHoles.length + 1);
         if (!pairing) {
             console.warn(`layout ${active.name || active.id}: hole ${hole.number} has no ${active.tee}/${active.pin} tee/basket pair; skipped`);
             return;
@@ -284,7 +316,7 @@ function buildMergedCourse() {
         for (const hole of holes) {
             const baseIndex = baseIndexByHoleId.get(hole.id);
             if (baseIndex === undefined) continue;
-            const pairing = layoutPairing(layout, hole);
+            const pairing = layoutPairing(layout, hole, baseIndex + 1);
             if (!pairing) continue; // no tee of this colour: the hole keeps its base (white) tee
             const base = baseHoles[baseIndex];
             const override = { hole: baseIndex + 1, lengthMeters: pairing.lengthMeters, mapTeePosition: pairing.mapTeePosition };

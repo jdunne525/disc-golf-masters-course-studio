@@ -389,3 +389,12 @@ in the build log, and repairs or drops every renderer whose material cannot rend
 in a player's forest is worse than a missing decoration. `Tools/BundleProbe.cs` is the offline
 companion that loads a built bundle and reports the same missing-material state; the TechDisc
 mod's `Debug.MagentaScan` config does it in game for renderers near the player.
+
+## Re-importing a newer version of a document
+
+When the Studio document changes and the course already carries a layout setup, the layout setup
+travels as a layout file: `Tools/CourseLayouts.cjs export` records which tee and pin each in-game
+hole plays (with optional per-hole splits), and `ImportStudioCourse.ps1 -LayoutFile <file>` applies
+it to the freshly generated course. Positions still come from the document, so new tee pads and
+moved items flow in. The full procedure, the file format and the hole-numbering rules are in
+`docs/COURSE_LAYOUT_WORKFLOW.md`.

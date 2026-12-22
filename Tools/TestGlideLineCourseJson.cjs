@@ -166,6 +166,41 @@ test("gen-course-json merges a multi-layout document into one course with layout
     assert.deepStrictEqual(splitFiles, ["synthetic-hollow-three-blue.json", "synthetic-hollow-three-gold.json"]);
 }));
 
+test("a layout file splits holes per layout and falls back where the document cannot supply a selection", () => withTempDir((dir) => {
+    // The layout file is the portable record of which tee and pin each in-game hole plays:
+    // hole 2 moves to pin A inside the Gold layout (its basket then equals the base's, so the
+    // override carries the tee but no basket), and hole 1 asks for a pin the document does not
+    // carry, so that hole keeps its base hole instead of breaking the layout.
+    const layoutFile = path.join(dir, "layouts.json");
+    fs.writeFileSync(layoutFile, JSON.stringify({
+        schemaVersion: 1,
+        courseId: "synthetic-hollow-three",
+        defaultLayout: "layout-blue",
+        layouts: [
+            { id: "layout-blue", name: "Blue", tee: "blue", pin: "A" },
+            { id: "layout-gold", name: "Gold", tee: "gold", pin: "B", holes: { "1": { "pin": "Z" }, "2": { "pin": "A" } } },
+        ],
+    }) + "\n");
+    const gen = run("UnitySceneBuild/gen-course-json.cjs", [fixtureDoc, "--base-course", "MinokaSprings", "--out", dir, "--scene-id", "SampleMeadow", "--layout-file", layoutFile]);
+    assert.strictEqual(gen.status, 0, gen.stderr || gen.stdout);
+    const course = JSON.parse(fs.readFileSync(path.join(dir, "synthetic-hollow-three.json"), "utf8"));
+    const doc = readFixture();
+    // Layout entry ids are slugged from the layout's name, the way the merged emission names them.
+    const gold = course.layouts.find((l) => l.id === "gold");
+    // Hole 1's pin Z pairs with nothing: the layout keeps its base hole there, so only holes 2
+    // and 3 carry overrides.
+    assert.deepStrictEqual(gold.holes.map((o) => o.hole), [2, 3]);
+    const hole2 = gold.holes.find((o) => o.hole === 2);
+    const base2 = course.holes[1];
+    const goldTee2 = doc.items.find((i) => i.type === "tee" && i.level === "gold" && i.holeId === doc.holes[1].id);
+    assert.ok(Math.abs(hole2.mapTeePosition.x - goldTee2.x * FT) < 0.011, "the override moves hole 2 to the gold tee");
+    assert.strictEqual(hole2.mapBasketPosition, undefined, "pin A is the base pin, so hole 2 keeps the base basket");
+    assert.ok(base2.mapBasketPosition && Math.abs(base2.mapTeePosition.x - (doc.items.find((i) => i.type === "tee" && i.level === "blue" && i.holeId === doc.holes[1].id).x * FT)) < 0.011, "the base stays blue-to-A");
+    const hole3 = gold.holes.find((o) => o.hole === 3);
+    const goldBasket3 = doc.items.find((i) => i.type === "basket" && i.position === "B" && i.holeId === doc.holes[2].id);
+    assert.ok(Math.abs(hole3.mapBasketPosition.z - goldBasket3.y * FT) < 0.011, "hole 3 still plays pin B");
+}));
+
 test("both validators pass over the generated course and its layout variants", () => withTempDir((dir) => {
     const dataDir = path.join(dir, "data");
     assert.strictEqual(run("UnitySceneBuild/gen-unity-data.cjs", [fixtureDoc, dataDir]).status, 0);

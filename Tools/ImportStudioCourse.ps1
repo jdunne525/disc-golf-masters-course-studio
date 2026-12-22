@@ -33,6 +33,10 @@ param(
     # to). Default: the same slug of the document name. Set it to build a second copy of a
     # document under its own id - a pipeline test that must not touch the installed course.
     [string]$Id = '',
+
+    # A Tools/CourseLayouts.cjs layout file: per-hole tee/pin selections kept across a map
+    # re-import, so a course's layout setup survives importing a newer version of its document.
+    [string]$LayoutFile = '',
     # The GlideLine Studio checkout (asset source and, for tree export, the dev server root).
     [string]$StudioRoot = 'G:\work\git\GlideLine',
     # Vendored Studio asset store root (VendorStudioAssets.ps1 writes <StoreRoot>\<version>).
@@ -210,6 +214,7 @@ $stage = 5
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 $courseArgs = @((Join-Path $PSScriptRoot 'UnitySceneBuild\gen-course-json.cjs'), $docFull, '--base-course', $BaseCourse, '--out', $OutputDir, '--scene-id', $CourseId)
 if ($Id) { $courseArgs += @('--id', $Id) }
+if ($LayoutFile) { $courseArgs += @('--layout-file', $LayoutFile) }
 & node @courseArgs
 if ($LASTEXITCODE -ne 0) { throw "Course JSON generation failed with exit code $LASTEXITCODE." }
 $provenance = Get-Content -LiteralPath (Join-Path $OutputDir 'provenance.json') -Raw | ConvertFrom-Json
