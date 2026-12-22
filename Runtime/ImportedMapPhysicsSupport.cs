@@ -14,6 +14,17 @@ internal static class ImportedMapPhysicsSupport
     {
         private readonly List<(Vector3 A, Vector3 B, Vector3 C)> _footprintTriangles = new();
 
+        // A uniform 2 m grid over the footprint decides which triangles a query can touch. The old
+        // per-query scan walked every footprint triangle - fine while a misplaced river never passed
+        // the bounds test, but a river draped around the holes put every in-bounds query through
+        // ~18k triangle tests with per-triangle allocations, and the game's per-step water and OB
+        // queries piled physics steps up until the session ground to a halt (100% CPU, frozen frame).
+        private const float GridCellMeters = 2f;
+        private bool _gridBuilt;
+        private float _gridMinX, _gridMinZ;
+        private int _gridW, _gridH;
+        private List<int>[] _grid = System.Array.Empty<List<int>>();
+
         public string Name { get; }
         public Bounds Bounds { get; }
         public float SurfaceY { get; }
@@ -26,6 +37,41 @@ internal static class ImportedMapPhysicsSupport
             Name = name;
             Bounds = bounds;
             SurfaceY = bounds.max.y;
+        }
+
+        private void BuildGrid()
+        {
+            _gridBuilt = true;
+            if (_footprintTriangles.Count == 0)
+            {
+                _grid = System.Array.Empty<List<int>>();
+                return;
+            }
+
+            _gridMinX = Bounds.min.x;
+            _gridMinZ = Bounds.min.z;
+            _gridW = Mathf.Max(1, Mathf.CeilToInt(Bounds.size.x / GridCellMeters));
+            _gridH = Mathf.Max(1, Mathf.CeilToInt(Bounds.size.z / GridCellMeters));
+            _grid = new List<int>[_gridW * _gridH];
+            for (var t = 0; t < _footprintTriangles.Count; t++)
+            {
+                var tri = _footprintTriangles[t];
+                var minX = Mathf.Min(tri.A.x, Mathf.Min(tri.B.x, tri.C.x));
+                var maxX = Mathf.Max(tri.A.x, Mathf.Max(tri.B.x, tri.C.x));
+                var minZ = Mathf.Min(tri.A.z, Mathf.Min(tri.B.z, tri.C.z));
+                var maxZ = Mathf.Max(tri.A.z, Mathf.Max(tri.B.z, tri.C.z));
+                var x0 = Mathf.Clamp(Mathf.FloorToInt((minX - _gridMinX) / GridCellMeters), 0, _gridW - 1);
+                var x1 = Mathf.Clamp(Mathf.FloorToInt((maxX - _gridMinX) / GridCellMeters), 0, _gridW - 1);
+                var z0 = Mathf.Clamp(Mathf.FloorToInt((minZ - _gridMinZ) / GridCellMeters), 0, _gridH - 1);
+                var z1 = Mathf.Clamp(Mathf.FloorToInt((maxZ - _gridMinZ) / GridCellMeters), 0, _gridH - 1);
+                for (var gz = z0; gz <= z1; gz++)
+                    for (var gx = x0; gx <= x1; gx++)
+                    {
+                        var slot = gz * _gridW + gx;
+                        if (_grid[slot] == null) _grid[slot] = new List<int>(4);
+                        _grid[slot].Add(t);
+                    }
+            }
         }
 
         public void AddFootprintMesh(Mesh mesh, Transform meshTransform)
@@ -55,6 +101,7 @@ internal static class ImportedMapPhysicsSupport
                         continue;
 
                     _footprintTriangles.Add((a, b, c));
+                    _gridBuilt = false;
                 }
             }
             catch (Exception ex)
@@ -72,27 +119,39 @@ internal static class ImportedMapPhysicsSupport
                 return false;
             if (_footprintTriangles.Count == 0)
                 return true;
+            if (!_gridBuilt)
+                BuildGrid();
 
-            var p = new Vector2(point.x, point.z);
-            for (var i = 0; i < _footprintTriangles.Count; i++)
+            var px = point.x;
+            var pz = point.z;
+            var gx = Mathf.Clamp(Mathf.FloorToInt((px - _gridMinX) / GridCellMeters), 0, _gridW - 1);
+            var gz = Mathf.Clamp(Mathf.FloorToInt((pz - _gridMinZ) / GridCellMeters), 0, _gridH - 1);
+            var cell = _grid[gz * _gridW + gx];
+            if (cell == null)
+                return false;
+
+            for (var ci = 0; ci < cell.Count; ci++)
             {
-                var triangle = _footprintTriangles[i];
-                var a = new Vector2(triangle.A.x, triangle.A.z);
-                var b = new Vector2(triangle.B.x, triangle.B.z);
-                var c = new Vector2(triangle.C.x, triangle.C.z);
-                var ab = b - a;
-                var ac = c - a;
-                var ap = p - a;
-                var denominator = Cross(ab, ac);
+                var tri = _footprintTriangles[cell[ci]];
+                var a = tri.A;
+                var b = tri.B;
+                var c = tri.C;
+                var abx = b.x - a.x;
+                var abz = b.z - a.z;
+                var acx = c.x - a.x;
+                var acz = c.z - a.z;
+                var apx = px - a.x;
+                var apz = pz - a.z;
+                var denominator = abx * acz - abz * acx;
                 if (Mathf.Abs(denominator) < 0.01f)
                     continue;
-                var weightB = Cross(ap, ac) / denominator;
-                var weightC = Cross(ab, ap) / denominator;
+                var weightB = (apx * acz - apz * acx) / denominator;
+                var weightC = (abx * apz - abz * apx) / denominator;
                 var weightA = 1f - weightB - weightC;
                 if (weightA < -0.01f || weightB < -0.01f || weightC < -0.01f)
                     continue;
 
-                surfaceY = triangle.A.y * weightA + triangle.B.y * weightB + triangle.C.y * weightC;
+                surfaceY = a.y * weightA + b.y * weightB + c.y * weightC;
                 return true;
             }
             return false;
@@ -207,6 +266,7 @@ internal static class ImportedMapPhysicsSupport
         string bundleRelativePath = null)
     {
         Restore();
+        // Scene.isLoaded reads false on this build's interop; validity is what matters here.
         // Scene.isLoaded reads false on this build's interop; validity is what matters here.
         if (!scene.IsValid())
             return;
