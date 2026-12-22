@@ -375,3 +375,17 @@ course JSON is generated (`Tools/UnitySceneBuild/gen-course-json.cjs`), not hand
   at the keyboard for empirical checks.
 - The game self-updates; interop stubs are regenerated per metadata version. Interop type mismatches
   are a recurring compile wall (e.g. `System.Type` vs `Il2CppSystem.Type`, missing constructors).
+## Foliage shaders and the render-safety pass
+
+Imported foliage does not ship on the builder's custom `ThunderHollow/LeafCutout` shader: that
+shader reaches the game bundle, but its cards rendered as flat magenta quads in the shipped game
+(the pink shapes reported over Knoch Knolls' open ground, 2026-12-21). Leaf cards - exported Studio
+foliage, the classic crown cards and their solid cores - and grass tufts now ship as URP Lit with
+alpha clipping (`_ALPHATEST_ON`, cutoff 0.42), the cutout path the game itself renders with.
+
+The scene build ends with a render-safety pass (`SanitizeRenderers` in `ThunderHollowBuilder.cs`):
+it inventories every material the scene carries (name, shader, whether its main texture arrived)
+in the build log, and repairs or drops every renderer whose material cannot render - a magenta card
+in a player's forest is worse than a missing decoration. `Tools/BundleProbe.cs` is the offline
+companion that loads a built bundle and reports the same missing-material state; the TechDisc
+mod's `Debug.MagentaScan` config does it in game for renderers near the player.
