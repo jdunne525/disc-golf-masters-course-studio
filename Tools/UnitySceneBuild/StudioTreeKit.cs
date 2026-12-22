@@ -453,13 +453,16 @@ public static class StudioTreeKit
     {
         string key = tint.r.ToString("F3") + "_" + tint.g.ToString("F3") + "_" + tint.b.ToString("F3") + "_" + species + (needles ? "_n" : "");
         if (LeafMats.TryGetValue(key, out var mat)) return mat;
-        mat = new Material(LeafShader()) { name = "ThunderHollowLeaf_" + key };
-        mat.SetColor("_Tint", tint);
-        mat.SetVector("_SunDir", new Vector4(sunDir.x, sunDir.y, sunDir.z, 0f));
-        // constant light: the ndl sun term made sun-facing cards blow out to bright gold and read
-        // as sun reflection on the polygons; matte foliage keeps every card at one light level
-        mat.SetFloat("_FlatLight", 0f);
+        // URP Lit with alpha clipping: the kit's custom cutout shader rendered as flat magenta
+        // quads in the shipped game, and URP Lit cutout is the pipeline the game renders with.
+        mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ThunderHollowLeaf_" + key };
+        mat.SetColor("_BaseColor", tint);
+        mat.SetFloat("_Smoothness", 0f);
+        mat.SetFloat("_Metallic", 0f);
         mat.SetTexture("_BaseMap", needles ? NeedleAtlasAsset() : LeafAtlasAsset(species));
+        mat.EnableKeyword("_ALPHATEST_ON");
+        mat.SetFloat("_AlphaCutoff", 0.42f);
+        mat.SetFloat("_Cull", 0f);
         LeafMats[key] = mat;
         return mat;
     }
@@ -509,11 +512,14 @@ public static class StudioTreeKit
         // leaf texture instead of the branches and sky through every gap between cards.
         string key = "solid_" + tint.r.ToString("F3") + "_" + tint.g.ToString("F3") + "_" + tint.b.ToString("F3") + "_" + species + (needles ? "_n" : "");
         if (LeafMats.TryGetValue(key, out var mat)) return mat;
-        mat = new Material(LeafShader()) { name = "ThunderHollowLeafSolid_" + key };
-        mat.SetColor("_Tint", tint);
-        mat.SetVector("_SunDir", new Vector4(sunDir.x, sunDir.y, sunDir.z, 0f));
-        mat.SetFloat("_ClipOn", 0f);
-        mat.SetFloat("_FlatLight", 0f);
+        // Opaque URP Lit, no clipping: the mass behind the cards shows leaf texture instead of
+        // the branches and sky through every gap between cards. URP Lit because the kit's custom
+        // cutout shader rendered as flat magenta quads in the shipped game.
+        mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ThunderHollowLeafSolid_" + key };
+        mat.SetColor("_BaseColor", tint);
+        mat.SetFloat("_Smoothness", 0f);
+        mat.SetFloat("_Metallic", 0f);
+        mat.SetFloat("_Cull", 2f);
         // No photo atlas: the autumn photos are what made the crowns read as rust. A near-white
         // grain lets the game's green tint dominate while keeping the crowns from reading flat.
         mat.SetTexture("_BaseMap", FlatGrain());
@@ -557,14 +563,21 @@ public static class StudioTreeKit
     {
         string key = "studioleaf_" + atlas.name + "_" + tint.r.ToString("F3") + "_" + tint.g.ToString("F3") + "_" + tint.b.ToString("F3");
         if (LeafMats.TryGetValue(key, out var mat)) return mat;
-        mat = new Material(LeafShader()) { name = "ThunderHollowStudioLeaf_" + key };
+        // URP Lit with alpha clipping, not the kit's custom LeafCutout shader: the custom shader
+        // arrives in the game bundle but its cards rendered as flat magenta quads in the shipped
+        // game (the pink quads over Knoch's fairways), while URP Lit cutout is the pipeline the
+        // game itself renders with. The atlas keeps its alpha; the clip threshold matches the
+        // cutout shader's 0.42 against Studio's alphaTest 0.5.
+        mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ThunderHollowStudioLeaf_" + key };
         // GPU instancing: the underbrush grows thousands of these on the same proto + tint bucket.
         mat.enableInstancing = true;
-        mat.SetColor("_Tint", tint);
-        mat.SetVector("_SunDir", new Vector4(sunDir.x, sunDir.y, sunDir.z, 0f));
-        mat.SetFloat("_ClipOn", 1f);
-        mat.SetFloat("_FlatLight", 0f);
+        mat.SetColor("_BaseColor", tint);
+        mat.SetFloat("_Smoothness", 0f);
+        mat.SetFloat("_Metallic", 0f);
         mat.SetTexture("_BaseMap", atlas);
+        mat.EnableKeyword("_ALPHATEST_ON");
+        mat.SetFloat("_AlphaCutoff", 0.42f);
+        mat.SetFloat("_Cull", 0f);
         LeafMats[key] = mat;
         return mat;
     }

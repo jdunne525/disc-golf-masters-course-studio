@@ -38,3 +38,4 @@ Read `README.md`, `docs/ARCHITECTURE.md`, and `docs/AI_PROJECT_GUIDE.md` before 
 - Run import and course-selection flows in game before describing a change as release verified.
 - Coordinate player-visible runtime checks into one consolidated acceptance pass after importer changes settle; do not request separate test sessions for individual maps or features.
 - Report separately what was compiled, package-validated, and tested in game.
+- After completion of the main task, attempt to resolve any issues you found rather than simply reporting on them.

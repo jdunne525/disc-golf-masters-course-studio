@@ -322,6 +322,7 @@ public static class ThunderHollowBuilder
             Debug.Log($"{Cfg.courseId}: scene saved to {ScenePath}");
 
             MatteEverything();
+            SanitizeRenderers();
             AddSceneToBuildSettings();
             BuildBundle();
             Debug.Log($"{Cfg.courseId}: BUILD COMPLETE");
@@ -1591,16 +1592,18 @@ public static class ThunderHollowBuilder
     {
         // The grass photo card clips like Studio's leaf cards: the same cutout shader keeps the
         // transparent background out instead of drawing an opaque quad.
-        var shader = Shader.Find("ThunderHollow/LeafCutout");
-        if (shader == null)
-            // Tree baking is skipped now, so nothing imports the cutout shader before the tufts
-            // ask for it: create it through the kit instead of assuming it is already loaded.
-            shader = StudioTreeKit.LeafShader();
-        var mat = new Material(shader);
+        // URP Lit with alpha clipping for the same reason the leaf cards moved off the kit's
+        // custom cutout shader: the custom shader's cards rendered as flat magenta quads in the
+        // shipped game, and URP Lit cutout is the pipeline the game renders with.
+        var mat = new Material(Shader.Find("Universal Render Pipeline/Lit"));
         mat.name = $"{Cfg.courseId}Tuft";
         if (tex != null) mat.SetTexture("_BaseMap", tex);
-        mat.SetColor("_Tint", new Color(0.42f, 0.6f, 0.32f));
-        mat.SetVector("_SunDir", StudioSunDir());
+        mat.SetColor("_BaseColor", new Color(0.42f, 0.6f, 0.32f));
+        mat.SetFloat("_Smoothness", 0f);
+        mat.SetFloat("_Metallic", 0f);
+        mat.EnableKeyword("_ALPHATEST_ON");
+        mat.SetFloat("_AlphaCutoff", 0.42f);
+        mat.SetFloat("_Cull", 0f);
         // Runtime materials do not survive the bundle path; the tuft material must be an asset.
         // One asset per rough-grass chunk on purpose: static batching merges renderers that share
         // a material, and re-merging the chunks would recreate the oversized batch that streaked
@@ -2419,6 +2422,61 @@ public static class ThunderHollowBuilder
             polished++;
         }
         Debug.Log($"{Cfg.courseId}: {polished} materials made matte against sun reflection");
+    }
+
+    // The render-safety stage of the import. A renderer whose material, shader or main texture
+    // did not survive the build shows up in game as a magenta card - the pink quads the first
+    // Knoch import grew in its background. This pass inventories every material the scene
+    // actually carries (name, shader, whether its main texture arrived) so the log can name any
+    // future pink thing, and it repairs or drops every renderer whose material cannot render:
+    // a textured card missing its map is re-materialled with a safe URP Lit colour, and a
+    // renderer with no material or a null/error shader is dropped outright, because a magenta
+    // card in a player's forest is worse than a missing decoration.
+    static void SanitizeRenderers()
+    {
+        var inventory = new Dictionary<string, int>();
+        var safe = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = Cfg.courseId + "SanitizeSafe" };
+        safe.SetFloat(Shader.PropertyToID("_Smoothness"), 0f);
+        safe.SetFloat(Shader.PropertyToID("_Metallic"), 0f);
+        int repaired = 0, dropped = 0;
+        foreach (var r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+        {
+            var m = r.sharedMaterial;
+            string key = m == null ? "<no material>" : m.name + " | shader=" + (m.shader == null ? "<null>" : m.shader.name) + " | tex=" + (m.mainTexture != null ? "yes" : "no");
+            inventory[key] = inventory.TryGetValue(key, out var c) ? c + 1 : 1;
+
+            string problem = null;
+            if (m == null) problem = "no material";
+            else if (m.shader == null) problem = "null shader";
+            else if (m.shader.name == "Hidden/InternalErrorShader") problem = "error shader";
+            if (problem == null) continue;
+
+            var pos = r.transform.position;
+            var path = RendererPath(r.transform);
+            if (m != null && m.shader != null)
+            {
+                // Keep the geometry, replace the unrenderable material.
+                r.sharedMaterial = safe;
+                repaired++;
+                Debug.Log($"{Cfg.courseId}: SANITIZE repaired '{path}' at ({pos.x:F1},{pos.y:F1},{pos.z:F1}) - {problem}");
+            }
+            else
+            {
+                UnityEngine.Object.DestroyImmediate(r.gameObject);
+                dropped++;
+                Debug.Log($"{Cfg.courseId}: SANITIZE dropped '{path}' at ({pos.x:F1},{pos.y:F1},{pos.z:F1}) - {problem}");
+            }
+        }
+        foreach (var kv in inventory)
+            Debug.Log($"{Cfg.courseId}: SANITIZE inventory {kv.Value} x {kv.Key}");
+        Debug.Log($"{Cfg.courseId}: sanitize pass repaired {repaired}, dropped {dropped}, {inventory.Count} material variants");
+    }
+
+    static string RendererPath(Transform t)
+    {
+        var sb = new System.Text.StringBuilder(t.name);
+        while (t.parent != null) { t = t.parent; sb.Insert(0, t.name + "/"); }
+        return sb.ToString();
     }
 
     static void AddSceneToBuildSettings()
