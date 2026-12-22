@@ -37,6 +37,10 @@ param(
     # A Tools/CourseLayouts.cjs layout file: per-hole tee/pin selections kept across a map
     # re-import, so a course's layout setup survives importing a newer version of its document.
     [string]$LayoutFile = '',
+
+    # The name the game shows. The document's own name carries whatever its author typed
+    # ("Dellwood Disc Golf Disc Golf Course"), so this overrides it without editing the document.
+    [string]$CourseName = '',
     # The GlideLine Studio checkout (asset source and, for tree export, the dev server root).
     [string]$StudioRoot = 'G:\work\git\GlideLine',
     # Vendored Studio asset store root (VendorStudioAssets.ps1 writes <StoreRoot>\<version>).
@@ -215,6 +219,7 @@ New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 $courseArgs = @((Join-Path $PSScriptRoot 'UnitySceneBuild\gen-course-json.cjs'), $docFull, '--base-course', $BaseCourse, '--out', $OutputDir, '--scene-id', $CourseId)
 if ($Id) { $courseArgs += @('--id', $Id) }
 if ($LayoutFile) { $courseArgs += @('--layout-file', $LayoutFile) }
+if ($CourseName) { $courseArgs += @('--name', $CourseName) }
 & node @courseArgs
 if ($LASTEXITCODE -ne 0) { throw "Course JSON generation failed with exit code $LASTEXITCODE." }
 $provenance = Get-Content -LiteralPath (Join-Path $OutputDir 'provenance.json') -Raw | ConvertFrom-Json

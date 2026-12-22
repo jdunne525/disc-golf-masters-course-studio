@@ -2145,17 +2145,30 @@ public static class ThunderHollowBuilder
         // albedo lands on the Studio colour instead of half as dark.
         var dirtMat = MakeScanRibbonMaterial($"{Cfg.courseId}PathDirtMaterial", 5f, HexColor("#9f8450"));
         var roadMat = MakeScanRibbonMaterial($"{Cfg.courseId}RoadMaterial", 6f, HexColor("#6b7280"));
+        // Streams are water, not paths: the name carries the water token the loader's water
+        // material rebind looks for, so the ribbon lands on the game's own water shader in game
+        // instead of shipping a source shader the game cannot migrate.
+        var waterMat = MakeScanRibbonMaterial($"{Cfg.courseId}WaterMaterial", 4f, HexColor("#2b8fd6"));
 
         var dirtVerts = new List<Vector3>(); var dirtUvs = new List<Vector2>(); var dirtTris = new List<int>();
         var roadVerts = new List<Vector3>(); var roadUvs = new List<Vector2>(); var roadTris = new List<int>();
+        var waterVerts = new List<Vector3>(); var waterUvs = new List<Vector2>(); var waterTris = new List<int>();
 
         foreach (var line in g.lines)
         {
             if (line.points == null || line.points.Count < 2) continue;
-            bool road = string.Equals(line.kind, "road", StringComparison.OrdinalIgnoreCase);
-            var verts = road ? roadVerts : dirtVerts;
-            var uvs = road ? roadUvs : dirtUvs;
-            var tris = road ? roadTris : dirtTris;
+            string kind = (line.kind ?? "").ToLowerInvariant();
+            if (kind == "wall")
+            {
+                // A wall is not a surface; drawing it as a dirt ribbon put a brown stripe where
+                // the map's own wall stands.
+                continue;
+            }
+            bool water = kind == "stream" || kind == "water" || kind == "river";
+            bool road = kind == "road";
+            var verts = road ? roadVerts : (water ? waterVerts : dirtVerts);
+            var uvs = road ? roadUvs : (water ? waterUvs : dirtUvs);
+            var tris = road ? roadTris : (water ? waterTris : dirtTris);
             float halfW = Math.Max(line.widthFt, 2f) * 0.5f * 0.9f * 0.3048f; // metres, inside the baked ribbon's feathered edge
             float alongFeet = 0f;
             for (int k = 0; k + 1 < line.points.Count; k++)
@@ -2198,7 +2211,8 @@ public static class ThunderHollowBuilder
 
         CreateRibbonObject($"{Cfg.courseId}PathOverlay", "th-path-overlay-dirt", dirtVerts, dirtUvs, dirtTris, dirtMat);
         CreateRibbonObject($"{Cfg.courseId}RoadOverlay", "th-path-overlay-road", roadVerts, roadUvs, roadTris, roadMat);
-        Debug.Log($"{Cfg.courseId}: path overlay ribbons built with Studio scan tiles (dirt paths, asphalt roads)");
+        CreateRibbonObject($"{Cfg.courseId}WaterOverlay", "th-path-overlay-water", waterVerts, waterUvs, waterTris, waterMat);
+        Debug.Log($"{Cfg.courseId}: path overlay ribbons built with Studio scan tiles (dirt paths, asphalt roads, water streams)");
     }
 
     static void CreateRibbonObject(string goName, string meshName, List<Vector3> verts, List<Vector2> uvs, List<int> tris, Material mat)

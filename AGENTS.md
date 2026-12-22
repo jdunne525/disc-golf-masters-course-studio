@@ -39,3 +39,5 @@ Read `README.md`, `docs/ARCHITECTURE.md`, and `docs/AI_PROJECT_GUIDE.md` before 
 - Coordinate player-visible runtime checks into one consolidated acceptance pass after importer changes settle; do not request separate test sessions for individual maps or features.
 - Report separately what was compiled, package-validated, and tested in game.
 - After completion of the main task, attempt to resolve any issues you found rather than simply reporting on them.
+
+- Whenever fixing an issue with a course instead of fixing it directly in the course, always prefer to fix the issue with the import tool instead so the fix applies to any imported course with that issue if possible.

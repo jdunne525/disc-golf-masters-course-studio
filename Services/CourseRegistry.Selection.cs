@@ -75,12 +75,25 @@ internal sealed partial class CourseRegistry
             PreparePendingCourseSelection();
     }
 
+    // The cards this plugin pushed into the selector grid, tagged by name so a rebind can tell
+    // them apart from the game's own cards and purge its stale copies before adding fresh ones.
+    internal const string CustomEntryTag = "dgm-custom:";
+
+    // The key added entries are tracked under. It only stops a double add within one pass: the
+    // game rebinds the selector view on every re-entry and can keep the same grid element alive,
+    // so what actually keeps a re-entry from stacking a second copy of every course is the purge
+    // of the tagged stale cards that runs before every add pass.
+    private static string GridEntryKey(CourseSelectionViewController view)
+    {
+        return view == null ? "" : view.Pointer.ToString();
+    }
+
     private bool NeedsCourseEntries(CourseSelectionViewController view)
     {
-        var viewPointer = view.Pointer;
+        var entryKey = GridEntryKey(view);
         return _records.Any(record =>
             (record.Layout == null && !record.BaseCourseWarningLogged) ||
-            (record.Layout != null && !_addedCourseEntries.Contains($"{viewPointer}:custom_{record.Definition.Id.ToLowerInvariant()}")));
+            (record.Layout != null && !_addedCourseEntries.Contains($"{entryKey}:custom_{record.Definition.Id.ToLowerInvariant()}")));
     }
 
     public void TickCourseSelectionLoading()
@@ -398,7 +411,7 @@ internal sealed partial class CourseRegistry
         if (children == last)
             return;
 
-        foreach (var entry in _addedCourseEntries.Where(e => e.StartsWith(key + ":")).ToList())
+        foreach (var entry in _addedCourseEntries.Where(e => e.StartsWith(GridEntryKey(view) + ":")).ToList())
             _addedCourseEntries.Remove(entry);
 
         SetUpCourseSelection(view);
@@ -461,7 +474,10 @@ internal sealed partial class CourseRegistry
         if (view == null)
             return;
 
-        var viewPointer = view.Pointer;
+        var grid = view.coursesGrid;
+        var entryKeyPrefix = GridEntryKey(view);
+        PurgeStaleCustomEntries(view, grid);
+
         var addedAny = false;
         foreach (var record in OrderedRecords())
         {
@@ -469,13 +485,21 @@ internal sealed partial class CourseRegistry
                 continue;
 
             var courseId = $"custom_{record.Definition.Id.ToLowerInvariant()}";
-            var entryKey = $"{viewPointer}:{courseId}";
+            var entryKey = $"{entryKeyPrefix}:{courseId}";
             if (!_addedCourseEntries.Add(entryKey))
                 continue;
 
             try
             {
+                var childCountBefore = grid == null ? -1 : grid.childCount;
                 view.SetupCourseEntry(CreateSoloCourse(record, courseId));
+                if (grid != null && grid.childCount > childCountBefore && childCountBefore >= 0)
+                {
+                    // Tag the card this pass pushed, so the next rebind purges it instead of
+                    // stacking a second copy of the same course on top of it.
+                    if (grid.childCount > 0)
+                        grid[grid.childCount - 1].name = CustomEntryTag + courseId;
+                }
                 addedAny = true;
                 _log.LogInfo($"Added '{record.Definition.Name}' to the offline course selector.");
             }
@@ -487,6 +511,39 @@ internal sealed partial class CourseRegistry
         }
         if (addedAny)
             RequestCourseSelectionScrollToTop(view);
+    }
+
+    // Removes the cards a previous injection pushed into this grid. The game rebinds the selector
+    // view on every re-entry and can keep the grid element alive, so without this a re-entry adds
+    // a second copy of every course next to the first one - and the stale copies, drawn from a
+    // config the game no longer holds, come back without their layout choices.
+    private void PurgeStaleCustomEntries(CourseSelectionViewController view, UnityEngine.UIElements.VisualElement grid)
+    {
+        if (grid == null)
+            return;
+
+        var stale = new List<UnityEngine.UIElements.VisualElement>();
+        int childCount = grid.childCount;
+        for (int i = childCount - 1; i >= 0; i--)
+        {
+            var child = grid[i];
+            if (child.name != null && child.name.StartsWith(CustomEntryTag))
+                stale.Add(child);
+        }
+        if (stale.Count == 0)
+            return;
+
+        foreach (var child in stale)
+        {
+            try { child.RemoveFromHierarchy(); }
+            catch (Exception ex) { _log.LogWarning($"Could not remove a stale custom course card from the selector grid: {ex.Message}"); }
+        }
+
+        var prefix = GridEntryKey(view) + ":";
+        foreach (var entry in _addedCourseEntries.Where(e => e.StartsWith(prefix)).ToList())
+            _addedCourseEntries.Remove(entry);
+
+        _log.LogInfo($"Purged {stale.Count} stale custom course card(s) from the selector grid before re-adding.");
     }
 
     public void RequestCourseSelectionScrollToTop(CourseSelectionViewController view)

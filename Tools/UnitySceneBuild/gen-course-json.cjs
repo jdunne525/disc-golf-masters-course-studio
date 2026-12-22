@@ -81,6 +81,9 @@ const layouts = Array.isArray(doc.layouts) ? doc.layouts : [];
 requireField(layouts.length > 0, 'the document has no layouts');
 
 const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'course';
+// The document's own name carries whatever its author typed ("Dellwood Disc Golf Disc Golf
+// Course"), so --name overrides what the game shows without touching the document.
+const courseName = argValue('--name') || doc.name || 'course';
 const baseId = argValue('--id') || slug(doc.name) || slug(doc.id);
 if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(baseId)) { console.error(`derived course id '${baseId}' is not a safe slug; pass --id`); process.exit(1); }
 // The scene id keeps its case: it must name the builder's actual scene asset (ThunderHollow.unity),
@@ -270,7 +273,7 @@ function courseShell(id, name, description) {
 function buildSingleLayoutCourse(layout) {
     const id = selected.length > 1 ? `${baseId}-${slug(layout.name || layout.id)}` : baseId;
     if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(id)) { console.error(`layout '${layout.name}' derives an unsafe course id '${id}'`); process.exit(1); }
-    const name = (selected.length > 1 ? `${doc.name || baseId} (${layout.name || layout.id})` : (doc.name || baseId)).slice(0, 64);
+    const name = (selected.length > 1 ? `${courseName} (${layout.name || layout.id})` : courseName).slice(0, 64);
     const course = courseShell(id, name, argValue('--description')
         || `Generated from GlideLine Studio document '${doc.name || doc.id}' v${doc.version}, layout ${layout.name || layout.id} (tee ${layout.tee}, pin ${layout.pin}).`);
     course.holes = buildCourseHoles(layout);
@@ -300,7 +303,7 @@ function buildMergedCourse() {
         console.error(`layout ${active.name || active.id}: ${baseHoles.length} paired holes; a course needs 1-18`);
         process.exit(1);
     }
-    const course = courseShell(baseId, (doc.name || baseId).slice(0, 64), argValue('--description')
+    const course = courseShell(baseId, courseName.slice(0, 64), argValue('--description')
         || `Generated from GlideLine Studio document '${doc.name || doc.id}' v${doc.version}; layouts ${selected.map((l) => `${l.name || l.id} (tee ${l.tee}, pin ${l.pin})`).join(', ')}; holes without a layout tee play the ${active.name || active.id} (default) tees.`);
     course.holes = baseHoles;
     const layoutEntries = [];
