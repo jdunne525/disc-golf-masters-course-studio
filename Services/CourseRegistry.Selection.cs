@@ -90,8 +90,6 @@ internal sealed partial class CourseRegistry
 
     private bool NeedsCourseEntries(CourseSelectionViewController view)
     {
-        if (_soloConfigRegistrationLive)
-            return false;
         var entryKey = GridEntryKey(view);
         return _records.Any(record =>
             (record.Layout == null && !record.BaseCourseWarningLogged) ||
@@ -100,15 +98,6 @@ internal sealed partial class CourseRegistry
 
     public void TickCourseSelectionLoading()
     {
-        // The game fills SoloConfiguration.courses late in its start-up; retry once a second until
-        // an instance holds a list, so registration stops depending on which moment the first
-        // attempt caught.
-        if (!_soloConfigRegistrationLive && Time.unscaledTime >= _nextSoloConfigRetry)
-        {
-            _nextSoloConfigRetry = Time.unscaledTime + 1f;
-            RegisterCoursesIntoSoloConfiguration();
-        }
-
         if (_pendingCourseSelectionView != null && _selectionLoadGate.ReadyToPrepare(Time.frameCount))
             PreparePendingCourseSelection();
 
@@ -169,12 +158,7 @@ internal sealed partial class CourseRegistry
 
     private readonly System.Collections.Generic.Dictionary<System.IntPtr, int> _lastGoodChildCount = new();
 
-    // Once the game's own solo course list has taken our courses, the game draws the cards from
-    // that list on every bind; pushing our own copies on top of it is what stacked a second card
-    // beside each course after a re-entry. From that point on the push path stays idle and the
-    // game's list is the only source of the cards.
-    private bool _soloConfigRegistrationLive;
-    private float _nextSoloConfigRetry;
+
 
     private SoloModeViewController _soloController;
     private bool _autoStarted;
@@ -461,7 +445,6 @@ internal sealed partial class CourseRegistry
                 }
 
                 _log.LogInfo($"SoloConfiguration registration: instance {instances} holds {cfg.courses.Count} course(s).");
-                _soloConfigRegistrationLive = true;
 
                 foreach (var record in _records)
                 {
@@ -493,16 +476,22 @@ internal sealed partial class CourseRegistry
         if (view == null)
             return;
 
-        if (_soloConfigRegistrationLive)
-        {
-            // The game draws our cards from SoloConfiguration.courses itself; pushing copies here
-            // would stack a second card beside each one the next time the grid is built.
-            return;
-        }
-
         var grid = view.coursesGrid;
         var entryKeyPrefix = GridEntryKey(view);
         PurgeStaleCustomEntries(view, grid);
+        if (grid != null)
+        {
+            // Names of what the grid holds when we add, so a duplicate report can be told apart
+            // from a missing one without guessing.
+            var held = new System.Text.StringBuilder();
+            int heldCount = grid.childCount;
+            for (int i = 0; i < heldCount; i++)
+            {
+                held.Append(grid[i].name ?? "?");
+                held.Append('|');
+            }
+            _log.LogInfo($"Selector grid before adding custom cards ({heldCount}): {held}");
+        }
 
         var addedAny = false;
         foreach (var record in OrderedRecords())
@@ -548,13 +537,31 @@ internal sealed partial class CourseRegistry
         if (grid == null)
             return;
 
+        // Purge by tag and by course name: the card the game builds for a pushed entry can be
+        // named after the course it carries, and a tag missed at push time (the entry can land a
+        // frame later) must still be recognisable on the next pass, or a re-entry stacks a second
+        // card beside the first.
+        var names = new List<string>();
+        foreach (var record in _records)
+            if (record.Definition != null && !string.IsNullOrEmpty(record.Definition.Name))
+                names.Add(record.Definition.Name);
         var stale = new List<UnityEngine.UIElements.VisualElement>();
         int childCount = grid.childCount;
         for (int i = childCount - 1; i >= 0; i--)
         {
             var child = grid[i];
-            if (child.name != null && child.name.StartsWith(CustomEntryTag))
+            if (child.name == null) continue;
+            if (child.name.StartsWith(CustomEntryTag))
+            {
                 stale.Add(child);
+                continue;
+            }
+            foreach (var name in names)
+                if (string.Equals(child.name.Trim(), name, StringComparison.OrdinalIgnoreCase))
+                {
+                    stale.Add(child);
+                    break;
+                }
         }
         if (stale.Count == 0)
             return;
