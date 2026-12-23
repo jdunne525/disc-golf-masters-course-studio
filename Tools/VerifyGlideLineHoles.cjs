@@ -11,9 +11,11 @@
 // course record per layout over the same document.
 // Hole numbers fall back to document order when the document carries none (Dellwood), and trees
 // inside a clearTrees hole's fairway corridor are expected to be absent, as gen-unity-data drops
-// them. Exit code 1 on any mismatch beyond tolerance.
+// them. Heights are read over Studio's bed under the water (UnitySceneBuild/waterBed.cjs), the same
+// carve the data generator and the course JSON apply. Exit code 1 on any mismatch beyond tolerance.
 const fs = require('fs');
 const path = require('path');
+const { waterPolygons, withWaterBeds } = require('./UnitySceneBuild/waterBed.cjs');
 
 const FT = 0.3048;
 const POS_TOL_M = 0.02;   // positions are stored rounded to centimetres
@@ -36,13 +38,28 @@ const doc = JSON.parse(fs.readFileSync(docPath, 'utf8'));
 const course = JSON.parse(fs.readFileSync(coursePath, 'utf8'));
 
 const grid = doc.gridSize;
-const heights = doc.terrainHeights || {};
+let heights = doc.terrainHeights || {};
 let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
 for (const key of Object.keys(heights)) {
   const [x, y] = key.split(',').map(Number);
   if (x < minX) minX = x; if (x > maxX) maxX = x;
   if (y < minY) minY = y; if (y > maxY) maxY = y;
 }
+
+// Studio's bed under the water (lib/waterBed), the same carve gen-unity-data and gen-course-json
+// apply: a tee or basket drawn over water stands on the bed, not on the survey's guess under it.
+const sampledFt = (xf, yf) => {
+  const gx = Math.min(Math.max((xf - minX) / grid, 0), (maxX - minX) / grid);
+  const gy = Math.min(Math.max((yf - minY) / grid, 0), (maxY - minY) / grid);
+  const cellX = minX + Math.floor(gx) * grid;
+  const cellY = minY + Math.floor(gy) * grid;
+  const tx = gx - Math.floor(gx);
+  const ty = gy - Math.floor(gy);
+  const read = (x, y) => heights[`${x},${y}`] ?? 0;
+  return (read(cellX, cellY) * (1 - tx) * (1 - ty) + read(cellX + grid, cellY) * tx * (1 - ty)
+    + read(cellX, cellY + grid) * (1 - tx) * ty + read(cellX + grid, cellY + grid) * tx * ty);
+};
+heights = withWaterBeds(heights, grid, { minX, maxX, minY, maxY }, waterPolygons(doc), sampledFt).heights;
 
 // Studio's terrainGrid.heightAt: bilinear over the plan grid, clamped at the edges.
 function heightAt(xf, yf) {
@@ -338,9 +355,24 @@ if (docWater.length + docWaterLines.length && !manifestPath) {
   console.log('water: the document draws no water areas or streams, and the bundle carries no water manifest');
 } else {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  const surfaces = (manifest.surfaces || []).map((s) => s.outline).filter((o) => Array.isArray(o) && o.length >= 3);
+  const entries = manifest.surfaces || [];
+  const surfaces = entries.map((s) => s.outline).filter((o) => Array.isArray(o) && o.length >= 3);
   console.log(`water: ${surfaces.length} draped surface(s) from ${manifestPath}`);
   if (!surfaces.length) note(`water: ${manifestPath} carries no usable outlines`);
+  // Depth is the point of the bed: water that lies flat on the surveyed ground is an outline, not a
+  // hazard. Studio shelves the bed at least 0.5 ft (6 in) under its level inside the outline, so a
+  // surface that never reaches that depth, or averages under it, is a bed that was never carved.
+  const SIX_INCHES_FT = 0.5;
+  for (const s of surfaces.length ? entries : []) {
+    if (!Array.isArray(s.outline) || s.outline.length < 3) continue;
+    const depth = Array.isArray(s.depthFt) ? s.depthFt : null;
+    const bed = Array.isArray(s.outlineDepthFt) ? s.outlineDepthFt : null;
+    const mean = Number.isFinite(s.outlineDepthMeanFt) ? s.outlineDepthMeanFt : null;
+    if (!depth && !bed) { note(`water '${s.name}': the manifest carries no depth, so the surface is a flat drape over the survey`); continue; }
+    console.log(`water '${s.name}': depth ${depth ? `${depth[0].toFixed(2)}..${depth[1].toFixed(2)} ft` : '?'}${bed ? `, inside the outline ${bed[0].toFixed(2)}..${bed[1].toFixed(2)} ft${mean !== null ? `, mean ${mean.toFixed(2)} ft` : ''}` : ''}`);
+    if (bed && mean !== null && mean < SIX_INCHES_FT) note(`water '${s.name}': averages ${mean.toFixed(2)} ft deep inside the outline, under the ${SIX_INCHES_FT} ft bed a player reads as water`);
+    if (bed && bed[1] < SIX_INCHES_FT) note(`water '${s.name}': nowhere deeper than ${bed[1].toFixed(2)} ft inside the outline, under the ${SIX_INCHES_FT} ft bed a player reads as water`);
+  }
   const nearest = (x, z) => {
     let d = Infinity;
     for (const ring of docWater) d = Math.min(d, insideRing(ring, x, z) ? 0 : distToRing(ring, x, z));

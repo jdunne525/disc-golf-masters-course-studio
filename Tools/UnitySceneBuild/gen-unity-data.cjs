@@ -20,6 +20,7 @@ const path = require('path');
 const DOC = process.argv[2] || 'G:/work/git/DiscGolfMasters_CourseStudio/maps/thunder-hollow.dgcourse (1).json';
 const OUT = process.argv[3] || 'G:/work/git/DiscGolfMasters_CourseStudio/_sandbox/thunder-unity/Assets/Data';
 const FT = 0.3048;
+const { waterPolygons, withWaterBeds, pointInPolygon, REACH_FT, LIFT_FT, SHORE_FT } = require('./waterBed.cjs');
 
 const doc = JSON.parse(fs.readFileSync(DOC, 'utf8'));
 const grid = doc.gridSize; // 13 ft
@@ -27,6 +28,10 @@ const canvasW = doc.canvas.width;   // 2002 ft
 const canvasH = doc.canvas.height;  // 1794 ft
 const heights = doc.terrainHeights || {};
 const style = doc.style || {};
+// Studio's water (lib/waterBed): the bed carved under each outline replaces the surveyed heights,
+// which the survey cannot see under water. sampleFt reads this, so the heightmap, the ground bake,
+// the tree heights and the hole heights all sit on the bed the way Studio's view does.
+let survey = heights;
 
 // Collect grid extents
 let xs = [], ys = [];
@@ -51,7 +56,7 @@ function sampleFt(xf, yf) {
   const tx = gx - Math.floor(gx);
   const ty = gy - Math.floor(gy);
   const cell = (x, y) => {
-    const v = heights[`${x},${y}`];
+    const v = survey[`${x},${y}`];
     if (v !== undefined) return v;
     // fall back to nearest existing cell
     for (const [dx, dy] of [[0,0],[grid,0],[-grid,0],[0,grid],[0,-grid],[grid,grid],[-grid,-grid]]) {
@@ -63,6 +68,18 @@ function sampleFt(xf, yf) {
   const h00 = cell(x0, y0), h10 = cell(x0 + grid, y0), h01 = cell(x0, y0 + grid), h11 = cell(x0 + grid, y0 + grid);
   return h00 * (1 - tx) * (1 - ty) + h10 * tx * (1 - ty) + h01 * (1 - tx) * ty + h11 * tx * ty;
 }
+
+// ---- Water: Studio's level and bed, before anything reads the ground ----
+// The document's water areas, plus every stream/river/water line as a ribbon of a channel width.
+// Levels come from the survey as it was (the banks are outside the outline); the bed then pushes the
+// ground inside each outline down under that level, so the water has depth instead of lying as a skin
+// on surveyed ground that the survey guessed at.
+const waterBedResult = withWaterBeds(survey, grid, { minX, maxX, minY, maxY }, waterPolygons(doc), sampleFt);
+const waterBeds = waterBedResult.beds;
+survey = waterBedResult.heights;
+console.log(`water: ${waterBeds.length} outline(s) (${waterBeds.map((b) => `${b.source} ${b.flows ? 'river' : 'still'}${b.uniform !== null ? ` level ${b.uniform.toFixed(1)} ft` : ''}, bed ${b.carved} cells`).join('; ')})`);
+// Studio grows no tree in water (CourseView's "where no tree stands, whatever the survey found").
+const inWaterCanvas = (xf, yf) => waterBeds.some((b) => pointInPolygon({ x: xf, y: yf }, b.points));
 
 // ---- Terrain heightmap: 257x257 texels ----
 const N = 257;
@@ -198,8 +215,14 @@ function foliageTint(color, rand) {
 const trees = [];
 const typeCounts = {};
 let clearTreesDropped = 0;
+let waterTreesMarked = 0;
 for (const item of (doc.items || [])) {
   if (item.type !== 'tree') continue;
+  // Studio grows no tree in water: the survey puts trees where it guessed at water, and a trunk
+  // standing in a carved bed pokes up through the surface. The entry stays in trees.json (the
+  // builder's join to the export manifest is one-to-one and in order) and carries the flag.
+  const treeInWater = inWaterCanvas(item.x, item.y);
+  if (treeInWater) waterTreesMarked++;
   // clearTrees is a data-side decision (the plan's Phase 4.2): a hole that clears its trees drops
   // every tree-type item - crowns and placed bushes alike - inside its fairway corridor. The
   // document keeps them; the scene, the runtime manifest and the validators all read this file,
@@ -231,6 +254,7 @@ for (const item of (doc.items || [])) {
     })(),
     type,
     rotY: Math.round((item.rotation || 0) * 10) / 10,
+    inWater: treeInWater,
   });
 }
 // The export's measured and woods-grown trees - the ones Studio grows from the survey and fills
@@ -251,6 +275,8 @@ if (fs.existsSync(MANIFEST)) {
   const shapeType = { broadleaf: 'deciduous', conifer: 'conifer', bush: 'bush' };
   for (const t of (manifest.trees || [])) {
     if (!t.src || t.src === 'drawn') continue;
+    const exportInWater = inWaterCanvas(t.x, t.y);
+    if (exportInWater) waterTreesMarked++;
     const proto = (manifest.protos || [])[t.p] || {};
     const type = shapeType[proto.shape] || 'deciduous';
     typeCounts[type] = (typeCounts[type] || 0) + 1;
@@ -264,6 +290,7 @@ if (fs.existsSync(MANIFEST)) {
       color: t.tint ? '#' + t.tint : '#7a4b26',
       type,
       rotY: 0,
+      inWater: exportInWater,
     });
     forestAdded++;
   }
@@ -271,7 +298,7 @@ if (fs.existsSync(MANIFEST)) {
   console.log(`trees: no manifest at ${MANIFEST}; measured/woods trees not added`);
 }
 fs.writeFileSync(path.join(OUT, 'trees.json'), JSON.stringify({ trees }));
-console.log(`trees.json: ${trees.length} trees (${forestAdded} measured/woods from the export), types ${JSON.stringify(typeCounts)}${clearTreesDropped ? `, ${clearTreesDropped} dropped by clearTrees` : ''}`);
+console.log(`trees.json: ${trees.length} trees (${forestAdded} measured/woods from the export), types ${JSON.stringify(typeCounts)}${clearTreesDropped ? `, ${clearTreesDropped} dropped by clearTrees` : ''}${waterTreesMarked ? `, ${waterTreesMarked} flagged as standing in water` : ''}`);
 
 // ---- Ground bake inputs ----
 // Area colours: Studio's per-kind defaults (constants' AREA_KINDS) with the course style's own
@@ -302,16 +329,19 @@ const LINE_DEFAULTS = {
   stream: { color: '#2b8fd6', width: 6 },
   // walk lines have no width in Studio (a dashed map line); the bake skips them
 };
-// Studio draws a stream as a map LINE, and a line's width is the width of the drawn stroke (6 ft by
-// default), not the width of the water body it stands for. Draping a ribbon of that width gives a
-// ~1.8 m strip the player reads as "no water", so a stream ribbon is floored at a channel width.
-// A document that names a wider line keeps its own width.
-const STREAM_MIN_WIDTH_FT = 14;
+// Studio draws a stream as a map LINE whose width is the width of the drawn stroke, not the width of
+// the water body it stands for; lib/waterBed floors a stream ribbon at a channel width (the constant
+// is there, shared with the top-down renderer). Streams are water, not paths: the scene builder
+// drapes water surfaces and cuts water OB from water areas only, so every stream/water/river line is
+// carried as a ribbon polygon - without this a map whose river is drawn as a line (Knoch Knolls)
+// gets no water at all once the path bake stops drawing streams as walking paths.
 const pt = (p) => ({ x: mirrorX(p.x), y: p.y });
 const areas = [];
 const lines = [];
 for (const item of (doc.items || [])) {
   if (item.type === 'area' && Array.isArray(item.points) && item.points.length >= 3) {
+    // Water areas are carried below, with the level and bed Studio worked out for them.
+    if ((item.kind || '').toLowerCase() === 'water') continue;
     const def = AREA_DEFAULTS[item.kind] || { color: '#888888', fill: 0.3 };
     const color = STYLE_AREA[item.kind] || def.color;
     areas.push({ kind: item.kind, color, alpha: def.fill, points: item.points.map(pt) });
@@ -323,28 +353,25 @@ for (const item of (doc.items || [])) {
     lines.push({ kind: item.kind, color: def.color, widthFt: width, points: item.points.map(pt) });
   }
 }
-// Streams are water, not paths: the scene builder drapes water surfaces and cuts water OB from
-// water areas only, so every stream/water/river line is expanded into a ribbon polygon of its own
-// width and carried as a water area. Without this a map whose river is drawn as a line (Knoch
-// Knolls) gets no water at all once the path bake stops drawing streams as walking paths.
-for (const line of lines) {
-  if (!['stream', 'water', 'river'].includes((line.kind || '').toLowerCase())) continue;
-  const half = Math.max(line.widthFt, STREAM_MIN_WIDTH_FT) / 2;
-  const left = [];
-  const right = [];
-  for (let i = 0; i < line.points.length; i++) {
-    const p = line.points[i];
-    const prev = line.points[Math.max(0, i - 1)];
-    const next = line.points[Math.min(line.points.length - 1, i + 1)];
-    let dx = next.x - prev.x;
-    let dy = next.y - prev.y;
-    const len = Math.hypot(dx, dy) || 1;
-    dx /= len; dy /= len;
-    left.push({ x: p.x - dy * half, y: p.y + dx * half });
-    right.push({ x: p.x + dy * half, y: p.y - dx * half });
-  }
-  right.reverse();
-  areas.push({ kind: 'water', color: (STYLE_AREA && STYLE_AREA.water) || '#2b8fd6', alpha: 0.55, points: left.concat(right) });
+// Every water outline, area or ribbon, carries the level the builder drapes its surface at:
+// still water one level all over, a river the lowest bank within reach lifted a little. A river also
+// carries its banks, from the survey before the bed was carved, so the builder can work the level out
+// again without reading the bed as if it were a bank. uniformLevelFt for a river is its lowest bank,
+// used only where no bank is nearby.
+const waterColor = (STYLE_AREA && STYLE_AREA.water) || AREA_DEFAULTS.water.color;
+for (const bed of waterBeds) {
+  areas.push({
+    kind: 'water',
+    color: waterColor,
+    alpha: AREA_DEFAULTS.water.fill,
+    points: bed.points.map(pt),
+    flowing: bed.flows,
+    uniformLevelFt: Math.round((bed.uniform !== null ? bed.uniform : Math.min(...bed.banks.map((b) => b.h)) + LIFT_FT) * 100) / 100,
+    reachFt: REACH_FT,
+    liftFt: LIFT_FT,
+    shoreFt: SHORE_FT,
+    banks: bed.flows ? bed.banks.map((b) => ({ x: Math.round(mirrorX(b.x) * 100) / 100, y: Math.round(b.y * 100) / 100, h: Math.round(b.h * 100) / 100 })) : [],
+  });
 }
 // Painted ground squares: one texel per painted square, as Studio's ground paint. The document's
 // groundPaint is a map of "<grid x>,<grid y>" keys; values may be a colour or { color }.

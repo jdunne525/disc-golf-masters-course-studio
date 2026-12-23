@@ -13,6 +13,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { waterPolygons, waterLevel, distanceToPath, pointInPolygon, BED_MIN_FT, BED_MAX_FT, BED_SHELVE_FT_PER_FT, SHORE_FT } = require("./UnitySceneBuild/waterBed.cjs");
 
 const repo = path.resolve(__dirname, "..");
 const FT = 0.3048;
@@ -252,14 +253,67 @@ test("the water check follows the draped outlines beside a staged bundle", () =>
         if (x < canvasMinX) canvasMinX = x; if (x > canvasMaxX) canvasMaxX = x;
     }
     const spanX = canvasMaxX - canvasMinX;
+    // Depth the builder reports for this surface, worked out the way the builder does: Studio's level
+    // over the bed carved from this document's survey. The verifier fails a surface that is nowhere,
+    // or on average, as deep as the bed a player reads as water.
+    const fixture = readFixture();
+    const heights = fixture.terrainHeights;
+    const grid = fixture.gridSize;
+    let canvasMinY = Infinity, canvasMaxY = -Infinity;
+    for (const key of Object.keys(heights)) {
+        const [, y] = key.split(",").map(Number);
+        if (y < canvasMinY) canvasMinY = y; if (y > canvasMaxY) canvasMaxY = y;
+    }
+    const sampleFt = (xf, yf) => {
+        const gx = Math.min(Math.max((xf - canvasMinX) / grid, 0), (canvasMaxX - canvasMinX) / grid);
+        const gy = Math.min(Math.max((yf - canvasMinY) / grid, 0), (canvasMaxY - canvasMinY) / grid);
+        const cellX = canvasMinX + Math.floor(gx) * grid, cellY = canvasMinY + Math.floor(gy) * grid;
+        const tx = gx - Math.floor(gx), ty = gy - Math.floor(gy);
+        const read = (x, y) => heights[`${x},${y}`] ?? 0;
+        return read(cellX, cellY) * (1 - tx) * (1 - ty) + read(cellX + grid, cellY) * tx * (1 - ty)
+            + read(cellX, cellY + grid) * (1 - tx) * ty + read(cellX + grid, cellY + grid) * tx * ty;
+    };
+    const fixturePoly = waterPolygons(fixture)[0];
+    assert.ok(fixturePoly, "the fixture document draws a water outline");
+    const fixtureLevel = waterLevel(fixturePoly.points, sampleFt);
+    const fixtureEdge = [...fixturePoly.points, fixturePoly.points[0]];
+    let bedMin = Infinity, bedMax = -Infinity, bedSum = 0, bedCells = 0;
+    let wetMin = Infinity, wetMax = -Infinity;
+    for (let x = 0; x <= canvasMaxX; x += 4) {
+        for (let y = canvasMinY; y <= canvasMaxY; y += 4) {
+            const level = fixtureLevel.level(x, y);
+            const raw = sampleFt(x, y);
+            const inside = pointInPolygon({ x, y }, fixturePoly.points);
+            const onShore = !inside && distanceToPath({ x, y }, fixtureEdge) <= SHORE_FT;
+            if (!inside && !onShore) continue;
+            const bed = Math.min(raw, level - BED_MIN_FT - Math.min(BED_MAX_FT, distanceToPath({ x, y }, fixtureEdge) * BED_SHELVE_FT_PER_FT));
+            const depth = level - bed;
+            if (depth <= 0.02) continue;
+            wetMin = Math.min(wetMin, depth); wetMax = Math.max(wetMax, depth);
+            if (inside) { bedMin = Math.min(bedMin, depth); bedMax = Math.max(bedMax, depth); bedSum += depth; bedCells++; }
+        }
+    }
+    assert.ok(bedCells > 0, "the fixture's outline has ground below the water's level");
     const surfaces = [{
         name: "Water Surface 1",
         outline: docWaterItem.points.map((p) => [(spanX - p.x) * FT, p.y * FT]),
+        depthFt: [wetMin, wetMax].map((v) => Math.round(v * 100) / 100),
+        outlineDepthFt: [bedMin, bedMax].map((v) => Math.round(v * 100) / 100),
+        outlineDepthMeanFt: Math.round((bedSum / bedCells) * 100) / 100,
     }];
     fs.writeFileSync(path.join(mapDir, "water-manifest.json"), JSON.stringify({ surfaces }));
     const staged = run("VerifyGlideLineHoles.cjs", [fixtureDoc, courseFile, path.join(dataDir, "trees.json")]);
     assert.strictEqual(staged.status, 0, staged.stdout + staged.stderr);
     assert.match(staged.stdout, /water: 1 draped surface\(s\)/);
+    assert.match(staged.stdout, /depth .*inside the outline .*mean/);
+
+    // A surface draped but never bedded: the outline is a flat sheet, not a hazard.
+    fs.writeFileSync(path.join(mapDir, "water-manifest.json"), JSON.stringify({
+        surfaces: [{ name: "Water Surface 1", outline: surfaces[0].outline, depthFt: [0.02, 0.1], outlineDepthFt: [0.02, 0.1], outlineDepthMeanFt: 0.05 }],
+    }));
+    const shallow = run("VerifyGlideLineHoles.cjs", [fixtureDoc, courseFile, path.join(dataDir, "trees.json")]);
+    assert.strictEqual(shallow.status, 1, shallow.stdout + shallow.stderr);
+    assert.match(shallow.stdout, /under the 0\.5 ft bed a player reads as water/);
 
     // Bundle staged, outlines never written: the draped surfaces and outline OB are missing.
     fs.rmSync(path.join(mapDir, "water-manifest.json"));
@@ -269,7 +323,7 @@ test("the water check follows the draped outlines beside a staged bundle", () =>
 
     // Outlines moved far from the water the document draws: the drape missed it.
     fs.writeFileSync(path.join(mapDir, "water-manifest.json"), JSON.stringify({
-        surfaces: surfaces.map((s) => ({ name: s.name, outline: s.outline.map(([x, y]) => [x + 300, y + 300]) })),
+        surfaces: surfaces.map((s) => ({ name: s.name, outline: s.outline.map(([x, y]) => [x + 300, y + 300]), depthFt: s.depthFt, outlineDepthFt: s.outlineDepthFt, outlineDepthMeanFt: s.outlineDepthMeanFt })),
     }));
     const drifted = run("VerifyGlideLineHoles.cjs", [fixtureDoc, courseFile, path.join(dataDir, "trees.json")]);
     assert.strictEqual(drifted.status, 1, drifted.stdout + drifted.stderr);

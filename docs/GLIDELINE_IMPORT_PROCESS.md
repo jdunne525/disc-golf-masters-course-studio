@@ -238,10 +238,26 @@ your custom courses and maps live"). The installed layout is:
 
 The scene builder drapes a real water surface over every `water` area of the document (the OSM
 river and lake imports), named `Water Surface n` with the `Water Surface Mat` material, so the
-loader rebinds them to the game water and registers hazards. `water-manifest.json` carries each
-surface's outline (`{"surfaces":[{"name":"Water Surface 1","outline":[[x,z],...]}]}`, scene
-metres) and the loader's water OB registration follows those outlines instead of bounding boxes;
-a map without it falls back to bounding-box OB.
+loader rebinds them to the game water and registers hazards. The drape sits at the level Studio
+would show, not at the surveyed ground: `Tools/UnitySceneBuild/waterBed.cjs` ports Studio's
+`lib/waterBed.ts` - banks within 90 ft set a flowing outline's level, a still area flattens to the
+level of the ground around its edge, and the bed is carved up to 9 ft under that level, shallowing
+0.5 ft per foot from the bank, never shallower than 0.5 ft - so water lies in a channel instead of
+reading as wet ground. Height sampling for the terrain, the tee and basket heights the validator
+expects, and the tree positions all read the bedded survey.
+
+`water-manifest.json` carries each surface's outline (`{"surfaces":[{"name":"Water Surface 1",
+"outline":[[x,z],...]}]}`, scene metres) plus the depth the bed actually gave: `depthFt` over the
+wet cells (the outline and the 26 ft shore band), `outlineDepthFt` and `outlineDepthMeanFt` inside
+the drawn outline only, which is where the bed was carved. The loader's water OB registration
+follows those outlines instead of bounding boxes; a map without it falls back to bounding-box OB.
+`Tools/VerifyGlideLineHoles.cjs` fails a surface whose bed never reaches 0.5 ft, or averages under
+it, because that is a flat sheet the player reads as ground, not a hazard.
+
+Trees the survey puts inside a water outline are exported with `inWater` and planted by nothing -
+Studio grows trees "where no tree stands" - so they do not poke up through the surface. The entry
+stays in `trees.json` because the builder joins that file to the exported tree manifest one-to-one
+and in order; the planted `trees-manifest.json` carries only the trees that grow.
 
 - `schemaVersion` — must be `1` or `2` (the loader rejects anything else with
   `Unsupported schemaVersion`). **This is the field most often broken by hand-editing.**

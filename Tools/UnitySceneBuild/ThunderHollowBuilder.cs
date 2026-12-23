@@ -39,6 +39,10 @@ public class TreeEntry
     public string color;
     public string type;
     public float rotY;
+    // Studio grows no tree in water (CourseView's "where no tree stands, whatever the survey
+    // found"): the entry stays so the export manifest's one-to-one join holds, and the builder
+    // plants nothing for it.
+    public bool inWater;
 }
 
 [Serializable]
@@ -135,6 +139,23 @@ public class AreaEntry
     public string color;
     public float alpha;
     public List<Point2> points = new List<Point2>();
+    // Studio's water level for this outline (lib/waterBed), in the ground's own mirrored canvas feet:
+    // still water lies at one level all over, a river at the level of its banks within reach. Only
+    // water areas carry these; the builder drapes the surface at the level instead of the survey.
+    public bool flowing;
+    public float uniformLevelFt;
+    public float reachFt;
+    public float liftFt;
+    public float shoreFt;
+    public List<WaterBankPoint> banks = new List<WaterBankPoint>();
+}
+
+[Serializable]
+public class WaterBankPoint
+{
+    public float x;
+    public float y;
+    public float h;
 }
 
 [Serializable]
@@ -169,7 +190,6 @@ public class GroundJson
     public List<LineEntry> lines = new List<LineEntry>();
     public List<PaintEntry> paint = new List<PaintEntry>();
 }
-
 [Serializable]
 public class PlanPoint
 {
@@ -541,6 +561,13 @@ public static class ThunderHollowBuilder
         int index = 0;
         foreach (var tree in treesJson.trees)
         {
+            // A tree the survey put in water is not planted: it would stand in the carved bed and
+            // poke up through the surface. It still counts for the export join.
+            if (tree.inWater)
+            {
+                index++;
+                continue;
+            }
             // Batch-mode Terrain.SampleHeight proved unreliable (native heightfield not always
             // uploaded headless), so trees stand at heights computed from the same grid the
             // terrain mesh was built from: bilinear over terrain.json texels, in metres.
@@ -2536,11 +2563,13 @@ public static class ThunderHollowBuilder
 
     // ---- water surfaces ----
     // The document's water areas (the OSM river and lake imports) are painted flat into the ground
-    // bake. This pass adds them as real water surfaces draped over the terrain, so the loader finds
-    // them (water-named objects and a water-named material), rebinds them to the game's own water
-    // rendering, and registers the game's water hazards and OB areas over them. Each surface's
-    // designed outline ships beside the bundle as water-manifest.json.
-    const float WaterLiftMeters = 0.06f;
+    // bake. This pass adds them as real water surfaces the way Studio lays water (lib/waterBed): the
+    // surface lies at the water's own level over a bed carved under it, not skin-tight on the
+    // surveyed ground, so it has depth and a shoreline where the ground rises out of the water. The
+    // loader finds them (water-named objects and a water-named material), rebinds them to the game's
+    // own water rendering, and registers the game's water hazards and OB areas over them. Each
+    // surface's designed outline and its depth ship beside the bundle as water-manifest.json.
+    const float FeetToMeters = 0.3048f;
 
     static StringBuilder BuildWaterSurfaces(GroundJson g, TerrainDataJson t)
     {
@@ -2569,7 +2598,46 @@ public static class ThunderHollowBuilder
             foreach (var p in area.points)
                 poly.Add(new Vector2((p.x - g.minXFt) / waterSpanX * t.widthMeters, (p.y - g.minYFt) / waterSpanY * t.lengthMeters));
 
-            // A ~1 m grid mask over the polygon decides which cells carry water.
+            // Studio's level (lib/waterBed): still water lies at one level all over; a river keeps the
+            // lowest bank within reach, lifted, so it slopes down its length. The banks are the survey
+            // as measured, taken before the bed was carved, and uniformLevelFt is that level for still
+            // water or the lowest bank for a river, used only where no bank is nearby.
+            float liftM = area.liftFt * FeetToMeters;
+            float reachM = Math.Max(1f, area.reachFt * FeetToMeters);
+            float shoreM = Math.Max(0f, area.shoreFt * FeetToMeters);
+            var bankPts = new List<Vector3>(area.banks.Count);
+            foreach (var b in area.banks)
+                bankPts.Add(new Vector3((b.x - g.minXFt) / waterSpanX * t.widthMeters, b.h * FeetToMeters + liftM, (b.y - g.minYFt) / waterSpanY * t.lengthMeters));
+            var bankBuckets = new Dictionary<(int, int), List<int>>(bankPts.Count);
+            for (int k = 0; k < bankPts.Count; k++)
+            {
+                var key = ((int)Math.Floor(bankPts[k].x / reachM), (int)Math.Floor(bankPts[k].z / reachM));
+                if (!bankBuckets.TryGetValue(key, out var bucket)) bankBuckets[key] = new List<int> { k };
+                else bucket.Add(k);
+            }
+            float fallbackLevel = area.uniformLevelFt * FeetToMeters + liftM;
+            float LevelAt(float x, float z)
+            {
+                if (!area.flowing || bankPts.Count == 0) return fallbackLevel;
+                float best = float.MaxValue;
+                int gx = (int)Math.Floor(x / reachM), gz = (int)Math.Floor(z / reachM);
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dz = -1; dz <= 1; dz++)
+                    {
+                        if (!bankBuckets.TryGetValue((gx + dx, gz + dz), out var bucket)) continue;
+                        foreach (var k in bucket)
+                        {
+                            var b = bankPts[k];
+                            if (Math.Abs(b.x - x) < reachM && Math.Abs(b.z - z) < reachM && b.y < best) best = b.y;
+                        }
+                    }
+                return best == float.MaxValue ? fallbackLevel : best;
+            }
+
+            // A ~1 m grid over the outline, widened by the shore band, decides which cells carry water:
+            // the ground under the cell has to lie below the level, and the cell has to be inside the
+            // outline or within the shore band of it. Studio's outline is only roughly where the water
+            // ends, so the water goes on past it and stops where the ground rises out.
             const float cell = 1f;
             float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
             foreach (var p in poly)
@@ -2577,6 +2645,7 @@ public static class ThunderHollowBuilder
                 minX = Mathf.Min(minX, p.x); maxX = Mathf.Max(maxX, p.x);
                 minZ = Mathf.Min(minZ, p.y); maxZ = Mathf.Max(maxZ, p.y);
             }
+            minX -= shoreM; minZ -= shoreM; maxX += shoreM; maxZ += shoreM;
             int gw = Mathf.Max(2, Mathf.CeilToInt((maxX - minX) / cell) + 1);
             int gh = Mathf.Max(2, Mathf.CeilToInt((maxZ - minZ) / cell) + 1);
             if ((long)gw * gh > 1_000_000)
@@ -2584,15 +2653,50 @@ public static class ThunderHollowBuilder
                 Debug.LogWarning($"{Cfg.courseId}: water area {wi + 1} spans {gw}x{gh} cells; skipped as too large for the water drape.");
                 continue;
             }
-            var gridPts = new Vector2[poly.Count];
-            for (int k = 0; k < poly.Count; k++)
-                gridPts[k] = new Vector2((poly[k].x - minX) / cell, (poly[k].y - minZ) / cell);
-            var fill = new Color[gw * gh];
-            var mask = new bool[gw * gh];
-            FillPolygon(fill, gw, gridPts, Color.white, 1f, mask);
+            var levels = new float[gw * gh];
+            var wet = new bool[gw * gh];
+            float minDepth = float.MaxValue, maxDepth = 0f, sumDepth = 0f;
+            float minBedDepth = float.MaxValue, maxBedDepth = 0f, sumBedDepth = 0f;
+            int wetCells = 0, bedCells = 0;
+            for (int j = 0; j < gh; j++)
+            {
+                float z = minZ + j * cell;
+                for (int i = 0; i < gw; i++)
+                {
+                    float x = minX + i * cell;
+                    float level = LevelAt(x, z);
+                    levels[j * gw + i] = level;
+                    float ground = SampleTerrainMeters(t, x, z);
+                    if (ground >= level - 0.02f) continue;
+                    var p = new Vector2(x, z);
+                    bool inside = PointInsidePolygon(p, poly);
+                    if (!inside && DistanceToPolygonOutline(p, poly) > shoreM) continue;
+                    wet[j * gw + i] = true;
+                    float depth = level - ground;
+                    minDepth = Mathf.Min(minDepth, depth);
+                    maxDepth = Mathf.Max(maxDepth, depth);
+                    sumDepth += depth;
+                    wetCells++;
+                    // Inside the drawn outline is where the bed was carved, so it is the part the
+                    // course's water is meant to have depth in; the shore band runs shallower.
+                    if (inside)
+                    {
+                        minBedDepth = Mathf.Min(minBedDepth, depth);
+                        maxBedDepth = Mathf.Max(maxBedDepth, depth);
+                        sumBedDepth += depth;
+                        bedCells++;
+                    }
+                }
+            }
+            if (wetCells == 0)
+            {
+                Debug.LogWarning($"{Cfg.courseId}: water area {wi + 1} has no ground below its level; skipped.");
+                continue;
+            }
 
-            // Drape the mesh over the masked cells: every corner sits on the terrain with a small
-            // lift, so the water reads as filling the riverbed and follows its slope.
+            // The surface at the water's level over the wet cells. A quad is emitted only when all four
+            // corners are wet, so the sheet stops where the ground rises out of the water instead of
+            // floating over a bluff the survey guessed at.
             var verts = new List<Vector3>();
             var tris = new List<int>();
             var uvs = new List<Vector2>();
@@ -2605,7 +2709,7 @@ public static class ThunderHollowBuilder
                 if (at[slot] >= 0) return at[slot];
                 float x = minX + i * cell, z = minZ + j * cell;
                 int vi = verts.Count;
-                verts.Add(new Vector3(x, SampleTerrainMeters(t, x, z) + WaterLiftMeters, z));
+                verts.Add(new Vector3(x, levels[slot], z));
                 uvs.Add(new Vector2(x * 0.05f, z * 0.05f));
                 normals.Add(Vector3.up);
                 at[slot] = vi;
@@ -2614,7 +2718,7 @@ public static class ThunderHollowBuilder
             for (int j = 0; j + 1 < gh; j++)
                 for (int i = 0; i + 1 < gw; i++)
                 {
-                    if (!mask[j * gw + i]) continue;
+                    if (!wet[j * gw + i] || !wet[j * gw + i + 1] || !wet[(j + 1) * gw + i] || !wet[(j + 1) * gw + i + 1]) continue;
                     // Up-facing quad: (x0,z0), (x0,z1), (x1,z1), (x1,z0).
                     int v0 = VertexAt(i, j), v1 = VertexAt(i, j + 1), v2 = VertexAt(i + 1, j + 1), v3 = VertexAt(i + 1, j);
                     tris.Add(v0); tris.Add(v1); tris.Add(v2);
@@ -2622,7 +2726,7 @@ public static class ThunderHollowBuilder
                 }
             if (tris.Count == 0)
             {
-                Debug.LogWarning($"{Cfg.courseId}: water area {wi + 1} painted no cells; skipped.");
+                Debug.LogWarning($"{Cfg.courseId}: water area {wi + 1} has no wet cell surrounded by wet corners; skipped.");
                 continue;
             }
 
@@ -2652,11 +2756,49 @@ public static class ThunderHollowBuilder
                     .Append(poly[k].x.ToString("R", CultureInfo.InvariantCulture)).Append(',')
                     .Append(poly[k].y.ToString("R", CultureInfo.InvariantCulture)).Append(']');
             }
-            manifest.Append("]}");
+            manifest.Append("],\"depthFt\":[");
+            manifest.Append((minDepth == float.MaxValue ? 0f : minDepth / FeetToMeters).ToString("F2", CultureInfo.InvariantCulture)).Append(',')
+                .Append((maxDepth / FeetToMeters).ToString("F2", CultureInfo.InvariantCulture)).Append(']');
+            manifest.Append(",\"outlineDepthFt\":[");
+            manifest.Append((minBedDepth == float.MaxValue ? 0f : minBedDepth / FeetToMeters).ToString("F2", CultureInfo.InvariantCulture)).Append(',')
+                .Append((maxBedDepth / FeetToMeters).ToString("F2", CultureInfo.InvariantCulture)).Append(']');
+            manifest.Append(",\"outlineDepthMeanFt\":").Append((bedCells > 0 ? sumBedDepth / bedCells / FeetToMeters : 0f).ToString("F2", CultureInfo.InvariantCulture));
+            manifest.Append("}");
+            Debug.Log($"{Cfg.courseId}: water surface {built + 1} over {wetCells} wet cell(s), depth {(minDepth == float.MaxValue ? 0f : minDepth / FeetToMeters):F2}..{maxDepth / FeetToMeters:F2} ft, mean {sumDepth / wetCells / FeetToMeters:F2} ft; inside the outline {bedCells} cell(s) at {(minBedDepth == float.MaxValue ? 0f : minBedDepth / FeetToMeters):F2}..{maxBedDepth / FeetToMeters:F2} ft, mean {(bedCells > 0 ? sumBedDepth / bedCells / FeetToMeters : 0f):F2} ft{(area.flowing ? ", sloping with its banks" : ", one level")}.");
         }
         manifest.Append("]}");
-        Debug.Log($"{Cfg.courseId}: {built} water surface(s) draped over the document's water areas; the loader rebinds them to the game water and registers their hazards.");
+        Debug.Log($"{Cfg.courseId}: {built} water surface(s) draped at Studio's level over the carved beds; the loader rebinds them to the game water and registers their hazards.");
         return manifest;
+    }
+
+    static bool PointInsidePolygon(Vector2 p, List<Vector2> poly)
+    {
+        bool inside = false;
+        int count = poly.Count;
+        for (int i = 0, j = count - 1; i < count; j = i++)
+        {
+            var a = poly[i];
+            var b = poly[j];
+            if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+        }
+        return inside;
+    }
+
+    static float DistanceToPolygonOutline(Vector2 p, List<Vector2> poly)
+    {
+        float best = float.MaxValue;
+        int count = poly.Count;
+        for (int i = 0; i < count; i++)
+        {
+            var a = poly[i];
+            var b = poly[(i + 1) % count];
+            float dx = b.x - a.x, dy = b.y - a.y;
+            float len2 = dx * dx + dy * dy;
+            float t = len2 > 0f ? Mathf.Clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / len2, 0f, 1f) : 0f;
+            float ex = p.x - (a.x + t * dx), ez = p.y - (a.y + t * dy);
+            best = Mathf.Min(best, Mathf.Sqrt(ex * ex + ez * ez));
+        }
+        return best;
     }
 
     // ---- ground bake ----

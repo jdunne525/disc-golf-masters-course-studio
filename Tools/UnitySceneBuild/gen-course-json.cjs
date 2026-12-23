@@ -37,6 +37,7 @@
 // provenance parameters, and the creator toolchain passes it along).
 const fs = require('fs');
 const path = require('path');
+const { waterPolygons, withWaterBeds } = require('./waterBed.cjs');
 
 const FT = 0.3048;
 
@@ -115,6 +116,21 @@ for (const key of Object.keys(heights)) {
     if (y < minY) minY = y; if (y > maxY) maxY = y;
 }
 const grid = doc.gridSize;
+// Studio's bed under the water (lib/waterBed): the height the tee and basket stand on is the bedded
+// ground, not the survey's guess under water. The world bounds stay on the survey's own range - a
+// pond bottom is not ground a tee stands on.
+const waterBedResult = withWaterBeds(heights, grid, { minX, maxX, minY, maxY }, waterPolygons(doc), (x, y) => {
+    const gx = Math.min(Math.max((x - minX) / grid, 0), (maxX - minX) / grid);
+    const gy = Math.min(Math.max((y - minY) / grid, 0), (maxY - minY) / grid);
+    const cellX = minX + Math.floor(gx) * grid;
+    const cellY = minY + Math.floor(gy) * grid;
+    const tx = gx - Math.floor(gx);
+    const ty = gy - Math.floor(gy);
+    const read = (px, py) => heights[`${px},${py}`] ?? 0;
+    return (read(cellX, cellY) * (1 - tx) * (1 - ty) + read(cellX + grid, cellY) * tx * (1 - ty)
+        + read(cellX, cellY + grid) * (1 - tx) * ty + read(cellX + grid, cellY + grid) * tx * ty);
+});
+const bedHeights = waterBedResult.heights;
 function heightAt(xf, yf) {
     const gx = Math.min(Math.max((xf - minX) / grid, 0), (maxX - minX) / grid);
     const gy = Math.min(Math.max((yf - minY) / grid, 0), (maxY - minY) / grid);
@@ -123,10 +139,10 @@ function heightAt(xf, yf) {
     const tx = gx - Math.floor(gx);
     const ty = gy - Math.floor(gy);
     const read = (x, y) => {
-        let v = heights[`${x},${y}`];
+        let v = bedHeights[`${x},${y}`];
         if (v === undefined) {
             for (const [dx, dy] of [[0, 0], [grid, 0], [-grid, 0], [0, grid], [0, -grid]]) {
-                v = heights[`${x + dx},${y + dy}`];
+                v = bedHeights[`${x + dx},${y + dy}`];
                 if (v !== undefined) break;
             }
         }
