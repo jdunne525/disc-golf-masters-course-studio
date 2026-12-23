@@ -13,6 +13,7 @@
 // inside a clearTrees hole's fairway corridor are expected to be absent, as gen-unity-data drops
 // them. Exit code 1 on any mismatch beyond tolerance.
 const fs = require('fs');
+const path = require('path');
 
 const FT = 0.3048;
 const POS_TOL_M = 0.02;   // positions are stored rounded to centimetres
@@ -257,6 +258,121 @@ if (treesPath) {
   }
   if (worst > 0.02) note(`tree ${worstAt} plan offset ${worst.toFixed(3)} m`);
   else console.log(`trees ok: ${treesDoc.length} trees, worst plan offset ${worst.toFixed(4)} m`);
+}
+
+// Water: the bundle's water-manifest.json lists the draped surfaces the loader registers, in the
+// scene frame the holes are placed in - the loader mirrors hole X about the world bounds centre, and
+// gen-unity-data mirrors the ground the same way, so both sides of this comparison mirror together.
+// Two things are reported per hole: how far the nearest draped water sits from the tee and basket,
+// and how far the nearest water the DOCUMENT draws sits from them. A hole whose document river the
+// drape failed to reach is a conversion defect - it is the "the water is missing here" report - so
+// that mismatch fails; a hole with no water near it in the document is the course as drawn, and is
+// reported, not failed.
+const WATER_NEAR_M = 60;      // how close a player would call water "near" a hole
+const WATER_SLACK_M = 6;      // the drape outline sits half a ribbon width off the document line
+function distToRing(pts, x, y) {
+  let d = Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const len2 = dx * dx + dy * dy;
+    const t = len2 > 0 ? Math.min(Math.max(((x - a[0]) * dx + (y - a[1]) * dy) / len2, 0), 1) : 0;
+    d = Math.min(d, Math.hypot(x - (a[0] + t * dx), y - (a[1] + t * dy)));
+  }
+  return d;
+}
+// A drawn stream/river is an open centreline: closing it into a ring would enclose the whole bend
+// it snakes around and report water "inside" a line.
+function distToPath(pts, x, y) {
+  let d = Infinity;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const len2 = dx * dx + dy * dy;
+    const t = len2 > 0 ? Math.min(Math.max(((x - a[0]) * dx + (y - a[1]) * dy) / len2, 0), 1) : 0;
+    d = Math.min(d, Math.hypot(x - (a[0] + t * dx), y - (a[1] + t * dy)));
+  }
+  return d;
+}
+function insideRing(pts, x, y) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+// The loader mirrors hole X about the centre of mapWorldBounds; a package without bounds (a
+// generated fixture) mirrors about the plan's own width, which is what gen-unity-data does when the
+// canvas starts at x 0.
+const worldBounds = course.mapWorldBounds || {};
+const boundsMinX = worldBounds.minX ?? 0;
+const boundsMaxX = worldBounds.maxX ?? (maxX - minX) * FT;
+const mirrorX = (x) => boundsMinX + boundsMaxX - x;
+const docWater = [];   // closed polygons (drawn water areas)
+const docWaterLines = [];   // open centrelines (drawn stream/river lines)
+for (const item of items) {
+  const kind = String(item.kind || '').toLowerCase();
+  if (item.type === 'area' && kind === 'water' && Array.isArray(item.points) && item.points.length >= 3)
+    docWater.push(item.points.map((p) => [mirrorX(p.x * FT), p.y * FT]));
+  else if (item.type === 'line' && ['stream', 'river', 'water'].includes(kind) && Array.isArray(item.points) && item.points.length >= 2)
+    docWaterLines.push(item.points.map((p) => [mirrorX(p.x * FT), p.y * FT]));
+}
+
+const bundlePath = course.mapScene && course.mapScene.bundlePath;
+const bundleCandidates = bundlePath ? [
+  path.resolve(path.dirname(coursePath), '..', bundlePath),
+  path.resolve(process.cwd(), bundlePath),
+] : [];
+const bundleExists = bundleCandidates.some((p) => fs.existsSync(p));
+const manifestCandidates = bundleCandidates.map((p) => path.join(path.dirname(p), 'water-manifest.json'));
+manifestCandidates.push(path.join(path.dirname(coursePath), 'water-manifest.json'));
+const manifestPath = manifestCandidates.find((p) => fs.existsSync(p));
+
+if (docWater.length + docWaterLines.length && !manifestPath) {
+  // A staged bundle must carry its outlines; a document generated but never built (the fixture
+  // path, an import that skipped the Unity stage) only gets the warning.
+  if (bundleExists) note(`water: the document draws ${docWater.length + docWaterLines.length} water item(s) but no water-manifest.json sits beside the bundle - the draped surfaces and outline OB were never staged`);
+  else console.log(`water: the document draws ${docWater.length + docWaterLines.length} water item(s); no built bundle here, so no draped outlines to check`);
+} else if (!manifestPath) {
+  console.log('water: the document draws no water areas or streams, and the bundle carries no water manifest');
+} else {
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const surfaces = (manifest.surfaces || []).map((s) => s.outline).filter((o) => Array.isArray(o) && o.length >= 3);
+  console.log(`water: ${surfaces.length} draped surface(s) from ${manifestPath}`);
+  if (!surfaces.length) note(`water: ${manifestPath} carries no usable outlines`);
+  const nearest = (x, z) => {
+    let d = Infinity;
+    for (const ring of docWater) d = Math.min(d, insideRing(ring, x, z) ? 0 : distToRing(ring, x, z));
+    for (const line of docWaterLines) d = Math.min(d, distToPath(line, x, z));
+    return d;
+  };
+  const nearestDrape = (x, z) => {
+    let d = Infinity;
+    for (const ring of surfaces) d = Math.min(d, insideRing(ring, x, z) ? 0 : distToRing(ring, x, z));
+    return d;
+  };
+  const fmt = (v) => v === Infinity ? 'none' : `${v.toFixed(1)} m`;
+  let holesWithWater = 0;
+  pairedHoles.forEach((hole, index) => {
+    const got = installed[index];
+    if (!got || !got.mapTeePosition || !got.mapBasketPosition) return;
+    const tee = { x: mirrorX(got.mapTeePosition.x), z: got.mapTeePosition.z };
+    const basket = { x: mirrorX(got.mapBasketPosition.x), z: got.mapBasketPosition.z };
+    for (const [at, p] of [['tee', tee], ['basket', basket]]) {
+      const drape = nearestDrape(p.x, p.z);
+      const doc = nearest(p.x, p.z);
+      if (doc !== Infinity && drape > doc + WATER_SLACK_M)
+        note(`hole ${hole.number} ${at}: the document draws water ${fmt(doc)} away but the nearest draped surface is ${fmt(drape)} away - the drape missed it`);
+    }
+    const near = nearestDrape(tee.x, tee.z);
+    const nearBasket = nearestDrape(basket.x, basket.z);
+    if (Math.min(near, nearBasket) <= WATER_NEAR_M) {
+      holesWithWater++;
+      console.log(`hole ${String(hole.number).padStart(2)} water: tee ${fmt(near)}, basket ${fmt(nearBasket)} (document ${fmt(Math.min(nearest(tee.x, tee.z), nearest(basket.x, basket.z)))})`);
+    }
+  });
+  console.log(`water reach: ${holesWithWater} of ${pairedHoles.length} hole(s) have a draped surface within ${WATER_NEAR_M} m`);
 }
 
 // In-game placement: the loader logs the transforms it left the game's tee pad and basket at.

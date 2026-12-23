@@ -302,6 +302,11 @@ const LINE_DEFAULTS = {
   stream: { color: '#2b8fd6', width: 6 },
   // walk lines have no width in Studio (a dashed map line); the bake skips them
 };
+// Studio draws a stream as a map LINE, and a line's width is the width of the drawn stroke (6 ft by
+// default), not the width of the water body it stands for. Draping a ribbon of that width gives a
+// ~1.8 m strip the player reads as "no water", so a stream ribbon is floored at a channel width.
+// A document that names a wider line keeps its own width.
+const STREAM_MIN_WIDTH_FT = 14;
 const pt = (p) => ({ x: mirrorX(p.x), y: p.y });
 const areas = [];
 const lines = [];
@@ -324,7 +329,7 @@ for (const item of (doc.items || [])) {
 // Knolls) gets no water at all once the path bake stops drawing streams as walking paths.
 for (const line of lines) {
   if (!['stream', 'water', 'river'].includes((line.kind || '').toLowerCase())) continue;
-  const half = Math.max(line.widthFt, 2) / 2;
+  const half = Math.max(line.widthFt, STREAM_MIN_WIDTH_FT) / 2;
   const left = [];
   const right = [];
   for (let i = 0; i < line.points.length; i++) {

@@ -77,7 +77,11 @@ const parseHex = (hex) => { const n = parseInt(String(hex).replace('#', ''), 16)
 function blend(x, y, rgb, alpha) {
   if (x < 0 || y < 0 || x >= wPx || y >= hPx) return;
   const o = (y * wPx + x) * 3;
-  for (let c = 0; c < 3; c++) px[o + c] = Math.round(px[o + c] * (1 - alpha) + rgb[c] * alpha);
+  // The pixel buffer is bottom-up BGR (dot() writes it that way), so an RGB colour from the
+  // document's palette must be swapped here. Written in order, water #2b8fd6 painted orange - the
+  // reference map showed every stream and water area as dirt, which is how "the stream looks like a
+  // walking path" survived a review of the picture.
+  for (let c = 0; c < 3; c++) px[o + c] = Math.round(px[o + c] * (1 - alpha) + rgb[2 - c] * alpha);
 }
 function fillPolygon(points, rgb, alpha) {
   let rowMin = Infinity, rowMax = -Infinity;

@@ -222,6 +222,60 @@ test("both validators pass over the generated course and its layout variants", (
     assert.match(world.stdout, /VALIDATION PASSED/);
 }));
 
+test("the water check follows the draped outlines beside a staged bundle", () => withTempDir((dir) => {
+    const dataDir = path.join(dir, "data");
+    const outDir = path.join(dir, "courses");
+    assert.strictEqual(run("UnitySceneBuild/gen-unity-data.cjs", [fixtureDoc, dataDir]).status, 0);
+    assert.strictEqual(run("UnitySceneBuild/gen-course-json.cjs", [fixtureDoc, "--base-course", "MinokaSprings", "--out", outDir]).status, 0);
+    // The library layout the validator resolves the bundle against: Courses/<id>.json beside
+    // Maps/<id>-map/scene.bundle.
+    const courseFile = path.join(outDir, "synthetic-hollow-three.json");
+
+    // No bundle here at all: the document draws water, but there is nothing built to check.
+    const unbuilt = run("VerifyGlideLineHoles.cjs", [fixtureDoc, courseFile, path.join(dataDir, "trees.json")]);
+    assert.strictEqual(unbuilt.status, 0, unbuilt.stdout + unbuilt.stderr);
+    assert.match(unbuilt.stdout, /no built bundle here, so no draped outlines to check/);
+
+    // A staged bundle, with outlines in the frame the loader places holes in.
+    const mapDir = path.join(dir, "Maps", "synthetic-hollow-three-map");
+    fs.mkdirSync(mapDir, { recursive: true });
+    fs.writeFileSync(path.join(mapDir, "scene.bundle"), "stub bundle");
+    // The manifest outlines ship in the frame the loader places holes in: the scene's metres with X
+    // mirrored about the world bounds centre. Built maps carry a canvas that starts at x 0, so that
+    // is the same frame the ground bake uses; the fixture's canvas starts at x 100 ft, so the test
+    // writes the outlines the way the loader would read them, from the document's own water items.
+    const docWaterItem = (readFixture().items || []).find((i) => i.type === "area" && (i.kind || "").toLowerCase() === "water");
+    assert.ok(docWaterItem, "the fixture document draws water");
+    let canvasMinX = Infinity, canvasMaxX = -Infinity;
+    for (const key of Object.keys(readFixture().terrainHeights)) {
+        const [x] = key.split(",").map(Number);
+        if (x < canvasMinX) canvasMinX = x; if (x > canvasMaxX) canvasMaxX = x;
+    }
+    const spanX = canvasMaxX - canvasMinX;
+    const surfaces = [{
+        name: "Water Surface 1",
+        outline: docWaterItem.points.map((p) => [(spanX - p.x) * FT, p.y * FT]),
+    }];
+    fs.writeFileSync(path.join(mapDir, "water-manifest.json"), JSON.stringify({ surfaces }));
+    const staged = run("VerifyGlideLineHoles.cjs", [fixtureDoc, courseFile, path.join(dataDir, "trees.json")]);
+    assert.strictEqual(staged.status, 0, staged.stdout + staged.stderr);
+    assert.match(staged.stdout, /water: 1 draped surface\(s\)/);
+
+    // Bundle staged, outlines never written: the draped surfaces and outline OB are missing.
+    fs.rmSync(path.join(mapDir, "water-manifest.json"));
+    const missing = run("VerifyGlideLineHoles.cjs", [fixtureDoc, courseFile, path.join(dataDir, "trees.json")]);
+    assert.strictEqual(missing.status, 1, missing.stdout + missing.stderr);
+    assert.match(missing.stdout, /no water-manifest\.json sits beside the bundle/);
+
+    // Outlines moved far from the water the document draws: the drape missed it.
+    fs.writeFileSync(path.join(mapDir, "water-manifest.json"), JSON.stringify({
+        surfaces: surfaces.map((s) => ({ name: s.name, outline: s.outline.map(([x, y]) => [x + 300, y + 300]) })),
+    }));
+    const drifted = run("VerifyGlideLineHoles.cjs", [fixtureDoc, courseFile, path.join(dataDir, "trees.json")]);
+    assert.strictEqual(drifted.status, 1, drifted.stdout + drifted.stderr);
+    assert.match(drifted.stdout, /the drape missed it/);
+}));
+
 test("clearTrees drops trees inside the fairway corridor and the validators follow", () => withTempDir((dir) => {
     const doc = readFixture();
     // Hole 1 (blue tee 100,100 -> A basket 100,300, 30 ft wide, half-width 15): the five trees
