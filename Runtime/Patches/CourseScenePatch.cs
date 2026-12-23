@@ -724,9 +724,12 @@ internal static partial class CourseScenePatcher
         // renderer scan stands down when it is present so the walk-through underbrush and ground
         // tufts a baked map carries do not drag discs (the 2026-12-19 hole-7 report).
         var foliageManifestPath = ImportedFoliageInteraction.ManifestPathFor(custom.Definition.MapScene?.BundlePath);
+        // The same folder carries the shader combinations the bundle was built with; the material scan
+        // compares each imported material against them and names any card Unity has to draw in magenta.
+        var shaderVariantsManifestPath = ImportedShaderVariants.ManifestPathFor(custom.Definition.MapScene?.BundlePath);
         try
         {
-            RepairImportedMapRendering(mapScene, custom.Definition.Name, mapLighting, baseSun, foliageManifestPath);
+            RepairImportedMapRendering(mapScene, custom.Definition.Name, mapLighting, baseSun, foliageManifestPath, shaderVariantsManifestPath);
         }
         catch (Exception ex)
         {

@@ -12,6 +12,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -338,13 +339,20 @@ public static class ThunderHollowBuilder
             if (groundJson != null && holesJson != null) BuildTufts(terrainJson, groundJson, holesJson, treesJson);
             BuildLighting(terrainJson);
             var waterManifest = groundJson != null ? BuildWaterSurfaces(groundJson, terrainJson) : null;
+            // Pinned before the scene is saved: the bundle is built from the saved scene, and the
+            // combinations have to be in it for Unity to compile them into the bundled shader.
+            BuildVariantAnchors();
+
+            // Matte and render-safety before the save for the same reason: a renderer the safety pass
+            // drops - a clump with no material, which Unity would draw magenta - must not survive in
+            // the saved scene the bundle is built from.
+            MatteEverything();
+            SanitizeRenderers();
 
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene, ScenePath);
             Debug.Log($"{Cfg.courseId}: scene saved to {ScenePath}");
 
-            MatteEverything();
-            SanitizeRenderers();
             AddSceneToBuildSettings();
             BuildBundle();
             if (waterManifest != null)
@@ -426,9 +434,9 @@ public static class ThunderHollowBuilder
             albedo = MakeNoiseTexture("terrain-layer", new Color(0.30f, 0.45f, 0.22f), new Color(0.24f, 0.38f, 0.17f));
             groundNormal = null;
         }
-        AssetDatabase.CreateAsset(albedo, $"{AssetRoot}/Textures/ground-albedo.tex");
+        albedo = WriteTextureAsset($"{AssetRoot}/Textures/ground-albedo.tex", albedo);
         if (groundNormal != null)
-            AssetDatabase.CreateAsset(groundNormal, $"{AssetRoot}/Textures/ground-normal.tex");
+            groundNormal = WriteTextureAsset($"{AssetRoot}/Textures/ground-normal.tex", groundNormal, true);
 
         // The visible surface: the same grid as the collider at full resolution, carrying Studio's
         // baked albedo and normals under the matte shader. The Terrain component is gone: its
@@ -1145,6 +1153,7 @@ public static class ThunderHollowBuilder
         mat.SetTexture("_BaseMap", texAsset);
         mat.SetColor("_BaseColor", Color.white);
         mat.SetFloat("_Smoothness", 0.05f);
+        StudioTreeKit.SetAlphaCutout(mat, StudioTreeKit.CutoutThreshold);
         // Closed domes: cull the back so no unlit inner sheet shows through.
         mat.SetFloat("_Cull", 2f);
         EditorUtility.SetDirty(mat);
@@ -1444,7 +1453,7 @@ public static class ThunderHollowBuilder
             var chunk = grassSpots.GetRange(g0, Mathf.Min(GrassChunkTufts, grassSpots.Count - g0));
             string chunkName = grassSpots.Count <= GrassChunkTufts ? "grass" : $"grass_{g0 / GrassChunkTufts}";
             AddTuftRenderer(root, chunkName, MergeInstances(grassMesh, chunk),
-                TuftMaterial(grassTex, grassSpots.Count <= GrassChunkTufts ? "tuft" : $"tuft-grass-{g0 / GrassChunkTufts}"));
+                TuftMaterial(grassTex, grassSpots.Count <= GrassChunkTufts ? "tuft-grass" : $"tuft-grass-{g0 / GrassChunkTufts}"));
             grassChunks++;
         }
         if (grassChunks > 1)
@@ -1524,7 +1533,7 @@ public static class ThunderHollowBuilder
         // The fairway cover keeps its own "tuft" material asset: it is one 4,000-tuft renderer
         // (48,000 verts, well inside the clean range), and a material the rough-grass chunks do
         // not share keeps static batching from ever re-merging the two.
-        AddTuftRenderer(root, "fairway-grass", MergeInstances(grassMesh, fairGrassSpots), TuftMaterial(grassTex));
+        AddTuftRenderer(root, "fairway-grass", MergeInstances(grassMesh, fairGrassSpots), TuftMaterial(grassTex, "tuft-fairway"));
         // The little weeds stand as Studio's own exported weeds protos at a quarter of the height
         // Studio grew them under the brush (2-6 ft grows to a 0.5-1.5 ft weed): the same bark and
         // leaf meshes, quantized-tint leaf materials and no colliders as BuildUnderbrush.
@@ -1639,14 +1648,29 @@ public static class ThunderHollowBuilder
         mat.SetColor("_BaseColor", new Color(0.42f, 0.6f, 0.32f));
         mat.SetFloat("_Smoothness", 0f);
         mat.SetFloat("_Metallic", 0f);
-        mat.EnableKeyword("_ALPHATEST_ON");
-        mat.SetFloat("_AlphaCutoff", 0.42f);
+        StudioTreeKit.SetAlphaCutout(mat, StudioTreeKit.CutoutThreshold);
         mat.SetFloat("_Cull", 0f);
         // Runtime materials do not survive the bundle path; the tuft material must be an asset.
         // One asset per rough-grass chunk on purpose: static batching merges renderers that share
         // a material, and re-merging the chunks would recreate the oversized batch that streaked
         // the 2026-12-19 sky lines.
-        AssetDatabase.CreateAsset(mat, $"{AssetRoot}/Materials/{assetName}.mat");
+        var assetPath = $"{AssetRoot}/Materials/{assetName}.mat";
+        // A rebuild of the same course reuses the asset; creating over an existing path fails and
+        // leaves the renderer with no material at all, which Unity then draws in magenta.
+        var saved = AssetDatabase.LoadAssetAtPath<Material>(assetPath);
+        if (saved != null)
+        {
+            if (tex != null) saved.SetTexture("_BaseMap", tex);
+            saved.SetColor("_BaseColor", new Color(0.42f, 0.6f, 0.32f));
+            saved.SetFloat("_Smoothness", 0f);
+            saved.SetFloat("_Metallic", 0f);
+            StudioTreeKit.SetAlphaCutout(saved, StudioTreeKit.CutoutThreshold);
+            saved.SetFloat("_Cull", 0f);
+            EditorUtility.SetDirty(saved);
+            AssetDatabase.SaveAssets();
+            return saved;
+        }
+        AssetDatabase.CreateAsset(mat, assetPath);
         return mat;
     }
 
@@ -2351,7 +2375,7 @@ public static class ThunderHollowBuilder
     static void BuildSkyDome(TerrainDataJson terrainJson)
     {
         const string skyAssetPath = "Assets/Data/sky-midday.jpg";
-        var texAsset = AssetDatabase.LoadAssetAtPath<Texture2D>($"{AssetRoot}/Textures/sky-midday.tex");
+        var texAsset = AssetDatabase.LoadAssetAtPath<Texture2D>(Path.ChangeExtension($"{AssetRoot}/Textures/sky-midday.tex", "png"));
         if (texAsset == null)
         {
             if (!File.Exists(skyAssetPath))
@@ -2384,7 +2408,7 @@ public static class ThunderHollowBuilder
             texAsset = new Texture2D(w, h + band, TextureFormat.RGBA32, false) { name = "th-sky-midday" };
             texAsset.SetPixels(dst);
             texAsset.Apply(false);
-            AssetDatabase.CreateAsset(texAsset, $"{AssetRoot}/Textures/sky-midday.tex");
+            texAsset = WriteTextureAsset($"{AssetRoot}/Textures/sky-midday.tex", texAsset);
         }
 
         const float radius = 1200f;
@@ -2467,6 +2491,186 @@ public static class ThunderHollowBuilder
         Debug.Log($"{Cfg.courseId}: {polished} materials made matte against sun reflection");
     }
 
+    // Unity keeps a legacy name beside the underscored one for some keywords (_NORMALMAP / NORMALMAP),
+    // and both select the same variant; the anchors pin the underscored name only.
+    static string[] CanonicalKeywords(string[] keywords)
+    {
+        var all = new HashSet<string>(keywords, StringComparer.Ordinal);
+        return keywords.Where(k => k.Length > 0 && (k[0] == '_' || !all.Contains("_" + k))).ToArray();
+    }
+
+    // Unity builds a bundled shader with only the variants its own assets ask for. The game's URP
+    // renderer writes more onto every Lit material while it draws - the main light's shadow variant
+    // (plain, cascaded or screen-space), soft shadows, additional lights - and none of those appear
+    // in a bundled material's keyword list. A lit cutout card asks for one of those combinations,
+    // finds nothing compiled behind it, and Unity draws the pass with its error shader: the flat
+    // magenta quad a player sees standing in the brush. Unity 6 has no build option to turn that
+    // reduction off, and its variant-collection API is editor-internal, so the import pins the
+    // combinations in the scene itself: one inactive anchor object per keyword combination the scene
+    // and the game's pipeline can ask for together. Unity sees those materials in the bundle and
+    // compiles the variants they name; nothing ever draws them, because their objects are off. The
+    // list is written beside the bundle as shader-variants.json so the loader can name any material
+    // whose combination is not in it.
+    const int MaxVariantAnchors = 200;
+
+    static void BuildVariantAnchors()
+    {
+        var keywordSets = new List<string[]>();
+        var shaders = new List<Shader>();
+        foreach (var r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+        {
+            var m = r.sharedMaterial;
+            if (m == null || m.shader == null || m.shader.name == "Hidden/InternalErrorShader")
+                continue;
+            var keywords = CanonicalKeywords((m.shaderKeywords ?? Array.Empty<string>())
+                .Where(k => !string.IsNullOrEmpty(k))
+                .OrderBy(k => k, StringComparer.Ordinal)
+                .ToArray());
+            bool known = keywordSets.Any(set => set.Length == keywords.Length &&
+                set.Zip(keywords, (a, b) => a == b).All(equal => equal));
+            if (!known)
+            {
+                if (keywordSets.Count >= 8)
+                    continue;
+                keywordSets.Add(keywords);
+            }
+            if (!shaders.Contains(m.shader)) shaders.Add(m.shader);
+        }
+
+        // Exactly one main-light shadow variant arrives per frame, plus the optional shading keywords
+        // the game's renderer toggles. Combinations of these with the keywords the scene's own
+        // materials carry are what the draw call asks the shader for.
+        var shadowVariants = new[]
+        {
+            Array.Empty<string>(),
+            new[] { "_MAIN_LIGHT_SHADOWS" },
+            new[] { "_MAIN_LIGHT_SHADOWS_CASCADE" },
+            new[] { "_MAIN_LIGHT_SHADOWS_SCREEN" },
+        };
+        var optionalVariants = new[]
+        {
+            Array.Empty<string>(),
+            new[] { "_SHADOWS_SOFT" },
+            new[] { "_ADDITIONAL_LIGHTS" },
+            new[] { "_SHADOWS_SOFT", "_ADDITIONAL_LIGHTS" },
+            // Per-vertex lights are the other form of the same thing; URP picks one or the other.
+            new[] { "_ADDITIONAL_LIGHTS_VERTEX" },
+            new[] { "_SHADOWS_SOFT", "_ADDITIONAL_LIGHTS_VERTEX" },
+            new[] { "_LIGHT_LAYERS" },
+            new[] { "_SHADOWS_SOFT", "_LIGHT_LAYERS" },
+            new[] { "_ADDITIONAL_LIGHTS", "_LIGHT_LAYERS" },
+            new[] { "_SHADOWS_SOFT", "_ADDITIONAL_LIGHTS", "_LIGHT_LAYERS" },
+            new[] { "_ADDITIONAL_LIGHTS_VERTEX", "_LIGHT_LAYERS" },
+            new[] { "_SHADOWS_SOFT", "_ADDITIONAL_LIGHTS_VERTEX", "_LIGHT_LAYERS" },
+        };
+
+        var anchorDir = $"{AssetRoot}/Shaders/Anchors";
+        Directory.CreateDirectory(anchorDir);
+        foreach (var stale in Directory.GetFiles(anchorDir, "*.mat"))
+            AssetDatabase.DeleteAsset(stale.Replace(System.IO.Path.DirectorySeparatorChar, '/'));
+
+        // An anchor is a material on an inactive renderer: the material has to be referenced by
+        // something in the scene for the bundle to carry it, and the object stays off so the map
+        // never draws a spare quad.
+        var anchorRoot = new GameObject("ShaderVariantAnchors");
+        anchorRoot.transform.localPosition = Vector3.zero;
+        var anchorMeshPath = $"{AssetRoot}/Meshes/variant-anchor.mesh";
+        var anchorMesh = AssetDatabase.LoadAssetAtPath<Mesh>(anchorMeshPath);
+        if (anchorMesh == null)
+        {
+            anchorMesh = new Mesh { name = "variant-anchor" };
+            anchorMesh.vertices = new Vector3[] { new Vector3(-0.01f, -0.01f, 0f), new Vector3(0.01f, -0.01f, 0f), new Vector3(0.01f, 0.01f, 0f), new Vector3(-0.01f, 0.01f, 0f) };
+            anchorMesh.triangles = new int[] { 0, 1, 2, 0, 2, 3 };
+            anchorMesh.uv = new Vector2[] { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f) };
+            anchorMesh.RecalculateBounds();
+            AssetDatabase.CreateAsset(anchorMesh, anchorMeshPath);
+        }
+
+        var manifest = new StringBuilder();
+        manifest.Append("{\"course\":\"").Append(Cfg.courseId).Append("\",\"shaders\":[");
+        var anchors = new List<string>();
+        int built = 0, truncated = 0;
+        for (int shaderIndex = 0; shaderIndex < shaders.Count; shaderIndex++)
+        {
+            var shader = shaders[shaderIndex];
+            var slug = shader.name.ToLowerInvariant().Replace(" ", "-").Replace('/', '-');
+            var variants = new List<string[]>();
+            // Unlit and sprite passes read no lighting, so only the keywords the material itself
+            // carries matter there; pinning lighting onto them would only bloat the bundle.
+            bool readsLighting = !shader.name.Contains("Unlit") && !shader.name.Contains("Sprite");
+            foreach (var own in keywordSets)
+            {
+                foreach (var shadow in readsLighting ? shadowVariants : new[] { Array.Empty<string>() })
+                    foreach (var optional in readsLighting ? optionalVariants : new[] { Array.Empty<string>() })
+                    {
+                        var keywords = own.Concat(shadow).Concat(optional)
+                            .OrderBy(k => k, StringComparer.Ordinal)
+                            .ToArray();
+                        if (variants.Any(seen => seen.Length == keywords.Length &&
+                            seen.Zip(keywords, (a, b) => a == b).All(equal => equal)))
+                            continue;
+                        // The manifest lists what the bundle carries, so a combination past the cap is
+                        // reported as unpinned rather than written as if it were.
+                        if (built >= MaxVariantAnchors)
+                        {
+                            truncated++;
+                            continue;
+                        }
+                        variants.Add(keywords);
+                        var path = $"{anchorDir}/variant-{slug}-{built}.mat";
+                        var anchor = new Material(shader)
+                        {
+                            name = Path.GetFileNameWithoutExtension(path),
+                        };
+                        anchor.shaderKeywords = keywords;
+                        anchor.SetFloat(Shader.PropertyToID("_Smoothness"), 0f);
+                        anchor.SetFloat(Shader.PropertyToID("_Metallic"), 0f);
+                        // A base map, so the render-safety pass and the loader's texture scan read it
+                        // as an ordinary textured material instead of a card missing its texture.
+                        anchor.SetTexture(Shader.PropertyToID("_BaseMap"), SolidTextureAsset());
+                        AssetDatabase.CreateAsset(anchor, path);
+                        anchors.Add(path);
+
+                        var anchorObject = new GameObject($"variant-{slug}-{built}");
+                        anchorObject.transform.SetParent(anchorRoot.transform, false);
+                        // At the map's own origin, inside its bounds: the loader reads renderer bounds
+                        // from the scene, and an anchor far outside them would move the whole map.
+                        anchorObject.transform.localPosition = Vector3.zero;
+                        var anchorFilter = anchorObject.AddComponent<MeshFilter>();
+                        anchorFilter.sharedMesh = anchorMesh;
+                        var anchorRenderer = anchorObject.AddComponent<MeshRenderer>();
+                        anchorRenderer.sharedMaterial = anchor;
+                        anchorRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                        anchorRenderer.receiveShadows = false;
+                        anchorObject.SetActive(false);
+                        built++;
+                    }
+            }
+
+            if (shaderIndex > 0) manifest.Append(",");
+            manifest.Append("{\"shader\":\"").Append(shader.name).Append("\",\"variants\":[");
+            for (int v = 0; v < variants.Count; v++)
+            {
+                if (v > 0) manifest.Append(",");
+                manifest.Append("{\"keywords\":[");
+                for (int k = 0; k < variants[v].Length; k++)
+                {
+                    if (k > 0) manifest.Append(",");
+                    manifest.Append("\"").Append(variants[v][k]).Append("\"");
+                }
+                manifest.Append("]}");
+            }
+            manifest.Append("]}");
+        }
+        manifest.Append("]}");
+
+        AssetDatabase.SaveAssets();
+        var manifestPath = Path.Combine(Path.GetFullPath(BuildDir), "shader-variants.json");
+        File.WriteAllText(manifestPath, manifest.ToString());
+        Debug.Log($"{Cfg.courseId}: pinned {anchors.Count} shader variants ({shaders.Count} shaders, " +
+            $"{keywordSets.Count} material keyword sets) - {(truncated > 0 ? $"{truncated} combinations left unpinned" : "every combination pinned")}");
+    }
+
     // The render-safety stage of the import. A renderer whose material, shader or main texture
     // did not survive the build shows up in game as a magenta card - the pink quads the first
     // Knoch import grew in its background. This pass inventories every material the scene
@@ -2485,7 +2689,9 @@ public static class ThunderHollowBuilder
         foreach (var r in UnityEngine.Object.FindObjectsOfType<Renderer>())
         {
             var m = r.sharedMaterial;
-            string key = m == null ? "<no material>" : m.name + " | shader=" + (m.shader == null ? "<null>" : m.shader.name) + " | tex=" + (m.mainTexture != null ? "yes" : "no");
+            string key = m == null ? "<no material>" : m.name + " | shader=" + (m.shader == null ? "<null>" : m.shader.name)
+                + " | tex=" + (m.mainTexture != null ? "yes" : "no")
+                + " | " + StudioTreeKit.AlphaCutoutState(m);
             inventory[key] = inventory.TryGetValue(key, out var c) ? c + 1 : 1;
 
             string problem = null;
@@ -2512,7 +2718,19 @@ public static class ThunderHollowBuilder
         }
         foreach (var kv in inventory)
             Debug.Log($"{Cfg.courseId}: SANITIZE inventory {kv.Value} x {kv.Key}");
-        Debug.Log($"{Cfg.courseId}: sanitize pass repaired {repaired}, dropped {dropped}, {inventory.Count} material variants");
+        // A Lit material with no texture map is the class that shows up magenta in a player: the
+        // bundle carries no texture for the slot to sample. Builder paths fill their slots now
+        // (GetOrBuildMaterial); anything left here is named so the pink thing is findable, and
+        // the water surface is allowed to stay textureless because the loader rebinds it.
+        int bare = 0;
+        foreach (var kv in inventory)
+        {
+            if (!kv.Key.Contains("tex=no") || !kv.Key.Contains("Universal Render Pipeline/Lit")) continue;
+            if (kv.Key.IndexOf("water", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+            bare++;
+            Debug.LogWarning($"{Cfg.courseId}: SANITIZE Lit material without a texture map - {kv.Key} ({kv.Value} renderer(s))");
+        }
+        Debug.Log($"{Cfg.courseId}: sanitize pass repaired {repaired}, dropped {dropped}, {inventory.Count} material variants, {bare} without a texture map");
     }
 
     static string RendererPath(Transform t)
@@ -2547,11 +2765,12 @@ public static class ThunderHollowBuilder
         AssetDatabase.Refresh();
         var outDir = Path.GetFullPath(BuildDir);
         Directory.CreateDirectory(outDir);
+        var assetNames = new List<string> { ScenePath };
         var build = new AssetBundleBuild
         {
             // The tree manifest ships as a plain file beside the bundle: streamed scene bundles
             // forbid LoadAsset, so bundling it buys nothing and breaks the build.
-            assetNames = new[] { ScenePath },
+            assetNames = assetNames.ToArray(),
             assetBundleName = "scene",
         };
         BuildPipeline.BuildAssetBundles(outDir, new[] { build }, BuildAssetBundleOptions.None, BuildTarget.StandaloneWindows64);
@@ -2577,6 +2796,10 @@ public static class ThunderHollowBuilder
         manifest.Append("{\"surfaces\":[");
         var first = true;
         var waterMat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "Water Surface Mat" };
+        // The loader rebinds this surface to the game's own water material, but until it does - and in
+        // any build where the migration is skipped - an empty map slot draws Unity's magenta fill. A
+        // solid white texture carries the tint below instead.
+        waterMat.SetTexture("_BaseMap", SolidTextureAsset());
         waterMat.SetColor("_BaseColor", new Color(0.16f, 0.42f, 0.55f, 1f));
         waterMat.SetColor("_SpecularColor", Color.black);
         waterMat.SetFloat("_Smoothness", 0f);
@@ -3361,13 +3584,91 @@ public static class ThunderHollowBuilder
         return mesh;
     }
 
+    // A generated texture as an imported PNG asset. AssetDatabase.CreateAsset on a '.tex' path
+    // lands on the default importer - the file carries no Texture2D AssetDatabase can hand back,
+    // and a material assigned from it keeps an empty texture slot, which is what shipped the
+    // magenta tee-pad furniture. Writing PNG bytes and importing gives a real Texture2D asset the
+    // bundle packs and the game samples.
+    static Texture2D WriteTextureAsset(string path, Texture2D tex, bool isNormal = false)
+    {
+        if (tex == null) return null;
+        ReportMagentaTexture(path, tex);
+        var pngPath = Path.ChangeExtension(path, "png");
+        File.WriteAllBytes(pngPath, tex.EncodeToPNG());
+        UnityEngine.Object.DestroyImmediate(tex);
+        AssetDatabase.ImportAsset(pngPath);
+        var importer = AssetImporter.GetAtPath(pngPath) as TextureImporter;
+        if (importer != null && isNormal && importer.textureType != TextureImporterType.NormalMap)
+        {
+            // A normal sheet imported as a colour map is sRGB-decoded and the surface shading
+            // tilts the wrong way.
+            importer.textureType = TextureImporterType.NormalMap;
+            AssetDatabase.ImportAsset(pngPath, ImportAssetOptions.ForceUpdate);
+        }
+        var asset = AssetDatabase.LoadAssetAtPath<Texture2D>(pngPath);
+        if (asset == null)
+            throw new InvalidOperationException("Generated texture " + pngPath + " did not import as a Texture2D");
+        asset.name = Path.GetFileNameWithoutExtension(pngPath);
+        EditorUtility.SetDirty(asset);
+        return asset;
+    }
+
+    // A sheet that is mostly magenta is Unity's own missing-texture fill arriving as course art:
+    // every card sampling it is a pink polygon in the player, and the render scan downstream cannot
+    // tell it from a deliberate colour. Naming the sheet in the build log is what makes a pink thing
+    // identifiable without hunting for it in screenshots.
+    static void ReportMagentaTexture(string path, Texture2D tex)
+    {
+        if (tex == null || tex.width == 0 || tex.height == 0)
+            return;
+        Color32[] pixels;
+        try
+        {
+            pixels = tex.GetPixels32();
+        }
+        catch (Exception)
+        {
+            // A texture the editor cannot read is not one this build drew; nothing to say about it.
+            return;
+        }
+        int opaque = 0, magenta = 0;
+        foreach (var pixel in pixels)
+        {
+            if (pixel.a < 8)
+                continue;
+            opaque++;
+            if (pixel.r > 200 && pixel.g < 80 && pixel.b > 200)
+                magenta++;
+        }
+        if (opaque > 0 && magenta * 20 > opaque)
+            Debug.LogWarning($"{Cfg.courseId}: texture '{path}' is {magenta}/{opaque} magenta pixels - " +
+            "Unity's missing-texture fill, not a colour the course drew. Anything sampling it draws pink.");
+    }
+
     static Texture2D GetOrBuildTexture(string path, Func<Texture2D> build)
     {
-        var existing = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        var pngPath = Path.ChangeExtension(path, "png");
+        var existing = AssetDatabase.LoadAssetAtPath<Texture2D>(pngPath);
         if (existing != null) return existing;
-        var tex = build();
-        AssetDatabase.CreateAsset(tex, path);
-        return tex;
+        return WriteTextureAsset(path, build());
+    }
+
+    // A plain opaque sheet in a texture asset. URP Lit reads its albedo from _BaseMap, and a
+    // material whose texture slot ships empty has nothing to sample in the player: the card comes
+    // out as the magenta missing-texture fill, which is the pink polygon an imported park picks up
+    // around its flat-coloured furniture. A white sheet multiplied by _BaseColor is the colour
+    // itself, so the look is unchanged and the bundle carries a real texture.
+    static Texture2D SolidTextureAsset()
+    {
+        return GetOrBuildTexture($"{AssetRoot}/Textures/solid-white.tex", () =>
+        {
+            var tex = new Texture2D(4, 4, TextureFormat.RGBA32, false) { name = "solid-white" };
+            for (int y = 0; y < 4; y++)
+                for (int x = 0; x < 4; x++)
+                    tex.SetPixel(x, y, Color.white);
+            tex.Apply(false);
+            return tex;
+        });
     }
 
     static Material GetOrBuildMaterial(string path, string name, Color color, float smoothness)
@@ -3379,6 +3680,7 @@ public static class ThunderHollowBuilder
             // cached one but refresh its base colour and smoothness instead of keeping the old.
             existing.SetColor("_BaseColor", color);
             existing.SetFloat("_Smoothness", smoothness);
+            FillEmptyBaseMap(existing);
             return existing;
         }
         var shader = Shader.Find("Universal Render Pipeline/Lit");
@@ -3386,8 +3688,19 @@ public static class ThunderHollowBuilder
         var material = new Material(shader) { name = name };
         material.SetColor("_BaseColor", color);
         material.SetFloat("_Smoothness", smoothness);
+        FillEmptyBaseMap(material);
         AssetDatabase.CreateAsset(material, path);
         return material;
+    }
+
+    // Only fills the slot when nothing is in it; a textured prop keeps its own map.
+    static void FillEmptyBaseMap(Material mat)
+    {
+        if (mat == null || mat.shader == null) return;
+        if (!string.Equals(mat.shader.name, "Universal Render Pipeline/Lit", StringComparison.Ordinal)) return;
+        if (!mat.HasProperty("_BaseMap")) return;
+        if (mat.GetTexture("_BaseMap") != null) return;
+        mat.SetTexture("_BaseMap", SolidTextureAsset());
     }
 
     // Scenery faces: flat colour, both sides drawn (the document's polygon winding is not trusted)

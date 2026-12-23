@@ -460,11 +460,43 @@ public static class StudioTreeKit
         mat.SetFloat("_Smoothness", 0f);
         mat.SetFloat("_Metallic", 0f);
         mat.SetTexture("_BaseMap", needles ? NeedleAtlasAsset() : LeafAtlasAsset(species));
-        mat.EnableKeyword("_ALPHATEST_ON");
-        mat.SetFloat("_AlphaCutoff", 0.42f);
+        SetAlphaCutout(mat, CutoutThreshold);
         mat.SetFloat("_Cull", 0f);
         LeafMats[key] = mat;
         return mat;
+    }
+
+    // The clip threshold the kit's cutout cards use, the same 0.42 Studio's alphaTest lands on.
+    public const float CutoutThreshold = 0.42f;
+
+    // Turn a URP Lit material into an alpha cutout the way the shipped shader actually reads it.
+    // The switch is the _AlphaClip toggle and the threshold is _Cutoff; _AlphaCutoff is HDRP's
+    // name, so setting it left URP Lit clipping off, and a keyword written on a material the
+    // scene carries does not survive the bundle - the card drew its transparent background as a
+    // solid tinted quad (the green polygons around the fairway tufts). Both the toggle floats and
+    // the keyword are written: the floats serialize into the scene and the bundle, the keyword is
+    // what the editor preview and the build's variant collection use.
+    public static void SetAlphaCutout(Material mat, float cutoff)
+    {
+        if (mat == null) return;
+        mat.SetFloat(Shader.PropertyToID("_Surface"), 0f);            // opaque surface, clipped, not blended
+        mat.SetFloat(Shader.PropertyToID("_AlphaClip"), 1f);
+        mat.SetFloat(Shader.PropertyToID("_Cutoff"), cutoff);
+        mat.SetFloat(Shader.PropertyToID("_ZWrite"), 1f);
+        mat.SetOverrideTag("RenderType", "TransparentCutout");
+        mat.EnableKeyword("_ALPHATEST_ON");
+    }
+
+    // Says what the clip state on a material is, for the build log's material inventory.
+    public static string AlphaCutoutState(Material mat)
+    {
+        if (mat == null) return "<no material>";
+        var clip = mat.HasProperty("_AlphaClip") ? mat.GetFloat("_AlphaClip") : -1f;
+        var cutoff = mat.HasProperty("_Cutoff") ? mat.GetFloat("_Cutoff") : -1f;
+        var keywords = mat.shaderKeywords;
+        return "alphaClip=" + (clip < 0f ? "absent" : clip.ToString("F2"))
+            + " cutoff=" + (cutoff < 0f ? "absent" : cutoff.ToString("F2"))
+            + " keywords=[" + string.Join(",", keywords ?? new string[0]) + "]";
     }
 
     // The game's foliage reads as vivid summer green with slight scatter; the Studio document's
@@ -575,8 +607,7 @@ public static class StudioTreeKit
         mat.SetFloat("_Smoothness", 0f);
         mat.SetFloat("_Metallic", 0f);
         mat.SetTexture("_BaseMap", atlas);
-        mat.EnableKeyword("_ALPHATEST_ON");
-        mat.SetFloat("_AlphaCutoff", 0.42f);
+        SetAlphaCutout(mat, CutoutThreshold);
         mat.SetFloat("_Cull", 0f);
         LeafMats[key] = mat;
         return mat;

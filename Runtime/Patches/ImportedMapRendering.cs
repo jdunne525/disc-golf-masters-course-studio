@@ -203,7 +203,7 @@ internal static partial class CourseScenePatcher
         return null;
     }
 
-    private static void RepairImportedMapRendering(Scene scene, string courseName, MapLightingDefinition lighting, Light baseSun, string foliageManifestPath = null)
+    private static void RepairImportedMapRendering(Scene scene, string courseName, MapLightingDefinition lighting, Light baseSun, string foliageManifestPath = null, string shaderVariantsManifestPath = null)
     {
         var adjustedLocalLightCount = ApplyImportedLocalLightIntensity(scene, courseName, lighting);
         LogImportedTextMeshReferences(scene, courseName);
@@ -268,6 +268,21 @@ internal static partial class CourseScenePatcher
         };
         var shaderCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         var processedMaterialIds = new HashSet<int>();
+        // The shader combinations the bundle was built with, as the import pinned them. A material no
+        // pinned combination covers has nothing compiled behind it and Unity draws it with its error
+        // shader - a flat magenta card - so the scan names it instead of leaving the pink shape to be
+        // found in a screenshot.
+        var pinnedVariants = ImportedShaderVariants.Load(shaderVariantsManifestPath, courseName);
+        var variantUncoveredCount = 0;
+        var variantExamples = new List<string>();
+        const int MaxVariantCoverageExamples = 10;
+        // Unity's missing-texture fill is magenta too. Two named causes, one log line each: an empty
+        // texture slot, and a keyword combination the bundle never compiled.
+        var missingTextureWarnings = 0;
+        const int MaxMissingTextureWarnings = 24;
+        var magentaTintCount = 0;
+        var magentaTintExamples = new List<string>();
+        const int MaxMagentaTintExamples = 8;
         const int MaxTexturelessRendererExamples = 8;
         const int MaxTexturelessMaterialUsageLogs = 24;
         var texturelessMaterialUses = new Dictionary<int, (string Name, int RendererCount, List<string> RendererPaths)>();
@@ -568,6 +583,14 @@ internal static partial class CourseScenePatcher
                     var shaderName = shader == null ? "<missing>" : shader.name;
                     shaderCounts[shaderName] = shaderCounts.TryGetValue(shaderName, out var currentCount) ? currentCount + 1 : 1;
 
+                    if (pinnedVariants != null && shader != null &&
+                        !ImportedShaderVariants.IsCovered(pinnedVariants, shaderName, material.shaderKeywords))
+                    {
+                        variantUncoveredCount++;
+                        if (variantExamples.Count < MaxVariantCoverageExamples)
+                            variantExamples.Add($"'{material.name}' on '{shaderName}' keywords=[{string.Join(",", material.shaderKeywords ?? Array.Empty<string>())}] at {DescribeTransformPath(renderer.transform)}");
+                    }
+
                     // Particle shaders depend on their own blending and vertex streams;
                     // converting them to opaque map materials produces floating squares.
                     if (shaderName.IndexOf("/Particles/", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -633,6 +656,39 @@ internal static partial class CourseScenePatcher
                         texturelessMaterialUses[materialId] = (material.name, 1, new List<string> { texturelessRendererPath });
                     if (texture != null)
                         texturedMaterialCount++;
+
+                    // A map sampler with an empty slot gets Unity's magenta checkerboard - the pink
+                    // polygon. Name it: object path, material, shader, and the slot that arrived empty.
+                    if (texture == null && missingTextureWarnings < MaxMissingTextureWarnings)
+                    {
+                        var emptySlots = EmptyTextureSlots(material, textureProperties);
+                        if (emptySlots.Count > 0)
+                        {
+                            missingTextureWarnings++;
+                            var emptyBounds = renderer.bounds;
+                            Plugin.LogSource.LogWarning(
+                                $"Missing texture on '{texturelessRendererPath}': material '{material.name}' on '{shaderName}' has an empty " +
+                                $"{string.Join(",", emptySlots)} slot - Unity samples its magenta fill there " +
+                                $"(bounds center=({emptyBounds.center.x:F1},{emptyBounds.center.y:F1},{emptyBounds.center.z:F1}, " +
+                                $"size={emptyBounds.size.x:F1}x{emptyBounds.size.y:F1}x{emptyBounds.size.z:F1})).");
+                        }
+                    }
+
+                    // A material tinted Unity's error colour is the same pink, arriving as a colour
+                    // rather than an empty slot.
+                    foreach (var tintPropertyId in colorProperties)
+                    {
+                        if (!material.HasProperty(tintPropertyId))
+                            continue;
+                        var materialTint = material.GetColor(tintPropertyId);
+                        if (materialTint.r > 0.85f && materialTint.g < 0.35f && materialTint.b > 0.85f)
+                        {
+                            magentaTintCount++;
+                            if (magentaTintExamples.Count < MaxMagentaTintExamples)
+                                magentaTintExamples.Add($"'{material.name}' tint=({materialTint.r:F2},{materialTint.g:F2},{materialTint.b:F2}) at {texturelessRendererPath ?? DescribeTransformPath(renderer.transform)}");
+                            break;
+                        }
+                    }
 
                     if (lighting.ExportFoliageDiagnostics && texture != null &&
                         (isFoliage || (rootIndex >= sceneRootCount && string.Equals(material.name, "Tree", StringComparison.OrdinalIgnoreCase))))
@@ -901,7 +957,9 @@ internal static partial class CourseScenePatcher
             $"active lightmap data={activeLightmapSummary}, renderers with out-of-range baked/realtime indices={invalidLightmapRendererCount}, repaired invalid indices={repairedInvalidLightmapRendererCount}, examples={string.Join(" || ", invalidLightmapExamples)}; " +
             $"widened non-batched mesh renderer bounds={widenedRendererBoundsCount}, examples={string.Join(" || ", widenedRendererBoundsExamples)}; " +
             $"static-batch renderer bounds repairs skipped={skippedStaticBatchBoundsCount}, examples={string.Join(" || ", skippedStaticBatchBoundsExamples)}; " +
-            $"directional lights={directionalLightCount}; point lights={pointLightCount}; spot lights={spotLightCount}; adjusted point/spot lights={adjustedLocalLightCount} (intensity x{lighting.LocalLightIntensityMultiplier:F2}); local-light examples={string.Join(" || ", localLightExamples)}; disabled imported cameras={disabledCameraCount}; shadow renderers={shadowRendererCount}; preserved particle materials={preservedParticleCount}; hidden particle renderers={hiddenParticleCount}; hidden dedicated light fixtures={hiddenFixtureCount}; hidden incompatible volumetric light renderers={hiddenLightVolumeCount}; hidden source sky meshes={hiddenSkyboxMeshCount}; shaders: {summary}");
+            $"directional lights={directionalLightCount}; point lights={pointLightCount}; spot lights={spotLightCount}; adjusted point/spot lights={adjustedLocalLightCount} (intensity x{lighting.LocalLightIntensityMultiplier:F2}); local-light examples={string.Join(" || ", localLightExamples)}; disabled imported cameras={disabledCameraCount}; shadow renderers={shadowRendererCount}; preserved particle materials={preservedParticleCount}; hidden particle renderers={hiddenParticleCount}; hidden dedicated light fixtures={hiddenFixtureCount}; hidden incompatible volumetric light renderers={hiddenLightVolumeCount}; hidden source sky meshes={hiddenSkyboxMeshCount}; shaders: {summary}; " +
+            $"shader variant coverage={(pinnedVariants == null ? "not checked (the map ships no shader-variants.json)" : $"{materialCount - variantUncoveredCount} of {materialCount} materials covered, {variantUncoveredCount} with no compiled variant, examples={string.Join(" || ", variantExamples)}")}; " +
+            $"magenta-tinted materials={magentaTintCount}, examples={string.Join(" || ", magentaTintExamples)}");
 
         if (lighting.PreferBaseCourseSun && baseSun != null && baseSun.enabled && baseSun.gameObject.activeInHierarchy)
         {
@@ -1072,6 +1130,36 @@ internal static partial class CourseScenePatcher
 
         Plugin.LogSource.LogInfo($"Applied imported light settings in '{courseName}': adjusted {adjustedCount} non-directional light(s), suppressed {suppressedCount} under configured roots, other intensity x{lighting.LocalLightIntensityMultiplier:F2}.");
         return adjustedCount;
+    }
+
+    // The texture slots an imported material may sample, by name as well as id, so a log line can say
+    // which slot arrived empty rather than a number.
+    private static readonly Dictionary<int, string> TextureSlotNames = new()
+    {
+        { Shader.PropertyToID("_BaseMap"), "_BaseMap" },
+        { Shader.PropertyToID("_MainTex"), "_MainTex" },
+        { Shader.PropertyToID("_BaseColorMap"), "_BaseColorMap" },
+        { Shader.PropertyToID("_ColorMap"), "_ColorMap" },
+        { Shader.PropertyToID("_Albedo"), "_Albedo" },
+        { Shader.PropertyToID("_AlbedoMap"), "_AlbedoMap" },
+        { Shader.PropertyToID("_BaseColorTexture"), "_BaseColorTexture" },
+        { Shader.PropertyToID("_BaseColorTex"), "_BaseColorTex" },
+        { Shader.PropertyToID("_DiffuseMap"), "_DiffuseMap" },
+        { Shader.PropertyToID("_Diffuse"), "_Diffuse" },
+    };
+
+    /// <summary>Texture slots this material declares but leaves empty - the magenta-fill condition.</summary>
+    private static List<string> EmptyTextureSlots(Material material, int[] textureProperties)
+    {
+        var empty = new List<string>();
+        foreach (var propertyId in textureProperties)
+        {
+            if (!material.HasProperty(propertyId))
+                continue;
+            if (material.GetTexture(propertyId) == null)
+                empty.Add(TextureSlotNames.TryGetValue(propertyId, out var name) ? name : $"slot {propertyId}");
+        }
+        return empty;
     }
 
     private static void LogImportedTextMeshReferences(Scene scene, string courseName)

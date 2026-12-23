@@ -202,7 +202,7 @@ if ($SkipUnityBuild) {
 } elseif (-not (Test-Path -LiteralPath $UnityExe -PathType Leaf)) {
     Report 'unity' 'hand-off' "no Unity editor at $UnityExe; run: `"$UnityExe`" -batchmode -nographics -projectPath `"$UnityProject`" -executeMethod ThunderHollowBuilder.Run -quit"
 } else {
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'UnitySceneBuild\ThunderHollowBuilder.cs'), (Join-Path $PSScriptRoot 'UnitySceneBuild\StudioTreeKit.cs') -Destination (Join-Path $UnityProject 'Assets\Editor') -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'UnitySceneBuild\ThunderHollowBuilder.cs'), (Join-Path $PSScriptRoot 'UnitySceneBuild\StudioTreeKit.cs'), (Join-Path $PSScriptRoot 'UnitySceneBuild\MagentaObjectProbe.cs') -Destination (Join-Path $UnityProject 'Assets\Editor') -Force
     $unityLog = Join-Path $env:TEMP ('dgm-studio-course-build-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
     Write-Host "Building the scene with Unity (log: $unityLog)..."
     $unityProcess = Start-Process -FilePath $UnityExe -ArgumentList @('-batchmode', '-nographics', '-projectPath', $UnityProject, '-executeMethod', 'ThunderHollowBuilder.Run', '-logFile', $unityLog, '-quit') -Wait -PassThru
@@ -215,10 +215,19 @@ if ($SkipUnityBuild) {
     # library makes the loader register water OB from outlines that no longer match the bundle
     # (the river with no OB in it), so never install a leftover copy.
     $waterManifestSource = Join-Path $UnityProject 'build\water-manifest.json'
+    # The pinned shader combinations are written beside the bundle too: the loader compares every
+    # imported material against them and names a card Unity has to draw in magenta. Stage the fresh
+    # one so a leftover list from an older build cannot cover materials the new bundle dropped.
+    $shaderVariantsSource = Join-Path $UnityProject 'build\shader-variants.json'
+    if (Test-Path -LiteralPath $shaderVariantsSource -PathType Leaf) {
+        New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+        Copy-Item -LiteralPath $shaderVariantsSource -Destination (Join-Path $OutputDir 'shader-variants.json') -Force
+    }
     if (Test-Path -LiteralPath $waterManifestSource -PathType Leaf) {
         New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
         Copy-Item -LiteralPath $waterManifestSource -Destination (Join-Path $OutputDir 'water-manifest.json') -Force
-        Report 'unity' 'ok' "scene + bundle built ($([Math]::Round((Get-Item $bundlePath).Length / 1KB)) KB bundle); water-manifest.json staged in $OutputDir"
+        $variantNote = if (Test-Path -LiteralPath (Join-Path $OutputDir 'shader-variants.json')) { ', shader-variants.json staged' } else { '' }
+        Report 'unity' 'ok' "scene + bundle built ($([Math]::Round((Get-Item $bundlePath).Length / 1KB)) KB bundle); water-manifest.json staged in $OutputDir$variantNote"
     } else {
         Report 'unity' 'ok' "scene + bundle built ($([Math]::Round((Get-Item $bundlePath).Length / 1KB)) KB bundle) (no water-manifest.json written)"
     }
@@ -272,8 +281,8 @@ foreach ($entry in @($provenance.files)) {
 Write-Host ''
 Write-Host "Import complete for '$CourseId' (base course $BaseCourse)."
 if ($bundlePath) {
-    Write-Host "Next: copy $bundlePath to <plugin-data-folder>\Maps\<course-id>-map\scene.bundle (beside it, the trees manifest, $surfacesManifest and the fresh water-manifest.json staged in $OutputDir), then package with"
+    Write-Host "Next: copy $bundlePath to <plugin-data-folder>\Maps\<course-id>-map\scene.bundle (beside it, the trees manifest, $surfacesManifest and the fresh water-manifest.json and shader-variants.json staged in $OutputDir), then package with"
     Write-Host "  Tools\New-CourseModPackage.ps1 -CoursePath <course>.json -PluginDirectory <plugin-data-folder> -IncludeImportedAssets -AssetPermissionReference <url>"
 } else {
-    Write-Host "Next: build the scene bundle (Unity stage), then place it under <plugin-data-folder>\Maps (with the trees manifest, $surfacesManifest and the fresh water-manifest.json when present) and package with Tools\New-CourseModPackage.ps1."
+    Write-Host "Next: build the scene bundle (Unity stage), then place it under <plugin-data-folder>\Maps (with the trees manifest, $surfacesManifest and the fresh water-manifest.json and shader-variants.json when present) and package with Tools\New-CourseModPackage.ps1."
 }
