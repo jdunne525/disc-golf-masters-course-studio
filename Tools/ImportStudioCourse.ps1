@@ -210,7 +210,18 @@ if ($SkipUnityBuild) {
         throw "Unity build failed (exit $($unityProcess.ExitCode)); see $unityLog"
     }
     $bundlePath = Join-Path $UnityProject 'build\scene'
-    Report 'unity' 'ok' "scene + bundle built ($([Math]::Round((Get-Item $bundlePath).Length / 1KB)) KB bundle)"
+    # The water manifest is built beside the bundle: stage it into the output folder next to the
+    # course JSON so the install step always copies the fresh one. A stale manifest left in the
+    # library makes the loader register water OB from outlines that no longer match the bundle
+    # (the river with no OB in it), so never install a leftover copy.
+    $waterManifestSource = Join-Path $UnityProject 'build\water-manifest.json'
+    if (Test-Path -LiteralPath $waterManifestSource -PathType Leaf) {
+        New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+        Copy-Item -LiteralPath $waterManifestSource -Destination (Join-Path $OutputDir 'water-manifest.json') -Force
+        Report 'unity' 'ok' "scene + bundle built ($([Math]::Round((Get-Item $bundlePath).Length / 1KB)) KB bundle); water-manifest.json staged in $OutputDir"
+    } else {
+        Report 'unity' 'ok' "scene + bundle built ($([Math]::Round((Get-Item $bundlePath).Length / 1KB)) KB bundle) (no water-manifest.json written)"
+    }
 }
 
 # ---- 5. Course JSONs ----
@@ -261,8 +272,8 @@ foreach ($entry in @($provenance.files)) {
 Write-Host ''
 Write-Host "Import complete for '$CourseId' (base course $BaseCourse)."
 if ($bundlePath) {
-    Write-Host "Next: copy $bundlePath to <plugin-data-folder>\Maps\<course-id>-map\scene.bundle (beside it, the trees manifest and, when it was written, $surfacesManifest), then package with"
+    Write-Host "Next: copy $bundlePath to <plugin-data-folder>\Maps\<course-id>-map\scene.bundle (beside it, the trees manifest, $surfacesManifest and the fresh water-manifest.json staged in $OutputDir), then package with"
     Write-Host "  Tools\New-CourseModPackage.ps1 -CoursePath <course>.json -PluginDirectory <plugin-data-folder> -IncludeImportedAssets -AssetPermissionReference <url>"
 } else {
-    Write-Host "Next: build the scene bundle (Unity stage), then place it under <plugin-data-folder>\Maps (with the trees manifest and $surfacesManifest when present) and package with Tools\New-CourseModPackage.ps1."
+    Write-Host "Next: build the scene bundle (Unity stage), then place it under <plugin-data-folder>\Maps (with the trees manifest, $surfacesManifest and the fresh water-manifest.json when present) and package with Tools\New-CourseModPackage.ps1."
 }
