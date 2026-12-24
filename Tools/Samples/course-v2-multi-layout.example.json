@@ -3,7 +3,7 @@
   "id": "multi-layout-example",
   "name": "Multi Layout Example",
   "baseCourse": "CanonPark",
-  "description": "One course, three selectable layouts. The base holes are the white tees and the layout marked default opens the course; the red and blue layouts replace only the holes whose tee they move (mapTeePosition, and lengthMeters when the playing distance changes), and every other hole falls back to the base white-tee hole. Holes the game shows in the layout picker are the entries in order, default first. Personal bests are recorded per layout, so each tee plays its own record. Automatic placement (autoLayout) cannot be combined with layouts.",
+  "description": "One course, three selectable layouts. The base holes are the white tees and the layout marked default opens the course. A layout can name the tee pad and basket pin it plays (teeVariant, pinVariant) as well as move positions: the red layout names the red tee on every hole it covers, and hole 2 also plays the yellow pin basket. Lengths and map tee positions override the same way, and every other hole falls back to the base white-tee hole. Holes the game shows in the layout picker are the entries in order, default first. Personal bests are recorded per layout, so each tee plays its own record. Automatic placement (autoLayout) cannot be combined with layouts.",
   "mapScene": {
     "scenePath": "Assets/Scenes/ExampleIsland.unity",
     "bundlePath": "Maps/example-island/scene.bundle"
@@ -23,11 +23,14 @@
         {
           "hole": 1,
           "lengthMeters": 84,
+          "teeVariant": "Red",
           "mapTeePosition": { "x": -120, "y": 0.4, "z": -118 }
         },
         {
           "hole": 2,
           "lengthMeters": 141,
+          "teeVariant": "Red",
+          "pinVariant": "Yellow",
           "mapTeePosition": { "x": -118, "y": 0.4, "z": 42 }
         }
       ]
@@ -44,16 +47,19 @@
         {
           "hole": 1,
           "lengthMeters": 132,
+          "teeVariant": "Blue",
           "mapTeePosition": { "x": -134, "y": 0.4, "z": -126 }
         },
         {
           "hole": 2,
           "lengthMeters": 214,
+          "teeVariant": "Blue",
           "mapTeePosition": { "x": -132, "y": 0.4, "z": 30 }
         },
         {
           "hole": 3,
           "lengthMeters": 276,
+          "teeVariant": "Blue",
           "mapTeePosition": { "x": -96, "y": 0.4, "z": 96 }
         }
       ]

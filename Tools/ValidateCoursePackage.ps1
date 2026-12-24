@@ -122,6 +122,7 @@ if (-not [string]::IsNullOrWhiteSpace([string]$course.autoLayout)) {
 
 # Course layouts: selectable tee/basket variants over the same holes. Mirrors the loader's
 # Domain/CourseDefinition.cs validation so a package cannot ship a layout the loader rejects.
+$variantNames = @('Default', 'Blue', 'Red', 'Yellow', 'Black')
 $layoutList = @()
 if ($null -ne $course.layouts) {
     $layoutList = @($course.layouts)
@@ -164,6 +165,13 @@ if ($null -ne $course.layouts) {
             }
             if ($null -ne $overrideHole.lengthMeters -and (-not (Test-Number $overrideHole.lengthMeters) -or [double]$overrideHole.lengthMeters -lt 1 -or [double]$overrideHole.lengthMeters -gt 2000)) {
                 Add-Error "layouts[$layoutIndex].holes[$holeIndexInLayout].lengthMeters must be between 1 and 2000."
+            }
+            foreach ($variantName in @('teeVariant', 'pinVariant')) {
+                $variant = $overrideHole.$variantName
+                if ($null -ne $variant -and ($variant -isnot [string] -or $variant -notin $variantNames)) {
+                    $variantKind = if ($variantName -eq 'teeVariant') { 'tee variant' } else { 'basket pin variant' }
+                    Add-Error "layouts[$layoutIndex].holes[$holeIndexInLayout].$variantName must name a DGM ${variantKind}: Default, Blue, Red, Yellow, Black."
+                }
             }
             foreach ($positionName in @('mapTeePosition', 'mapBasketPosition')) {
                 $position = $overrideHole.$positionName

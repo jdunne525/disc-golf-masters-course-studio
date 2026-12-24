@@ -525,6 +525,26 @@
           "minimum": 1,
           "maximum": 2000
         },
+        "teeVariant": {
+          "type": "string",
+          "enum": [
+            "Default",
+            "Blue",
+            "Red",
+            "Yellow",
+            "Black"
+          ]
+        },
+        "pinVariant": {
+          "type": "string",
+          "enum": [
+            "Default",
+            "Blue",
+            "Red",
+            "Yellow",
+            "Black"
+          ]
+        },
         "teeYawDegrees": {
           "type": "number"
         },

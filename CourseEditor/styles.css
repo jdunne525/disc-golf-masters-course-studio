@@ -248,6 +248,15 @@ kbd { font: 9px var(--mono); padding: 3px 5px; border: 1px solid #3b453b; border
 .layout-name { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid #344034; border-radius: 4px; background: #141a15; color: #d2ddd0; font: 10px var(--display); }
 .layout-row small { color: #7d8879; font: 8px var(--mono); white-space: nowrap; }
 .layout-row-actions { display: flex; align-items: center; gap: 5px; }
+.layout-table-controls { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; padding: 2px 0 8px; }
+.layout-table-controls .meta-field { width: 132px; }
+.layout-table-grid { display: grid; gap: 4px; max-height: 260px; overflow-y: auto; padding-right: 4px; }
+.layout-table-head { display: grid; grid-template-columns: 48px 1fr 1fr; gap: 8px; color: #82907d; font: 8px var(--mono); letter-spacing: .12em; }
+.layout-table-row { display: grid; grid-template-columns: 48px 1fr 1fr; gap: 8px; align-items: center; padding: 2px 4px; border-left: 2px solid transparent; }
+.layout-table-row.overridden { border-left-color: #475e3d; background: #222c22; }
+.layout-table-hole { color: #9cab96; font: 10px var(--mono); }
+.layout-table-select { width: 100%; height: 30px; padding: 0 8px; border: 1px solid #303b30; border-radius: 4px; background: #171c18; color: #d7e0d1; font-size: 11px; cursor: pointer; }
+.layout-table-select:hover { border-color: #7c9f5a; }
 .layout-delete { width: 22px; height: 22px; border: 1px solid #394739; border-radius: 4px; background: transparent; color: #b08a80; font-size: 13px; cursor: pointer; }.layout-delete:hover { background: #33211d; color: var(--red); }
 .hole-row .layout-override-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); display: inline-block; margin-left: 5px; vertical-align: middle; }
 .text-button { padding: 0; border: 0; background: transparent; color: #96a18f; font: inherit; cursor: pointer; }.text-button:hover { color: var(--red); }

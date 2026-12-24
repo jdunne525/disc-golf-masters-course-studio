@@ -88,6 +88,16 @@
           <div id="layout-list" class="layout-list"></div>
           <div class="import-buttons"><button class="inspector-button" id="add-layout">＋ Add layout</button><button class="inspector-button" id="edit-base-holes">Edit base holes</button></div>
         </details>
+        <details id="layout-table-panel" class="course-options">
+          <summary><b>Hole &amp; tee table</b><span id="layout-table-summary">Fill each hole's tee and pin</span><em>⌄</em></summary>
+          <p class="map-setup-help">One row per hole, holes 1-18: the hole number - a GlideLine course keeps its document's hole order - the tee colour, and the basket pin. The table fills the layout you are editing, or the base holes when none is selected. Choosing a hole's base colour or pin again clears that hole's override, so only the holes you change carry a difference. On an imported map each hole's position comes from the map; these names choose the base course's tee pad and basket pin, which is what the game's hole list and layout picker show. <b>Export CSV</b> writes the table as <code>hole,tee,pin</code> rows; <b>Import CSV</b> fills them back, growing the course when the file names more holes.</p>
+          <div class="layout-table-controls">
+            <label class="meta-field"><span>NUMBER OF HOLES</span><select id="layout-hole-count" aria-label="Number of holes"></select></label>
+            <div class="import-buttons"><button class="inspector-button" id="layout-table-import">Import CSV</button><button class="inspector-button" id="layout-table-export">Export CSV</button></div>
+            <input id="layout-table-file" type="file" accept=".csv,text/csv" hidden>
+          </div>
+          <div id="layout-table-grid" class="layout-table-grid"></div>
+        </details>
         <div id="imported-map-panel" class="imported-map-panel" hidden>
           <details id="map-setup-details" class="map-setup-details">
             <summary><span><b>Map settings</b><small id="scene-bundle-status">No scene bundle selected</small></span><em>⌄</em></summary>

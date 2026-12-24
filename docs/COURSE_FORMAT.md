@@ -72,11 +72,39 @@ A course can carry several selectable layouts instead of being split into separa
 
 Each entry has `id` (a 1–32 character lowercase slug of ASCII letters, digits, `_` or `-`, unique within the course), `name` (1–64 characters, shown in the game's layout list), optional `default` (`true` marks the layout the course opens on and the one personal bests and autostart resolve to when no layout is named; at most one entry may set it, and without any the first entry is the default), and `holes`: a list of per-hole overrides. A non-default layout must override at least one hole.
 
-Each override names its `hole` (1-based position in the base `holes` list, unique within the layout) and replaces only the fields it carries: `par`, `lengthMeters`, `teeYawDegrees`, `basketYawDegrees`, `teeOffset`/`basketOffset` (each axis optional), and `mapTeePosition`/`mapBasketPosition` (whole positions, as for base holes). Holes the layout does not mention keep every base value. Merged holes stay valid: map positions keep their both-or-neither rule, and par/length stay in range.
+Each override names its `hole` (1-based position in the base `holes` list, unique within the layout) and replaces only the fields it carries: `par`, `lengthMeters`, `teeVariant`/`pinVariant` (DGM pad and basket pin variant names - `Default`, `Blue`, `Red`, `Yellow`, `Black`), `teeYawDegrees`, `basketYawDegrees`, `teeOffset`/`basketOffset` (each axis optional), and `mapTeePosition`/`mapBasketPosition` (whole positions, as for base holes). Holes the layout does not mention keep every base value. A named variant the base scene does not carry falls back to the hole's active pad or basket, as it does for a base hole's own variant; an unknown variant name is rejected by the loader and by `Tools/ValidateCoursePackage.ps1`. Merged holes stay valid: map positions keep their both-or-neither rule, and par/length stay in range.
 
 In game the course appears as one card whose layout list offers every entry (the default first); a round on a variant plays that variant's tees, and personal bests are recorded per variant under `custom_<course-id>__<layout-id>` while the default keeps the plain `custom_<course-id>` ID existing courses already use. Autostart can name one layout with `course-id#layout-id` (or `course-id:layout-id`), where the layout part is the layout id or display name.
 
 The example [course-v2-multi-layout.example.json](../Tools/Samples/course-v2-multi-layout.example.json) shows a three-hole course with a red and a blue layout over white base tees. Course Studio's **Course layouts** panel creates and edits the same structure: select a layout, then move tees on the map or change pars and lengths; only the holes you move gain overrides.
+
+## The hole & tee table and its CSV
+
+Course Studio's **Hole & tee table** fills one row per hole - the course's hole number (the GlideLine document's hole order for an imported course), the tee colour, and the basket pin - for the layout being edited, or for the base holes when no layout is selected. A row writes only the difference from the base hole: choosing the base colour or pin again clears that hole's override field. The panel's **Number of holes** sets the course's hole list (1-18), adding ordinary holes or trimming the last ones and dropping any layout override that pointed past them.
+
+**Export CSV** writes the table the panel shows, **Import CSV** reads one back:
+
+~~~csv
+hole,tee,pin
+1,white,A
+2,red,B
+3,red,D
+~~~
+
+- Columns are `hole`, `tee`, `pin`, in that order; the header line is optional.
+- Blank lines and lines starting with `#` are ignored.
+- `tee` accepts the game's variant names case-insensitively, with the friendly spellings `white` for
+  `Default` and `gold` for `Yellow`. Export writes the colour words (`white`, `blue`, `red`,
+  `yellow`, `black`).
+- `pin` accepts the same variant names, and the pin letters `A`-`E` for `Default`, `Blue`, `Red`,
+  `Yellow`, `Black` in that order. Export writes the letters.
+- An extra leading column naming a layout is allowed; rows for a layout other than the one being
+  edited are reported and skipped rather than applied.
+- Rows past hole 18 are reported and skipped. A CSV with more holes than the course currently has
+  grows the course first, so a spreadsheet can define a whole course in one pass.
+
+The CSV is the editor's table format only; it is not a course package, and the editor's
+**Export to game** still writes the course JSON that the loader reads.
 
 ## Hole fields
 

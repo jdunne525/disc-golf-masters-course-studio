@@ -366,8 +366,10 @@ internal sealed class HoleDefinition
     {
         Par = o?.Par ?? source.Par;
         LengthMeters = o?.LengthMeters ?? source.LengthMeters;
-        PinVariant = source.PinVariant;
-        TeeVariant = source.TeeVariant;
+        // A layout can name the pad and basket this hole plays, so a red layout fills every hole
+        // with the course's red tees and its alternate pins without restating any positions.
+        PinVariant = string.IsNullOrWhiteSpace(o?.PinVariant) ? source.PinVariant : o.PinVariant;
+        TeeVariant = string.IsNullOrWhiteSpace(o?.TeeVariant) ? source.TeeVariant : o.TeeVariant;
         TeeOffset = o?.TeeOffset != null
             ? new LocalOffset { Right = o.TeeOffset.Right ?? source.TeeOffset.Right, Up = o.TeeOffset.Up ?? source.TeeOffset.Up, Forward = o.TeeOffset.Forward ?? source.TeeOffset.Forward }
             : source.TeeOffset;
@@ -422,6 +424,15 @@ internal sealed class HoleOverrideDefinition
     [JsonPropertyName("lengthMeters")]
     public int? LengthMeters { get; init; }
 
+    /// The DGM tee pad this layout plays on the hole, named by variant. Absent keeps the base hole's
+    /// tee variant; a variant the base scene does not carry falls back to the hole's active pad.
+    [JsonPropertyName("teeVariant")]
+    public string TeeVariant { get; init; }
+
+    /// The DGM basket pin this layout plays on the hole, named by variant. Absent keeps the base.
+    [JsonPropertyName("pinVariant")]
+    public string PinVariant { get; init; }
+
     [JsonPropertyName("teeYawDegrees")]
     public float? TeeYawDegrees { get; init; }
 
@@ -446,6 +457,10 @@ internal sealed class HoleOverrideDefinition
             throw new InvalidDataException($"{prefix}.par must be between 1 and 8.");
         if (LengthMeters is < 1 or > 2000)
             throw new InvalidDataException($"{prefix}.lengthMeters must be between 1 and 2000.");
+        if (TeeVariant is not null && !IsVariantName(TeeVariant))
+            throw new InvalidDataException($"{prefix}.teeVariant must name a DGM tee variant: {string.Join(", ", VariantNames)}.");
+        if (PinVariant is not null && !IsVariantName(PinVariant))
+            throw new InvalidDataException($"{prefix}.pinVariant must name a DGM basket pin variant: {string.Join(", ", VariantNames)}.");
         if (TeeYawDegrees is not null && !float.IsFinite(TeeYawDegrees.Value))
             throw new InvalidDataException($"{prefix}.teeYawDegrees must be finite.");
         if (BasketYawDegrees is not null && !float.IsFinite(BasketYawDegrees.Value))
@@ -455,6 +470,13 @@ internal sealed class HoleOverrideDefinition
         MapTeePosition?.Validate($"{prefix}.mapTeePosition");
         MapBasketPosition?.Validate($"{prefix}.mapBasketPosition");
     }
+
+    /// The variant names DGM's tee pads and basket pins answer to (BasketBehaviour.PinVariant).
+    internal static readonly string[] VariantNames = { "Default", "Blue", "Red", "Yellow", "Black" };
+
+    internal static bool IsVariantName(string name) =>
+        !string.IsNullOrWhiteSpace(name) &&
+        VariantNames.Any(variant => string.Equals(variant, name, StringComparison.OrdinalIgnoreCase));
 }
 
 /// A layout override's local offset: each axis is optional, so an override can move a tee

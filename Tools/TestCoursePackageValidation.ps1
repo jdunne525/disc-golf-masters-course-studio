@@ -78,6 +78,18 @@ try {
     [IO.File]::WriteAllText($coursePath, ($valid | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
     & $validator -CoursePath $coursePath -PluginDirectory $pluginRoot | Out-Null
 
+    # A layout may name the tee pad and basket pin its hole plays instead of moving positions.
+    $valid.layouts[1].holes = @([ordered]@{ hole = 1; teeVariant = 'Red'; pinVariant = 'Yellow' })
+    [IO.File]::WriteAllText($coursePath, ($valid | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
+    & $validator -CoursePath $coursePath -PluginDirectory $pluginRoot | Out-Null
+    $valid.layouts[1].holes = @([ordered]@{ hole = 1; teeVariant = 'Pink' })
+    [IO.File]::WriteAllText($coursePath, ($valid | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
+    Assert-ValidationFails 'holes[0].teeVariant must name a DGM tee variant'
+    $valid.layouts[1].holes = @([ordered]@{ hole = 1; pinVariant = 'Pin 7' })
+    [IO.File]::WriteAllText($coursePath, ($valid | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
+    Assert-ValidationFails 'holes[0].pinVariant must name a DGM basket pin variant'
+    $valid.layouts[1].holes = @([ordered]@{ hole = 1; lengthMeters = 45 })
+
     $valid.layouts[1].id = 'RED'
     [IO.File]::WriteAllText($coursePath, ($valid | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
     Assert-ValidationFails 'lowercase slug'
@@ -136,7 +148,7 @@ try {
     [IO.File]::WriteAllText($duplicatePath, ($duplicate | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
     Assert-ValidationFails 'Duplicate course id'
 
-    Write-Output 'Course package validation smoke checks passed: valid, malformed JSON, missing bundle/dependency, invalid scene/dependency headers, missing image, unsafe paths, duplicate ID.'
+    Write-Output 'Course package validation smoke checks passed: valid, malformed JSON, missing bundle/dependency, invalid scene/dependency headers, missing image, unsafe paths, duplicate ID, layout tee/pin variant names.'
 }
 finally {
     $testFullPath = [IO.Path]::GetFullPath($testRoot)

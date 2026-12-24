@@ -67,6 +67,21 @@ try
     Check(Math.Abs(red[0].MapBasketPosition.Z - 60f) < 0.001f, "the override keeps the base basket when it moves only the tee");
     Check(multi.Holes[0].LengthMeters == 70, "merging a variant never mutates the base holes");
 
+    // A layout that names the pad and pin instead of moving positions: the editor's hole & tee table.
+    var named = CourseDefinition.Read(WriteCourse("named.json", CourseJson(
+        "[{\"id\":\"white\",\"name\":\"White\",\"default\":true}," +
+        "{\"id\":\"red-b\",\"name\":\"Red B\",\"holes\":[{\"hole\":1,\"teeVariant\":\"Red\",\"pinVariant\":\"Black\"}," +
+        "{\"hole\":2,\"teeVariant\":\"red\"}]}]")));
+    var redB = named.GetEffectiveHoles("red-b");
+    Check(redB[0].TeeVariant == "Red" && redB[0].PinVariant == "Black", "a layout plays the tee pad and pin basket it names");
+    Check(redB[1].TeeVariant == "red" && redB[1].PinVariant == "Default", "a tee-only override keeps the base pin basket");
+    Check(Math.Abs(redB[0].LengthMeters - 70f) < 0.001f, "naming variants leaves the hole's length alone");
+    Check(named.Holes[0].TeeVariant == "Default" && named.Holes[0].PinVariant == "Default", "naming variants in a layout never changes the base holes");
+    Check(named.GetEffectiveHoles("white")[0].TeeVariant == "Default", "the default layout plays the base tee and pin");
+
+    Refuse("bad-tee.json", "[{\"id\":\"pink\",\"name\":\"Pink\",\"holes\":[{\"hole\":1,\"teeVariant\":\"Pink\"}]}]", "must name a DGM tee variant");
+    Refuse("bad-pin.json", "[{\"id\":\"seven\",\"name\":\"Seven\",\"holes\":[{\"hole\":1,\"pinVariant\":\"Pin 7\"}]}]", "must name a DGM basket pin variant");
+
     // An explicit default wins over list order.
     var implicitDefault = CourseDefinition.Read(WriteCourse("implicit.json", CourseJson(
         "[{\"id\":\"red\",\"name\":\"Red\",\"holes\":[{\"hole\":2,\"lengthMeters\":44}]}," +

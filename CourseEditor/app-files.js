@@ -33,6 +33,10 @@ function exportDocument() {
     }).map(function (override) {
       const clean = { hole: Math.round(Number(override.hole)) };
       ["par", "lengthMeters", "teeYawDegrees", "basketYawDegrees"].forEach(function (key) { if (Number.isFinite(Number(override[key]))) clean[key] = Number(override[key]); });
+      // A layout may name the pad and basket pin its hole plays; the names travel as they are.
+      ["teeVariant", "pinVariant"].forEach(function (key) {
+        if (typeof override[key] === "string" && override[key]) clean[key] = override[key];
+      });
       ["teeOffset", "basketOffset"].forEach(function (key) {
         const offset = override[key];
         if (!offset) return;

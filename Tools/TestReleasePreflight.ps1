@@ -92,7 +92,7 @@ try {
         }
         Invoke-PowerShellCheck 'Release archive asset-boundary policy' (Join-Path $projectRoot 'Tools\TestReleasePackagePolicy.ps1') @{}
         Invoke-PowerShellCheck 'Git ignore boundaries' (Join-Path $projectRoot 'Tools\TestGitIgnore.ps1') @{}
-        Invoke-ExternalCheck 'Course Editor, map catalog, and settings checks' $nodeCommand.Source @('--test', '.\Tools\TestCourseEditorExport.cjs', '.\Tools\TestMapCatalog.cjs', '.\Tools\TestMapLightingSettings.cjs')
+        Invoke-ExternalCheck 'Course Editor, map catalog, and settings checks' $nodeCommand.Source @('--test', '.\Tools\TestCourseEditorExport.cjs', '.\Tools\TestMapCatalog.cjs', '.\Tools\TestMapLightingSettings.cjs', '.\Tools\TestCourseLayoutTable.cjs')
         Write-Host "`n=== CourseEditor JavaScript syntax ==="
         foreach ($editorScript in (Get-ChildItem -LiteralPath (Join-Path $projectRoot 'CourseEditor') -Filter '*.js' -File -Recurse)) {
             & $nodeCommand.Source --check $editorScript.FullName

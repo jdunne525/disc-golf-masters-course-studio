@@ -54,7 +54,7 @@ function renderEditor() {
     byId("map-albedo-brightness").value = lighting.albedoBrightness;
     byId("scene-bundle-status").textContent = state.sceneBundleFile ? state.sceneBundleFile.name : (state.draft.mapScene.bundlePath ? "Existing package path: " + state.draft.mapScene.bundlePath : "No scene bundle selected");
   }
-  renderBaseSelectors(); renderHoleList(); renderLayoutPanel(); renderInspector(); setMapImage(); paintMap(); drawCardPreview(); saveState();
+  renderBaseSelectors(); renderHoleList(); renderLayoutPanel(); renderLayoutTable(); renderInspector(); setMapImage(); paintMap(); drawCardPreview(); saveState();
 }
 function renderHoleList() {
   const layout = selectedLayout();
@@ -195,12 +195,13 @@ function applyField(name, rawValue) {
   const hole = currentHole();
   const layout = editingLayout();
   const holeNumber = state.holeIndex + 1;
-  const overridable = name === "par" || name === "lengthMeters" || name === "teeYawDegrees" || name === "basketYawDegrees" ||
+  const overridable = name === "par" || name === "lengthMeters" || name === "teeVariant" || name === "pinVariant" ||
+    name === "teeYawDegrees" || name === "basketYawDegrees" ||
     name === "teeOffsetYaw" || name === "basketOffsetYaw" ||
     name.indexOf("mapTeePosition.") === 0 || name.indexOf("mapBasketPosition.") === 0 ||
     name.indexOf("teeOffset.") === 0 || name.indexOf("basketOffset.") === 0;
   let value = rawValue;
-  if (overridable || name === "shotLimit" || name === "teeVariant" || name === "pinVariant" || name === "cardNote") {
+  if (overridable && name !== "teeVariant" && name !== "pinVariant" || name === "shotLimit" || name === "cardNote") {
     value = Number(rawValue); if (!Number.isFinite(value)) value = 0;
   }
   if (layout && !overridable && name !== "cardSubtitle") {
@@ -218,6 +219,10 @@ function applyField(name, rawValue) {
     else if (name.indexOf("basketOffset.") === 0) override.basketOffset = Object.assign({ right: 0, up: 0, forward: 0 }, hole.basketOffset, override.basketOffset, { [name.split(".")[1]]: value });
     else if (name.indexOf("mapTeePosition.") === 0) override.mapTeePosition = Object.assign({ x: 0, y: 0, z: 0 }, hole.mapTeePosition, override.mapTeePosition, { [name.split(".")[1]]: value });
     else if (name.indexOf("mapBasketPosition.") === 0) override.mapBasketPosition = Object.assign({ x: 0, y: 0, z: 0 }, hole.mapBasketPosition, override.mapBasketPosition, { [name.split(".")[1]]: value });
+    else if (name === "teeVariant" || name === "pinVariant") {
+      const variant = name === "teeVariant" ? normalizeTeeVariant(rawValue) : normalizePinVariant(rawValue);
+      if (variant) applyLayoutTableSelection(holeNumber, name, variant);
+    }
     renderEditor();
     return;
   }

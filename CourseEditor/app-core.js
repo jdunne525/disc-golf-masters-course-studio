@@ -178,6 +178,28 @@ function adoptGeneratedPreviewBounds(verifiedDataUrl) {
   state.draft._legacyObPreviewBounds = Object.assign({}, state.draft.mapWorldBounds);
   return true;
 }
+// The DGM tee pad and basket pin variant names (BasketBehaviour.PinVariant). The layout table and
+// its CSV work in these names; the friendly spellings a player types or a spreadsheet carries are
+// folded onto them.
+const TEE_VARIANT_ALIASES = {
+  default: "Default", white: "Default", blue: "Blue", red: "Red", yellow: "Yellow", gold: "Yellow", black: "Black"
+};
+const PIN_VARIANT_ALIASES = {
+  default: "Default", a: "Default", blue: "Blue", b: "Blue", red: "Red", c: "Red",
+  yellow: "Yellow", gold: "Yellow", d: "Yellow", black: "Black", e: "Black"
+};
+function normalizeTeeVariant(value) {
+  return TEE_VARIANT_ALIASES[String(value || "").trim().toLowerCase()] || "";
+}
+function normalizePinVariant(value) {
+  return PIN_VARIANT_ALIASES[String(value || "").trim().toLowerCase()] || "";
+}
+function teeCsvWord(variant) {
+  return variant === "Black" ? "black" : variant === "Default" ? "white" : String(variant || "Default").toLowerCase();
+}
+function pinCsvLetter(variant) {
+  return { Default: "A", Blue: "B", Red: "C", Yellow: "D", Black: "E" }[variant] || "A";
+}
 function slug(value) {
   return String(value || "").toLowerCase().trim().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "custom-course";
 }
@@ -200,6 +222,10 @@ function normalizeCourseLayouts(list) {
       const override = { hole: Math.round(Number(item.hole)) };
       const copyNumber = function (key) { if (Number.isFinite(Number(item[key]))) override[key] = Number(item[key]); };
       copyNumber("par"); copyNumber("lengthMeters"); copyNumber("teeYawDegrees"); copyNumber("basketYawDegrees");
+      const teeVariant = normalizeTeeVariant(item.teeVariant);
+      if (teeVariant) override.teeVariant = teeVariant;
+      const pinVariant = normalizePinVariant(item.pinVariant);
+      if (pinVariant) override.pinVariant = pinVariant;
       const copyOffset = function (key) {
         const offset = item[key];
         if (!offset || typeof offset !== "object") return;
@@ -255,6 +281,8 @@ function displayHoleAt(index) {
   if (!override) return hole;
   const view = Object.assign({}, hole);
   ["par", "lengthMeters", "teeYawDegrees", "basketYawDegrees"].forEach(function (key) { if (Number.isFinite(override[key])) view[key] = override[key]; });
+  if (override.teeVariant) view.teeVariant = override.teeVariant;
+  if (override.pinVariant) view.pinVariant = override.pinVariant;
   if (override.teeOffset) view.teeOffset = Object.assign({}, hole.teeOffset, override.teeOffset);
   if (override.basketOffset) view.basketOffset = Object.assign({}, hole.basketOffset, override.basketOffset);
   if (override.mapTeePosition) view.mapTeePosition = Object.assign({}, override.mapTeePosition);
