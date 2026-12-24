@@ -155,6 +155,33 @@ internal static class UnityMember
         }
     }
 
+    // A member call whose return value is the point. Resolved by name like Call, so a build that does
+    // not answer the member is reported once and the feature is skipped rather than throwing.
+    public static T CallValue<T>(object target, string name, params object[] args)
+    {
+        if (target == null)
+            return default;
+
+        var type = target.GetType();
+        MethodInfo method = FindMethod(type, name, args, false);
+        if (method == null)
+        {
+            ReportAbsent(type.FullName + "." + name + "()", "this adjustment");
+            return default;
+        }
+
+        try
+        {
+            var value = method.Invoke(target, ArgsFor(method, args));
+            return value is T typed ? typed : default;
+        }
+        catch (Exception ex)
+        {
+            Plugin.LogSource?.LogWarning($"Could not call {type.Name}.{name}(): {ex.Message}");
+            return default;
+        }
+    }
+
     public static bool CallStatic(Type type, string name, params object[] args)
     {
         MethodInfo method = FindMethod(type, name, args, true);

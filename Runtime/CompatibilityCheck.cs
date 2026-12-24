@@ -55,6 +55,14 @@ internal static class CompatibilityCheck
         (typeof(Light), "bakingOutput", "restoring an imported light's bake mode", true),
         (typeof(RenderSettings), "ambientLight", "restoring the scene's ambient colour", true),
         (typeof(RenderSettings), "ambientMode", "restoring the scene's ambient colour", false),
+        // The debug player tools. TeleportPlayer and the aim-holder door are asked for by name at
+        // runtime, so a build that answers nothing keeps the debug feature off rather than throwing.
+        (typeof(PlayerBehaviour), "TeleportPlayer", "the debug teleport's move through the game's own door; a plain transform write is used when it is absent", true),
+        (typeof(PlayerBehaviour), "IsPerformingMovingToLie", "the debug teleport's wait for the game's walk to a lie", true),
+        (typeof(PlayerBehaviour), "GetTeepad", "the debug teleport's tee-pad target", true),
+        (typeof(PlayerBehaviour), "SetAimHolderRotation", "the debug teleport's facing through the game's aim authority", true),
+        // Called straight out of ImportedSpawnAim, so this build must answer it.
+        (typeof(PlayerBehaviour), "GetAimHolder", "the imported spawn aim's facing holder, and the debug overlay's aim readout", false),
         (typeof(Material), "shader", "rebinding an imported material to the game's shader", false),
         (typeof(Material), "EnableKeyword", "carrying an imported material's keywords", false),
         (typeof(GameObject), "SetActive", "hiding and showing imported content", false),
