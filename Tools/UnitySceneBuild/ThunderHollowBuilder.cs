@@ -3117,6 +3117,9 @@ public static class ThunderHollowBuilder
         // fairway paint over everything else they cross.
         var fairMask = new bool[T * T];
         var keepMask = new bool[T * T];
+        // Every texel a water outline covers, regardless of the fill alpha: the bed paint below
+        // replaces what the map painted there, and it has to cover the whole outline.
+        var waterMask = new bool[T * T];
         // Per-texel path fields: the ribbon's antialiased coverage (0..1), how far the texel sits
         // from the centreline as a fraction of the local half-width (0 centre, 1 edge), and which
         // texels belong to a road, so the detail pass can wear edges and rut the roads.
@@ -3139,6 +3142,7 @@ public static class ThunderHollowBuilder
             else
                 FillPolygon(px, T, pts, ParseColor(area.color), Mathf.Min(area.alpha * 1.25f, 0.85f),
                     kind == "fairway" ? fairMask : null);
+            if (kind == "water") FillPolygon(px, T, pts, ParseColor(area.color), 1f, waterMask);
         }
 
         // Fairways override the tall grass region: each hole's corridor - the document's throw line
@@ -3325,6 +3329,12 @@ public static class ThunderHollowBuilder
         }
 
         ApplyHillshade(px, T, t);
+        // Studio's water is a bed with a surface draped over it, not painted ground: the draped mesh
+        // carries the water, and the survey paint under it is only the bottom. The bottom gets its own
+        // colour after the relief pass, so carved troughs are not left in the shade the hillshade gives
+        // real slopes - turf squash plus the map's dark blue made the trough read as a dry ditch under
+        // the game's translucent water, which is the "no water at all" report.
+        ApplyWaterBed(px, T, waterMask);
 
         var tex = new Texture2D(T, T, TextureFormat.RGBA32, false) { name = "th-ground-albedo" };
         tex.SetPixels(px);
@@ -3521,6 +3531,31 @@ public static class ThunderHollowBuilder
                 }
             }
         }
+    }
+
+    // The bottom under a water outline. Studio shelves it under the water's level (lib/waterBed) and
+    // the builder drapes the water mesh over it; what the albedo shows there is the bottom, seen through
+    // water the game renders by depth. A muddy light bottom is what makes shallow water read as water
+    // rather than as wet ground, so the bed takes its own colour instead of the map's blue fill.
+    static void ApplyWaterBed(Color[] px, int T, bool[] waterMask)
+    {
+        int painted = 0;
+        var mud = new Color(0.36f, 0.34f, 0.27f);
+        var silt = new Color(0.26f, 0.33f, 0.33f);
+        for (int j = 0; j < T; j++)
+            for (int i = 0; i < T; i++)
+            {
+                int idx = j * T + i;
+                if (!waterMask[idx]) continue;
+                float n = Noise2(i / 7f + 13f, j / 7f + 5f);
+                Color bed = Color.Lerp(mud, silt, n);
+                // A stable per-texel grain so the bottom reads textured rather than a flat sheet.
+                float s0 = Mathf.Sin(i * 12.9898f + j * 78.233f) * 43758.5453f;
+                float mottle = 1f + (s0 - Mathf.Floor(s0) - 0.5f) * 0.12f;
+                px[idx] = bed * mottle;
+                painted++;
+            }
+        Debug.Log($"{Cfg.courseId}: water bed painted on {painted} ground texels (mud/silt bottom under the draped water)");
     }
 
     // Shaded relief over the paint: the sun lights slopes facing it and leaves the rest in shade,

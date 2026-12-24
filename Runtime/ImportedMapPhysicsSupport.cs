@@ -355,7 +355,7 @@ internal static class ImportedMapPhysicsSupport
             if (rejectedWaterCandidateCount > rejectedWaterCandidateLogs)
                 Plugin.LogSource.LogInfo($"Skipped {rejectedWaterCandidateCount - rejectedWaterCandidateLogs} additional small imported water candidates for '{courseName}' after logging the first {rejectedWaterCandidateLogs}.");
 
-            Plugin.LogSource.LogInfo($"Imported-map physics support for '{courseName}': {WaterSurfaces.Count} water surfaces, {_waterHazardMarkerCount} sampled water hazards, {_waterObAreaCount} water OB checks; waterline ground cutoff={WaterGroundClearance:F2}m, grounded-disc water landing allowance={_waterLandingClearanceMeters:F1}m above the surface, disc water layer={_waterLayer}, terrain layer={_terrainLayer}.");
+            Plugin.LogSource.LogInfo($"Imported-map physics support for '{courseName}': {WaterSurfaces.Count} water surfaces, {_waterHazardMarkerCount} sampled water hazards, {_waterObAreaCount} water OB checks; waterline ridge cutoff={WaterGroundClearance:F2}m, grounded-disc water landing allowance={_waterLandingClearanceMeters:F1}m above the surface, disc water layer={_waterLayer}, terrain layer={_terrainLayer}.");
         }
         catch (Exception ex)
         {
@@ -1144,7 +1144,7 @@ internal static class ImportedMapPhysicsSupport
                 var c = meshCollider.transform.TransformPoint(vertices[ic]);
                 var highestVertex = Mathf.Max(a.y, Mathf.Max(b.y, c.y));
                 var center = (a + b + c) / 3f;
-                var submerged = false;
+                var aboveSurface = false;
                 var projectedOverWater = false;
                 for (var waterIndex = 0; waterIndex < WaterSurfaces.Count; waterIndex++)
                 {
@@ -1152,9 +1152,7 @@ internal static class ImportedMapPhysicsSupport
                     if (!water.TryGetSurfaceY(center, out var localSurfaceY))
                         continue;
                     projectedOverWater = true;
-                    if (highestVertex > localSurfaceY + WaterGroundClearance)
-                        break;
-                    submerged = true;
+                    aboveSurface = highestVertex > localSurfaceY + WaterGroundClearance;
                     break;
                 }
 
@@ -1163,11 +1161,11 @@ internal static class ImportedMapPhysicsSupport
                     projectedWaterTriangles++;
                     lowestProjectedHeight = Mathf.Min(lowestProjectedHeight, center.y);
                     highestProjectedHeight = Mathf.Max(highestProjectedHeight, center.y);
-                    if (!submerged)
+                    if (aboveSurface)
                         aboveClearanceTriangles++;
                 }
 
-                if (submerged)
+                if (aboveSurface)
                 {
                     removedCount++;
                     continue;
@@ -1180,7 +1178,7 @@ internal static class ImportedMapPhysicsSupport
             var originalTriangleCount = triangles.Length / 3;
             if (removedCount == 0)
             {
-                Plugin.LogSource.LogInfo($"Waterline mesh audit '{collider.name}': {originalTriangleCount} triangles, {projectedWaterTriangles} centroids over imported water, {aboveClearanceTriangles} above the {WaterGroundClearance:F1}m shoreline cutoff; projected triangle heights {(float.IsPositiveInfinity(lowestProjectedHeight) ? "none" : $"{lowestProjectedHeight:F1}..{highestProjectedHeight:F1}m")}, collider bounds center=({collider.bounds.center.x:F1},{collider.bounds.center.y:F1},{collider.bounds.center.z:F1}), size=({collider.bounds.size.x:F1},{collider.bounds.size.y:F1},{collider.bounds.size.z:F1}).");
+                Plugin.LogSource.LogInfo($"Waterline mesh audit '{collider.name}': {originalTriangleCount} triangles, {projectedWaterTriangles} centroids over imported water, {aboveClearanceTriangles} above the {WaterGroundClearance:F1}m ridge cutoff; projected triangle heights {(float.IsPositiveInfinity(lowestProjectedHeight) ? "none" : $"{lowestProjectedHeight:F1}..{highestProjectedHeight:F1}m")}, collider bounds center=({collider.bounds.center.x:F1},{collider.bounds.center.y:F1},{collider.bounds.center.z:F1}), size=({collider.bounds.size.x:F1},{collider.bounds.size.y:F1},{collider.bounds.size.z:F1}).");
                 return false;
             }
 
@@ -1209,7 +1207,7 @@ internal static class ImportedMapPhysicsSupport
                 UnityMember.Set(meshCollider, "convex", false);
             }
 
-            Plugin.LogSource.LogInfo($"Removed {removedCount}/{originalTriangleCount} shallow ground collision triangles from '{collider.name}' within the imported water footprint (kept {keptTriangles.Count / 3}); visible terrain was left intact.");
+            Plugin.LogSource.LogInfo($"Removed {removedCount}/{originalTriangleCount} ground collision triangles of '{collider.name}' that rise above the {WaterGroundClearance:F2}m waterline inside the imported water footprint (kept {keptTriangles.Count / 3}); visible terrain was left intact, and the bed under the water keeps its collision.");
             return true;
         }
         catch (Exception ex)
@@ -1231,6 +1229,12 @@ internal static class ImportedMapPhysicsSupport
     // Keep the terrain collision and layout sampler aligned with the actual water plane.
     // A multi-metre margin classified the island itself as submerged and pushed layouts
     // onto distant decorative mountain colliders.
+    //
+    // Ground that stands above the waterline inside a water footprint is cut, so a ridge in the
+    // river cannot stop a disc that entered the water. Ground at or below the waterline is kept:
+    // cutting it left no bottom under the surface and a submerged disc fell forever (Knoch Knolls,
+    // 2026-12-23). A disc resting on that bed is below the surface, so the water OB area and
+    // IsBelowWater still report it wet.
     private const float WaterGroundClearance = 0.25f;
     private const float DefaultWaterLandingClearanceMeters = 4f;
     private const float LargeDiscPositionJumpThresholdMeters = 5f;

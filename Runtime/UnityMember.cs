@@ -136,8 +136,7 @@ internal static class UnityMember
             return false;
 
         var type = target.GetType();
-        MethodInfo method = type.GetMethod(name,
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.FlattenHierarchy);
+        MethodInfo method = FindMethod(type, name, args, false);
         if (method == null)
         {
             ReportAbsent(type.FullName + "." + name + "()", "this adjustment");
@@ -158,8 +157,7 @@ internal static class UnityMember
 
     public static bool CallStatic(Type type, string name, params object[] args)
     {
-        MethodInfo method = type.GetMethod(name,
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.FlattenHierarchy);
+        MethodInfo method = FindMethod(type, name, args, true);
         if (method == null)
         {
             ReportAbsent(type.FullName + "." + name + "()", "this adjustment");
@@ -180,9 +178,7 @@ internal static class UnityMember
 
     public static T CallStatic<T>(Type type, string name, params object[] args)
     {
-        MethodInfo method = type.GetMethod(name,
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.FlattenHierarchy,
-            null, null, null);
+        MethodInfo method = FindMethod(type, name, args, true);
         if (method == null)
         {
             ReportAbsent(type.FullName + "." + name + "()", "this adjustment");
@@ -256,6 +252,60 @@ internal static class UnityMember
         if (parameters.Length != args.Length)
             throw new TargetParameterCountException();
         return args;
+    }
+
+    // One name can carry several overloads - Unity 6's Mesh.RecalculateBounds() and
+    // RecalculateBounds(RecalculateBoundsOptions) among them - and Type.GetMethod(name) answers
+    // that with an ArgumentException, "Ambiguous match found", instead of choosing one. That is what
+    // killed the waterline ground-collision cut, so the overload the arguments actually fit is picked
+    // here; nothing matches when no overload takes this argument list.
+    private static MethodInfo FindMethod(Type type, string name, object[] args, bool staticOnly)
+    {
+        if (type == null || string.IsNullOrEmpty(name))
+            return null;
+
+        var flags = BindingFlags.Public | BindingFlags.NonPublic |
+                    (staticOnly ? BindingFlags.Static : BindingFlags.Instance) |
+                    BindingFlags.FlattenHierarchy;
+        var argCount = args?.Length ?? 0;
+        MethodInfo best = null;
+        try
+        {
+            foreach (var method in type.GetMethods(flags))
+            {
+                if (!string.Equals(method.Name, name, StringComparison.Ordinal)) continue;
+                if (method.IsStatic != staticOnly) continue;
+                var parameters = method.GetParameters();
+                if (parameters.Length != argCount) continue;
+                if (!ArgsFit(parameters, args)) continue;
+                if (best == null || parameters.Length < best.GetParameters().Length) best = method;
+            }
+        }
+        catch
+        {
+            // A type this interop cannot enumerate is reported as absent, not as an error.
+            return null;
+        }
+        return best;
+    }
+
+    private static bool ArgsFit(ParameterInfo[] parameters, object[] args)
+    {
+        for (var i = 0; i < parameters.Length; i++)
+        {
+            var arg = args[i];
+            var parameterType = parameters[i].ParameterType;
+            if (arg == null)
+            {
+                if (parameterType.IsValueType) return false;
+                continue;
+            }
+            if (parameterType.IsInstanceOfType(arg)) continue;
+            // A boxed number the interop spells differently, an int handed to a float parameter.
+            if (arg is IConvertible && typeof(IConvertible).IsAssignableFrom(parameterType)) continue;
+            return false;
+        }
+        return true;
     }
 }
 

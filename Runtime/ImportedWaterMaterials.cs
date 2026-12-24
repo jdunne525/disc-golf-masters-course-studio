@@ -186,6 +186,14 @@ internal static class ImportedWaterMaterials
         }
     }
 
+    /// <summary>
+    /// True when this material has already been rebound to the game water by this
+    /// loader, so a search for the base course's own water does not mistake the
+    /// imported surface for it.
+    /// </summary>
+    internal static bool IsMigrated(Material material)
+        => material != null && Originals.ContainsKey(material.GetInstanceID());
+
     internal static void RestoreAll(Action<string> warning)
     {
         foreach (var snapshot in Originals.Values)

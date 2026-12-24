@@ -15,13 +15,32 @@
 "use strict";
 
 // How far round a spot its banks set its level (ft), and how far over its banks' level it lies (ft).
+//
+// Studio lifts its sheet 0.2 ft over the banks it reads. The import chain lifts 0.7 ft: read in game
+// on Knoch Knolls hole 3 on 2026-12-23 the draped sheet lay just past the mud at the bank - the river
+// edge read as wet ground with a thin film over it - and the report asked for the level about six
+// inches higher. The lift costs nothing on the banks: water is still asked for only where the ground
+// lies below the level.
 const REACH_FT = 90;
-const LIFT_FT = 0.2;
+const LIFT_FT = 0.7;
 // Studio shelves the bed 0.4 ft under the level at the bank. The bank is where a player stands, so
 // the import chain floors it at 0.5 ft (6 in): water shallower than that reads as wet ground.
 const BED_MIN_FT = 0.5;
 const BED_SHELVE_FT_PER_FT = 0.5;
+// A river shelves steeper than still water: its banks are the banks of a channel, and the bottom is
+// the middle of the stream. At Studio's 0.5 ft per foot a 24 ft creek bottoms about 6.5 ft under its
+// level, which the game's depth-based water still reads as a shallow sheet; a foot per foot puts the
+// middle of a channel at the bed cap, so the stream has real depth under a disc floating in it.
+const CHANNEL_SHELVE_FT_PER_FT = 1.0;
 const BED_MAX_FT = 9;
+// A floor on how deep the water is inside its own outline. The shelf only measures distance from the
+// drawn edge, and the ground the game walks on is a heightmap whose nodes are ~13 ft apart, so a
+// narrow river's bed is a chain of carved nodes with surveyed ground interpolated between them: much
+// of the ribbon stayed within a foot of the water's level, and the game colours water by depth, so
+// the sheet read as wet ground rather than water a disc sits in. Inside an outline the bed is
+// designed, not surveyed, so it is floored here; the shore band outside keeps the shelf, so banks
+// still rise out of the water the way Studio lays them.
+const BED_FLOOR_FT = 3;
 // How far past the drawn outline the water keeps its level before the ground rises out of it (ft).
 const SHORE_FT = 26;
 
@@ -49,7 +68,60 @@ const distanceToPath = (p, pts) => {
 // not the width of the water body it stands for. Draping a ribbon of that width gives a strip a
 // player reads as no water at all, so a stream ribbon is floored at a channel width. A document that
 // names a wider line keeps its own width.
-const STREAM_MIN_WIDTH_FT = 14;
+//
+// 14 ft was not enough: Knoch Knolls' creek read as "a relatively thin strip of puddles instead of an
+// actual river". The floor is also what sets the bed's depth - a flowing bed shelves 1 ft under the
+// level per foot from the bank - so a 24 ft channel bottoms at the 9 ft bed cap, which the game's
+// depth-based water reads as water rather than as ground under a translucent sheet.
+const STREAM_MIN_WIDTH_FT = 24;
+
+// An OSM river or lake import can come in as an AREA that is only a few feet across - a buffered
+// centreline, not the water body. The same floor applies to it: a narrow outline is widened to the
+// channel width, so the bed shelves from banks a player could stand on rather than from the drawn
+// stroke, and the middle gets depth. Widening only asks for water where the ground lies below the
+// level, so it cannot float water over a bank or dry ground.
+const outlineWidthFt = (pts) => {
+  let area = 0, round = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    area += p.x * q.y - q.x * p.y;
+    round += Math.hypot(q.x - p.x, q.y - p.y);
+  }
+  area = Math.abs(area) / 2;
+  return round > 0 ? (2 * area) / round : 0;
+};
+
+// Push a simple outline outward by ft along the bisector of its edges. The orientation of the signed
+// area says which side is outside; a thin ribbon thickens evenly on both sides this way.
+const offsetPolygonOutward = (pts, ft) => {
+  let signed = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    signed += p.x * q.y - q.x * p.y;
+  }
+  const ccw = signed > 0;
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const prev = pts[(i + pts.length - 1) % pts.length];
+    const here = pts[i];
+    const next = pts[(i + 1) % pts.length];
+    const normal = (ax, ay, bx, by) => {
+      const dx = bx - ax, dy = by - ay;
+      const len = Math.hypot(dx, dy) || 1;
+      return ccw ? [dy / len, -dx / len] : [-dy / len, dx / len];
+    };
+    const nIn = normal(prev.x, prev.y, here.x, here.y);
+    const nOut = normal(here.x, here.y, next.x, next.y);
+    let bx = nIn[0] + nOut[0], by = nIn[1] + nOut[1];
+    const blen = Math.hypot(bx, by);
+    if (blen < 1e-6) { out.push({ x: here.x + nIn[0] * ft, y: here.y + nIn[1] * ft }); continue; }
+    bx /= blen; by /= blen;
+    // A mitre: the bisector only reaches the offset distance when it is squared with either edge.
+    const reach = Math.max(0.35, bx * nIn[0] + by * nIn[1]);
+    out.push({ x: here.x + bx * ft / reach, y: here.y + by * ft / reach });
+  }
+  return out;
+};
 
 // A document's water, as canvas-foot polygons: every water area, and every stream/river/water line
 // expanded into a ribbon. Studio drapes water areas only; a map whose river is drawn as a line
@@ -59,7 +131,18 @@ const waterPolygons = (doc, minWidthFt = STREAM_MIN_WIDTH_FT) => {
   for (const item of doc.items || []) {
     const kind = (item.kind || "").toLowerCase();
     if (item.type === "area" && kind === "water" && Array.isArray(item.points) && item.points.length >= 3) {
-      polys.push({ source: "area", points: item.points });
+      // Offsetting outward also lengthens the outline, so the width measure moves less than the push
+      // suggests; take the push again until the outline reaches the floor.
+      let points = item.points;
+      let width = outlineWidthFt(points);
+      let widenedFt = 0;
+      while (width > 0 && width < minWidthFt && widenedFt < minWidthFt / 2) {
+        const push = (minWidthFt - width) / 2;
+        points = offsetPolygonOutward(points, push);
+        widenedFt += push;
+        width = outlineWidthFt(points);
+      }
+      polys.push({ source: "area", points, widenedFt });
     } else if (item.type === "line" && ["stream", "river", "water"].includes(kind) && Array.isArray(item.points) && item.points.length >= 2) {
       const half = Math.max(item.width ?? 6, minWidthFt) / 2;
       const left = [], right = [];
@@ -155,6 +238,16 @@ const waterLevel = (pts, at) => {
   return { flows: true, uniform: null, level: near, banks };
 };
 
+/** How deep the bed sits under the water's level at a spot `d` feet from the outline. Inside the
+ * outline the shelf is floored (see BED_FLOOR_FT); on the shore band outside it keeps Studio's
+ * shelving, so banks rise out of the water. A flowing outline (`flows`) shelves at the channel rate,
+ * so a river's middle gets depth a disc can sit in; still water keeps Studio's shelf. */
+const bedDepthFt = (d, inside, flows = false) => {
+  const rate = flows ? CHANNEL_SHELVE_FT_PER_FT : BED_SHELVE_FT_PER_FT;
+  const shelf = BED_MIN_FT + Math.min(BED_MAX_FT, d * rate);
+  return inside ? Math.max(shelf, BED_FLOOR_FT) : shelf;
+};
+
 /** The bed: the surveyed heights with ground inside each water outline pushed down to the water's
  * bed, shelving from the bank. Heights are the document's "<grid x>,<grid y>" record; only cells the
  * survey actually covers are carved, so a ribbon that runs past the site cannot invent ground. */
@@ -176,16 +269,17 @@ const withWaterBeds = (heights, grid, extents, polys, at) => {
         if (heights[key] === undefined) continue;
         if (gx < extents.minX || gx > extents.maxX || gy < extents.minY || gy > extents.maxY) continue;
         const d = distanceToPath({ x: gx, y: gy }, edge);
-        const bed = level(gx, gy) - BED_MIN_FT - Math.min(BED_MAX_FT, d * BED_SHELVE_FT_PER_FT);
+        const bed = level(gx, gy) - bedDepthFt(d, true, flows);
         if (heights[key] > bed) { out[key] = bed; carved++; }
       }
     }
-    beds.push({ source: poly.source, points: pts, flows, uniform, banks, carved });
+    beds.push({ source: poly.source, points: pts, flows, uniform, level, banks, carved });
   }
   return { heights: out, beds };
 };
 
 module.exports = {
-  REACH_FT, LIFT_FT, BED_MIN_FT, BED_SHELVE_FT_PER_FT, BED_MAX_FT, SHORE_FT, STREAM_MIN_WIDTH_FT,
-  pointInPolygon, distanceToPath, waterPolygons, waterFlows, waterLevel, withWaterBeds,
+  REACH_FT, LIFT_FT, BED_MIN_FT, BED_SHELVE_FT_PER_FT, CHANNEL_SHELVE_FT_PER_FT, BED_MAX_FT, BED_FLOOR_FT, SHORE_FT, STREAM_MIN_WIDTH_FT,
+  pointInPolygon, distanceToPath, outlineWidthFt, offsetPolygonOutward, bedDepthFt,
+  waterPolygons, waterFlows, waterLevel, withWaterBeds,
 };

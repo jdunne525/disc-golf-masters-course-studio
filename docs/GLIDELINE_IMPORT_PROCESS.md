@@ -241,10 +241,56 @@ river and lake imports), named `Water Surface n` with the `Water Surface Mat` ma
 loader rebinds them to the game water and registers hazards. The drape sits at the level Studio
 would show, not at the surveyed ground: `Tools/UnitySceneBuild/waterBed.cjs` ports Studio's
 `lib/waterBed.ts` - banks within 90 ft set a flowing outline's level, a still area flattens to the
-level of the ground around its edge, and the bed is carved up to 9 ft under that level, shallowing
-0.5 ft per foot from the bank, never shallower than 0.5 ft - so water lies in a channel instead of
-reading as wet ground. Height sampling for the terrain, the tee and basket heights the validator
-expects, and the tree positions all read the bedded survey.
+level of the ground around its edge, and the sheet lies `LIFT_FT` over those banks. Studio lifts
+0.2 ft; the import chain lifts 0.7 ft, because read in game on Knoch Knolls hole 3 on 2026-12-23 the
+sheet lay just past the mud at the bank and the report asked for about six inches more. Water is
+still asked for only where the ground lies below the level, so the lift cannot float water over a
+bank. The bed is carved up to 9 ft under that level, shallowing from the bank - Studio's 0.5 ft per
+foot for still water, and 1 ft per foot (`CHANNEL_SHELVE_FT_PER_FT`) down a river, never shallower
+than 0.5 ft - so water lies in a channel instead of reading as wet ground. Height sampling for the
+terrain, the tee and basket heights the validator expects, and the tree positions all read the bedded
+survey.
+
+A river drawn as a map LINE is expanded into a ribbon before any of that, because the line's width
+is the width of the drawn stroke (6 ft), not the width of the water it stands for: the ribbon is
+floored at 24 ft (`STREAM_MIN_WIDTH_FT`), and a wider line keeps its own width. The width is also
+what sets the channel's depth - a flowing bed shelves 1 ft under the level per foot from the bank -
+so a 24 ft ribbon bottoms at the 9 ft bed cap. A 14 ft floor left Knoch Knolls' creek reading as "a
+relatively thin strip of puddles instead of an actual river": the game's water shader colours by
+depth, and over a shallow bottom it stays translucent enough to show the ground under it.
+
+The same floor applies to a water AREA that came in only a few feet across - an OSM river is a
+buffered centreline, not the water body. Dellwood's three outlines averaged 5-6 ft from their own
+edge, so every cell was shoreline and the bed never got deeper than about 2 ft; the outline is
+pushed outward (`offsetPolygonOutward`) until it is 24 ft across, which took Dellwood's middle from
+about 2.1 ft deep to about 3.6 ft and its wet cells from 8370/2690/12494 to 15471/6099/23422.
+Widening asks for water only where the ground lies below the level, so it cannot float water over a
+bank, and a map whose outline is already channel-wide is left exactly as drawn.
+
+Inside an outline the bed is also floored at 3 ft (`BED_FLOOR_FT`). The shelf measures distance from
+the drawn edge, but the ground the game walks on is a heightmap whose nodes sit about 13 ft apart, so
+a narrow river's bed was a chain of carved nodes with surveyed ground interpolated between them: much
+of the ribbon stayed within a foot of the water's level. Dellwood's surfaces read 2.1-2.4 ft deep in
+the middle and stayed translucent enough to show the ground under them; the floor took them to
+2.5-2.8 ft. The shore band outside the outline keeps Studio's shelf, so banks still rise out of the
+water.
+
+The bed is written at the heightmap's own resolution, not the survey grid's: `gen-unity-data.cjs`
+lowers every terrain texel inside an outline to its shelf, so a channel is carved continuously instead
+of at a few 13 ft nodes with the survey interpolated back over them. That is what makes the draped
+sheet cover the outline rather than only the sliver where the survey happened to dip below the level.
+
+In game the loader cuts ground collision triangles that rise above the waterline inside a water
+footprint, so a ridge in the river cannot stop a disc that entered the water, and keeps the triangles
+at or below it as the bottom. Cutting the bed instead - the first version of the waterline cutoff -
+left nothing under the surface and a submerged disc fell forever; the bed's collision is what a disc
+that sinks below the sheet lands on, and it is below the surface, so the water OB area still reports
+it wet.
+
+The ground bake paints the bed as a bottom, not as the map's blue fill: inside a water outline the
+texels take mud and silt, and they are left out of the hillshade and the turf squash that darken
+real slopes. The draped mesh carries the water; what shows through it is the bottom, and a dark one
+made the carved trough read as a dry ditch - the "no water at all" report on Dellwood.
 
 `water-manifest.json` carries each surface's outline (`{"surfaces":[{"name":"Water Surface 1",
 "outline":[[x,z],...]}]}`, scene metres) plus the depth the bed actually gave: `depthFt` over the

@@ -13,7 +13,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { waterPolygons, waterLevel, distanceToPath, pointInPolygon, BED_MIN_FT, BED_MAX_FT, BED_SHELVE_FT_PER_FT, SHORE_FT } = require("./UnitySceneBuild/waterBed.cjs");
+const { waterPolygons, waterLevel, distanceToPath, pointInPolygon, withWaterBeds, outlineWidthFt, offsetPolygonOutward, bedDepthFt, BED_MIN_FT, BED_MAX_FT, BED_FLOOR_FT, BED_SHELVE_FT_PER_FT, CHANNEL_SHELVE_FT_PER_FT, LIFT_FT, SHORE_FT, STREAM_MIN_WIDTH_FT } = require("./UnitySceneBuild/waterBed.cjs");
 
 const repo = path.resolve(__dirname, "..");
 const FT = 0.3048;
@@ -286,7 +286,7 @@ test("the water check follows the draped outlines beside a staged bundle", () =>
             const inside = pointInPolygon({ x, y }, fixturePoly.points);
             const onShore = !inside && distanceToPath({ x, y }, fixtureEdge) <= SHORE_FT;
             if (!inside && !onShore) continue;
-            const bed = Math.min(raw, level - BED_MIN_FT - Math.min(BED_MAX_FT, distanceToPath({ x, y }, fixtureEdge) * BED_SHELVE_FT_PER_FT));
+            const bed = Math.min(raw, level - bedDepthFt(distanceToPath({ x, y }, fixtureEdge), inside, fixtureLevel.flows));
             const depth = level - bed;
             if (depth <= 0.02) continue;
             wetMin = Math.min(wetMin, depth); wetMax = Math.max(wetMax, depth);
@@ -362,3 +362,99 @@ test("gen-course-json refuses documents without a base course or with a foreign 
     assert.strictEqual(refused.status, 1);
     assert.match(refused.stderr, /Document probe failed/);
 }));
+
+// A stream drawn as a LINE is the stroke the map author drew, not the river. The ribbon floor is what
+// makes the draped surface a channel the game's depth-based water reads as water; a floor too narrow
+// leaves the middle shallow enough that the surface stays translucent over the ground under it.
+test("a stream line is draped as a channel, not the width of its drawn stroke", () => {
+    const grid = 11;
+    const doc = {
+        version: 1,
+        name: "Synthetic creek",
+        gridSize: grid,
+        terrainHeights: {},
+        items: [{
+            type: "line",
+            kind: "stream",
+            width: 6,
+            points: [{ x: 44, y: 44 }, { x: 44, y: 220 }, { x: 121, y: 264 }],
+        }],
+    };
+    for (let x = 0; x <= 330; x += grid) for (let y = 0; y <= 330; y += grid) doc.terrainHeights[`${x},${y}`] = 10;
+    const at = (x, y) => doc.terrainHeights[`${Math.round(x / grid) * grid},${Math.round(y / grid) * grid}`];
+
+    const polys = waterPolygons(doc);
+    assert.strictEqual(polys.length, 1, "the stream line becomes one outline");
+    const edge = [...polys[0].points, polys[0].points[0]];
+
+    // Midway along the straight run the banks sit half the floor width either side of the line. The
+    // bend's bisector pulls the edge a foot off where the run turns, so this is a floor test, not an
+    // exact-width test.
+    const midRun = { x: 44, y: 132 };
+    assert.ok(pointInPolygon(midRun, polys[0].points), "the centreline lies inside the ribbon");
+    const halfWidth = distanceToPath(midRun, edge);
+    assert.ok(halfWidth >= STREAM_MIN_WIDTH_FT / 2 - 1, `ribbon half-width ${halfWidth} ft, floor ${STREAM_MIN_WIDTH_FT} ft`);
+
+    // The bed shelves from those banks, so the middle of the channel is deep by the floor width.
+    const beds = withWaterBeds(doc.terrainHeights, grid, { minX: 0, maxX: 330, minY: 0, maxY: 330 }, polys, at);
+    const level = waterLevel(polys[0].points, at);
+    assert.ok(level.flows, "a stream line is a flowing outline, so its bed shelves at the channel rate");
+    assert.ok(LIFT_FT >= 0.7, `the sheet lies ${LIFT_FT} ft over its banks; Knoch Knolls read about six inches under where a player expects the river`);
+    assert.ok(Math.abs(level.level(44, 121) - 10 - LIFT_FT) < 0.01, `level ${level.level(44, 121).toFixed(2)} ft over the surveyed bank, lift ${LIFT_FT} ft`);
+    const bedHere = beds.heights["44,121"];
+    const depth = level.level(44, 121) - bedHere;
+    const expected = bedDepthFt(halfWidth, true, level.flows);
+    assert.ok(depth >= expected - 0.01, `channel middle ${depth.toFixed(2)} ft deep under its level, expected ${expected.toFixed(2)} ft`);
+    assert.ok(depth >= BED_FLOOR_FT, `a channel a player reads as water is at least ${BED_FLOOR_FT} ft deep in the middle, got ${depth.toFixed(2)} ft`);
+    // At the channel rate the middle of a floor-width stream is at the bed cap: the game colours water
+    // by depth, and a bottom shallower than this reads as wet ground under a translucent sheet.
+    assert.ok(depth >= BED_MAX_FT - 0.01, `channel middle ${depth.toFixed(2)} ft, cap ${BED_MAX_FT} ft at ${CHANNEL_SHELVE_FT_PER_FT} ft per foot from the bank`);
+    assert.ok(beds.heights["44,121"] < 10, "the surveyed ground in the channel is carved, not left level");
+});
+
+// An OSM river arrives as an AREA whose polygon is a buffered centreline, only a few feet across.
+// Every cell of it is shoreline, so the bed shelves from the drawn stroke and the water stays shallow.
+test("a narrow water area is widened to a channel, and a wide one is left as drawn", () => {
+    const grid = 11;
+    const heights = {};
+    for (let x = 0; x <= 330; x += grid) for (let y = 0; y <= 330; y += grid) heights[`${x},${y}`] = 10;
+    const at = (x, y) => heights[`${Math.round(x / grid) * grid},${Math.round(y / grid) * grid}`];
+
+    // A 10 ft wide ribbon running the length of the site.
+    const thin = {
+        version: 1, name: "Thin river", gridSize: grid, terrainHeights: heights,
+        items: [{
+            type: "area", kind: "water",
+            points: [{ x: 44, y: 44 }, { x: 44, y: 264 }, { x: 54, y: 264 }, { x: 54, y: 44 }],
+        }],
+    };
+    const [thinPoly] = waterPolygons(thin);
+    assert.ok(outlineWidthFt(thin.items[0].points) < STREAM_MIN_WIDTH_FT, "the drawn outline is narrower than a channel");
+    assert.ok(thinPoly.widenedFt > 0, "the narrow outline is pushed outward");
+    assert.ok(outlineWidthFt(thinPoly.points) >= STREAM_MIN_WIDTH_FT - 1, `widened outline ${outlineWidthFt(thinPoly.points).toFixed(1)} ft, floor ${STREAM_MIN_WIDTH_FT} ft`);
+
+    const beds = withWaterBeds(heights, grid, { minX: 0, maxX: 330, minY: 0, maxY: 330 }, [thinPoly], at);
+    const level = waterLevel(thinPoly.points, at);
+    const depth = level.level(49, 132) - beds.heights["44,121"];
+    assert.ok(depth >= BED_FLOOR_FT, `a widened river is at least ${BED_FLOOR_FT} ft deep in the middle, got ${depth.toFixed(2)} ft`);
+    assert.ok(depth >= bedDepthFt(distanceToPath({ x: 44, y: 121 }, [...thinPoly.points, thinPoly.points[0]]), true, level.flows) - 0.01, `widened river middle ${depth.toFixed(2)} ft under its level`);
+
+    // A lake already wider than the floor keeps its own outline, so its drawn shoreline stays put.
+    const wide = {
+        version: 1, name: "Wide lake", gridSize: grid, terrainHeights: heights,
+        items: [{
+            type: "area", kind: "water",
+            points: [{ x: 44, y: 44 }, { x: 220, y: 44 }, { x: 220, y: 220 }, { x: 44, y: 220 }],
+        }],
+    };
+    const [widePoly] = waterPolygons(wide);
+    assert.strictEqual(widePoly.widenedFt, 0, "an outline already channel-wide is not widened");
+    assert.deepStrictEqual(widePoly.points, wide.items[0].points, "its points are the document's");
+
+    // The outward push moves every vertex away from the outline and never into it.
+    const square = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }];
+    const pushed = offsetPolygonOutward(square, 5);
+    const squareEdge = [...square, square[0]];
+    assert.ok(pushed.every((p) => !pointInPolygon(p, square)), "no vertex lands inside the outline it came from");
+    assert.ok(pushed.every((p) => distanceToPath(p, squareEdge) >= 4.9), `each vertex sits about 5 ft outside (min ${Math.min(...pushed.map((p) => distanceToPath(p, squareEdge))).toFixed(2)} ft)`);
+});

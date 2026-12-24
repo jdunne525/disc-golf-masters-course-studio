@@ -20,7 +20,7 @@ const path = require('path');
 const DOC = process.argv[2] || 'G:/work/git/DiscGolfMasters_CourseStudio/maps/thunder-hollow.dgcourse (1).json';
 const OUT = process.argv[3] || 'G:/work/git/DiscGolfMasters_CourseStudio/_sandbox/thunder-unity/Assets/Data';
 const FT = 0.3048;
-const { waterPolygons, withWaterBeds, pointInPolygon, REACH_FT, LIFT_FT, SHORE_FT } = require('./waterBed.cjs');
+const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, REACH_FT, LIFT_FT, SHORE_FT } = require('./waterBed.cjs');
 
 const doc = JSON.parse(fs.readFileSync(DOC, 'utf8'));
 const grid = doc.gridSize; // 13 ft
@@ -85,11 +85,22 @@ const inWaterCanvas = (xf, yf) => waterBeds.some((b) => pointInPolygon({ x: xf, 
 const N = 257;
 const raw = new Float64Array(N * N);
 let hMin = Infinity, hMax = -Infinity;
+// The bed is designed ground, so it is written at the heightmap's own resolution rather than only at
+// the survey's 13 ft nodes: carving a handful of nodes leaves most of a narrow channel interpolated
+// back up to the survey, and the draped sheet then sits over ground that is not below the water's
+// level - the thin-strip report. Every texel inside an outline gets its shelf, floored.
+const bedEdges = waterBeds.map((b) => [...b.points, b.points[0]]);
 for (let j = 0; j < N; j++) {
   const yf = minY + (j / (N - 1)) * (maxY - minY);
   for (let i = 0; i < N; i++) {
     const xf = mirrorX(minX + (i / (N - 1)) * (maxX - minX));
-    const h = sampleFt(xf, yf);
+    let h = sampleFt(xf, yf);
+    for (let k = 0; k < waterBeds.length; k++) {
+      if (!pointInPolygon({ x: xf, y: yf }, waterBeds[k].points)) continue;
+      const d = distanceToPath({ x: xf, y: yf }, bedEdges[k]);
+      const floor = waterBeds[k].level(xf, yf) - bedDepthFt(d, true, waterBeds[k].flows);
+      if (h > floor) h = floor;
+    }
     raw[j * N + i] = h;
     if (h < hMin) hMin = h;
     if (h > hMax) hMax = h;

@@ -1649,6 +1649,24 @@ internal static partial class CourseScenePatcher
                     }
                 }
             }
+            if (preferred != null)
+                return preferred;
+
+            // A built-in course can hold its water in loaded assets rather than on a renderer in a
+            // loaded scene - Dellwood loads a MinokaSprings base without a pond standing in any scene.
+            // The materials already in memory are read-only here; the imported scene's own surface
+            // material is skipped so the game's authored state, not the builder's placeholder, is
+            // what gets copied.
+            foreach (var material in Resources.FindObjectsOfTypeAll<Material>())
+            {
+                if (material == null || IsImportedSceneMaterial(material))
+                    continue;
+                if (material.shader == null || !ImportedWaterMaterials.IsGameWaterShader(material.shader) || !material.shader.isSupported)
+                    continue;
+                if (material.HasProperty("_Deep_Water_Color"))
+                    return material;
+                preferred ??= material;
+            }
             return preferred;
         }
         catch (Exception ex)
@@ -1657,6 +1675,12 @@ internal static partial class CourseScenePatcher
             return null;
         }
     }
+
+    // True when a material is the imported bundle's own water surface: the builder's placeholder name,
+    // or one the loader has already rebound to the game water.
+    private static bool IsImportedSceneMaterial(Material material)
+        => material != null &&
+           (material.name.StartsWith("Water Surface Mat", StringComparison.Ordinal) || ImportedWaterMaterials.IsMigrated(material));
 
     private static Shader FindSupportedFallbackShader()
     {
