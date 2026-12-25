@@ -458,3 +458,45 @@ test("a narrow water area is widened to a channel, and a wide one is left as dra
     assert.ok(pushed.every((p) => !pointInPolygon(p, square)), "no vertex lands inside the outline it came from");
     assert.ok(pushed.every((p) => distanceToPath(p, squareEdge) >= 4.9), `each vertex sits about 5 ft outside (min ${Math.min(...pushed.map((p) => distanceToPath(p, squareEdge))).toFixed(2)} ft)`);
 });
+
+// A push is half the shortfall to the width floor. Dellwood's ponds on 2026-12-25 came to
+// 23.999999999999986 ft without ever reaching 24, so every push after that was a rounding sliver that
+// moved nothing and the widening loop never ended - the data stage hung. A push below a hundredth of a
+// foot is not worth taking, so widening stops there. The probe runs in a timed child so a loop that
+// fails to stop is a failure rather than a blocked run.
+test("widening stops when a push no longer moves the water outline", () => withTempDir((dir) => {
+    // A round pond drawn just under the floor: the first push would be a thousandth of a foot.
+    const n = 130;
+    const points = [];
+    for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        points.push({ x: 24.0007 * Math.cos(a), y: 24.0007 * Math.sin(a) });
+    }
+    const drawn = outlineWidthFt(points);
+    assert.ok(drawn < STREAM_MIN_WIDTH_FT, `the drawn outline is narrower than a channel (${drawn.toFixed(6)} ft)`);
+    assert.ok(STREAM_MIN_WIDTH_FT - drawn < 0.01, `the outline sits within a hundredth of a foot of the floor (${drawn.toFixed(6)} ft)`);
+
+    const doc = { version: 1, name: "Pond at the width floor", gridSize: 11, terrainHeights: {}, items: [{ type: "area", kind: "water", points }] };
+    const file = writeDoc(dir, doc, "floor-water.json");
+    const probe = path.join(dir, "probe.cjs");
+    fs.writeFileSync(probe, [
+        `const { waterPolygons, outlineWidthFt } = require(${JSON.stringify(path.join(repo, "Tools", "UnitySceneBuild", "waterBed.cjs"))});`,
+        `const doc = JSON.parse(require("node:fs").readFileSync(${JSON.stringify(file)}, "utf8"));`,
+        "const [poly] = waterPolygons(doc);",
+        "console.log(JSON.stringify({ width: outlineWidthFt(poly.points), widenedFt: poly.widenedFt, points: poly.points.length }));",
+    ].join("\n"));
+
+    const ran = spawnSync(process.execPath, [probe], { encoding: "utf8", timeout: 10000 });
+    assert.strictEqual(ran.signal, null, `the widening probe was killed (${ran.signal}); the widening loop did not stop`);
+    assert.strictEqual(ran.status, 0, `the widening probe failed: ${ran.stderr}`);
+    const result = JSON.parse(ran.stdout);
+    assert.strictEqual(result.widenedFt, 0, `an outline already within a hundredth of a foot of the floor is not pushed (${result.widenedFt} ft widened)`);
+    assert.ok(result.width >= STREAM_MIN_WIDTH_FT - 0.01, `the outline stays floor-wide (${result.width.toFixed(6)} ft)`);
+    assert.strictEqual(result.points, points.length, "widening moves the outline's own vertices, it does not add points");
+
+    // An outline well under the floor is still widened to it, so the guard is only for the sliver.
+    const thin = { version: 1, name: "Thin river", gridSize: 11, terrainHeights: {}, items: [{ type: "area", kind: "water", points: [{ x: 44, y: 44 }, { x: 44, y: 264 }, { x: 54, y: 264 }, { x: 54, y: 44 }] }] };
+    const [thinPoly] = waterPolygons(thin);
+    assert.ok(thinPoly.widenedFt > 0, "an outline well under the floor is still pushed outward");
+    assert.ok(outlineWidthFt(thinPoly.points) >= STREAM_MIN_WIDTH_FT - 1, `widened outline ${outlineWidthFt(thinPoly.points).toFixed(1)} ft, floor ${STREAM_MIN_WIDTH_FT} ft`);
+}));

@@ -132,12 +132,17 @@ const waterPolygons = (doc, minWidthFt = STREAM_MIN_WIDTH_FT) => {
     const kind = (item.kind || "").toLowerCase();
     if (item.type === "area" && kind === "water" && Array.isArray(item.points) && item.points.length >= 3) {
       // Offsetting outward also lengthens the outline, so the width measure moves less than the push
-      // suggests; take the push again until the outline reaches the floor.
+      // suggests; take the push again until the outline reaches the floor. The push shrinks as the
+      // width nears the floor, and an outline that converges on it by rounding - Dellwood's ponds on
+      // 2026-12-25 came to 23.999999999999986 ft - then pushes a sliver that moves nothing, so the
+      // loop never ended and the data stage hung. Stop once a push is under a hundredth of a foot,
+      // and cap the pushes as well as the widened distance.
       let points = item.points;
       let width = outlineWidthFt(points);
       let widenedFt = 0;
-      while (width > 0 && width < minWidthFt && widenedFt < minWidthFt / 2) {
+      for (let pushes = 0; width > 0 && width < minWidthFt && widenedFt < minWidthFt / 2 && pushes < 24; pushes++) {
         const push = (minWidthFt - width) / 2;
+        if (push < 0.01) break;
         points = offsetPolygonOutward(points, push);
         widenedFt += push;
         width = outlineWidthFt(points);

@@ -270,7 +270,10 @@ edge, so every cell was shoreline and the bed never got deeper than about 2 ft; 
 pushed outward (`offsetPolygonOutward`) until it is 24 ft across, which took Dellwood's middle from
 about 2.1 ft deep to about 3.6 ft and its wet cells from 8370/2690/12494 to 15471/6099/23422.
 Widening asks for water only where the ground lies below the level, so it cannot float water over a
-bank, and a map whose outline is already channel-wide is left exactly as drawn.
+bank, and a map whose outline is already channel-wide is left exactly as drawn. A long outline can
+converge on the floor by rounding rather than reaching it - Dellwood's ponds on 2026-12-25 came to
+23.999999999999986 ft - where the next push moves nothing; the widening stops at a push below a
+hundredth of a foot (and after 24 pushes), which is what kept the data stage from hanging there.
 
 Inside an outline the bed is also floored at 3 ft (`BED_FLOOR_FT`). The shelf measures distance from
 the drawn edge, but the ground the game walks on is a heightmap whose nodes sit about 13 ft apart, so
