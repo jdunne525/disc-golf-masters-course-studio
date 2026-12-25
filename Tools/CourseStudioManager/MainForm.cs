@@ -1557,6 +1557,9 @@ public sealed class MainForm : Form
         };
         buttons.Controls.Add(save);
         grid.Controls.Add(buttons, 0, rows.Length);
+        // Enter saves, the way a person expects from a folder panel; Escape is left alone so a stray
+        // key does not look like it saved.
+        dialog.AcceptButton = save;
         dialog.ShowDialog();
     }
 

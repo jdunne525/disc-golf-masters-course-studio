@@ -15,7 +15,38 @@ public sealed class ScriptResult
     /// <summary>It ran and nothing failed: exit 0, and no FAIL line in what it printed.</summary>
     public bool RanClean => Ran && ExitCode == 0 && !OutputLines.Any(line => line.Contains("FAIL"));
 
-    public string LastLine => OutputLines.Count > 0 ? OutputLines[OutputLines.Count - 1] : "";
+    /// <summary>
+    /// The reason the child gave, as one line. PowerShell writes a thrown error as a record: the
+    /// message first, then a blank line, then "At <file> char:", the snippet with its "+" and "~~~"
+    /// markers, CategoryInfo and FullyQualifiedErrorId - and it wraps long lines, so the plain last
+    /// line is usually a fragment of the noise rather than the reason the person needs. Walk back over
+    /// the trailing noise, then join the message lines that sit above it.
+    /// </summary>
+    public string LastLine
+    {
+        get
+        {
+            var stripped = OutputLines.Select(Text).ToList();
+            int index = stripped.Count - 1;
+            while (index >= 0 && IsNoise(stripped[index])) index--;
+            if (index < 0) return "";
+            int start = index;
+            while (start > 0 && !IsNoise(stripped[start - 1])) start--;
+            var parts = stripped.Skip(start).Take(index - start + 1).Select(text => text.Trim()).Where(text => text.Length > 0).ToList();
+            return string.Join(" ", parts);
+        }
+    }
+
+    static string Text(string line) => line.StartsWith("ERR ") ? line.Substring(4) : line;
+
+    static bool IsNoise(string text) =>
+        text.Trim().Length == 0
+        || text.StartsWith("At ")
+        || text.StartsWith("+")
+        || text.StartsWith("~")
+        || text.Contains("char:")
+        || text.Contains("CategoryInfo")
+        || text.Contains("FullyQualifiedErrorId");
 }
 
 /// <summary>

@@ -113,13 +113,29 @@ public sealed class LibraryState
 
         if (!string.IsNullOrEmpty(state.Settings.ContentFolder) && Path.IsPathRooted(state.Settings.ContentFolder))
         {
-            state.ContentRoot = Path.GetFullPath(state.Settings.ContentFolder);
-            state.ContentSource = "from settings.json";
+            var chosen = Path.GetFullPath(state.Settings.ContentFolder);
+            if (Directory.Exists(chosen))
+            {
+                state.ContentRoot = chosen;
+                state.ContentSource = "from settings.json";
+            }
+            else
+            {
+                // A typed library path that is not a folder is not used: an empty folder would read as
+                // "no courses installed", which is a lie about somebody's library.
+                state.ContentSource = "settings.json names a course library that is not a folder";
+            }
         }
         else if (!string.IsNullOrEmpty(state.PluginFolder))
         {
             state.ContentRoot = state.PluginFolder;
             state.ContentSource = "the plugin folder";
+        }
+
+        if (string.IsNullOrEmpty(state.ContentRoot) && !string.IsNullOrEmpty(state.PluginFolder))
+        {
+            state.ContentRoot = state.PluginFolder;
+            state.ContentSource = "the plugin folder, because the course library in settings.json is not a folder";
         }
 
         return state;

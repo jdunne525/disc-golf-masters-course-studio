@@ -229,7 +229,8 @@ public sealed class ImportRunner
         {
             Say("command: " + ScriptRunner.ShowCommandLine(path, arguments));
             var why = result.Ran ? $"exit {result.ExitCode}" : result.Detail;
-            throw new InvalidOperationException($"{label} failed ({why}): {result.LastLine}");
+            var reason = result.LastLine;
+            throw new InvalidOperationException(reason.Length > 0 ? $"{label} failed ({why}): {reason}" : $"{label} failed ({why})");
         }
     }
 
@@ -715,10 +716,14 @@ public sealed class ImportRunner
         }
         var bmp = Path.Combine(StagingRoot, "preview.bmp");
         var png = Path.Combine(State.CoursesFolder, entry.Id + "-card.png");
+        // The renderer writes its BMP into staging; a preview run on its own has staged nothing yet.
+        Directory.CreateDirectory(StagingRoot);
         var result = Scripts.Run(node, new[] { script, documentPath, bmp });
         if (!result.RanClean || !File.Exists(bmp))
         {
-            Say("The preview render failed; the card the converter generated stays.");
+            var why = result.Ran ? $"exit {result.ExitCode}" : result.Detail;
+            var reason = result.LastLine;
+            Say(reason.Length > 0 ? $"The preview did not render ({why}): {reason}; the card in the library stays as it was." : $"The preview did not render ({why}); the card in the library stays as it was.");
             return false;
         }
         var card = Path.Combine(State.CoursesFolder, entry.CourseJson.CourseCardImage);

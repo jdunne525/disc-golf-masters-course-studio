@@ -30,8 +30,10 @@ public static class SelfTest
             LedgerRoundTrip(root);
             PalletReader(root);
             CardConversion(root);
+            PreviewCardRules(root, appDirectory);
             DraftPlanShapes(root);
             UpdateRules(root);
+            SettingsRules(root);
             ScriptResolution(appDirectory);
         }
         finally
@@ -611,6 +613,50 @@ public static class SelfTest
         Check(refused, "a file that is not a BMP is refused rather than converted");
     }
 
+    /// <summary>
+    /// The preview the window offers for a document: the real renderer draws a BMP into staging, the
+    /// PNG lands beside the course, and the course JSON names it. Staging is the part a preview run on
+    /// its own has never created, so this covers the folder the renderer writes into.
+    /// </summary>
+    static void PreviewCardRules(string root, string appDirectory)
+    {
+        var library = Path.Combine(root, "preview-library");
+        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        File.WriteAllText(Path.Combine(library, "Courses", "preview-course.json"), """
+        {"schemaVersion":2,"id":"preview-course","name":"Preview Course","baseCourse":"CanonPark",
+         "defaultLayout":"layout-a","holes":[{"number":1,"par":3,"teePad":"Default","pin":"White"}]}
+        """);
+        var document = WriteDocument(root, "preview.dgcourse.json", 3, new[] { "blue" }, new[] { "a" });
+
+        var state = LibraryState.Detect(appDirectory);
+        state.ContentRoot = library;
+        state.PluginFolder = library;
+        // The script folder Detect found, the same one ScriptResolution checks: the repo's Tools, an
+        // ancestor of the built program. Pointing at the bin folder would name nothing.
+        var runner = new ImportRunner { State = state, Log = line => Console.WriteLine(line) };
+        var entry = CourseEntry.Read(Path.Combine(library, "Courses", "preview-course.json"), library);
+
+        if (string.IsNullOrEmpty(state.NodeExe))
+        {
+            Check(runner.WriteCardPreview(document.FilePath, entry) == false, "with no node the preview says it was not drawn");
+            return;
+        }
+
+        var drawn = runner.WriteCardPreview(document.FilePath, entry);
+        var png = Path.Combine(library, "Courses", "preview-course-card.png");
+        Check(drawn && File.Exists(png), "the document's preview is drawn and lands beside the course");
+        Check(File.Exists(Path.Combine(runner.StagingRoot, "preview.bmp")), "the renderer's BMP sits in this run's staging folder");
+        if (File.Exists(png))
+        {
+            var bytes = File.ReadAllBytes(png);
+            Check(bytes.Length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50, "the card is a PNG");
+            using var decoded = new System.Drawing.Bitmap(png);
+            Check(decoded.Width > 0 && decoded.Height > 0, "the card decodes as an image the window can show");
+            var courseJson = File.ReadAllText(Path.Combine(library, "Courses", "preview-course.json"));
+            Check(courseJson.Contains("preview-course-card.png"), "the course JSON names the preview card");
+        }
+    }
+
     static void DraftPlanShapes(string root)
     {
         var document = WriteDocument(root, "draft.dgcourse.json", 12, new[] { "white", "blue", "green" }, new[] { "a", "b" });
@@ -683,6 +729,46 @@ public static class SelfTest
         Check(back.Layouts.Count == 2, "a plan file with several layouts reads back with all of them");
         Check(back.DefaultLayout().LayoutId == "layout-a", "the layout the window shows is the file's default");
         Check(back.DefaultLayout().HoleAt(2).PinWord == whole.HoleAt(2).PinWord, "a layout's pins survive the round trip");
+    }
+
+    /// <summary>
+    /// The folder choices the Folders dialog writes. They are checked here rather than by driving the
+    /// dialog: the dialog's job is to write settings.json and hand the answers back to LibraryState.
+    /// </summary>
+    static void SettingsRules(string root)
+    {
+        var app = Path.Combine(root, "settings-app");
+        Directory.CreateDirectory(app);
+        var game = Path.Combine(root, "settings-game");
+        var plugin = Path.Combine(game, "BepInEx", "plugins", "CustomCourseLoader");
+        Directory.CreateDirectory(plugin);
+        File.WriteAllText(Path.Combine(plugin, "CustomCourseLoader.dll"), "a stand-in plugin dll");
+        File.WriteAllText(Path.Combine(root, LibraryState.LoaderRecordFileName), game);
+
+        var chosen = new ManagerSettings { PluginFolderOverride = plugin };
+        chosen.Save(app);
+        Check(ManagerSettings.Load(app).PluginFolderOverride == plugin, "settings.json keeps the chosen plugin folder");
+        var withChoice = LibraryState.Detect(app);
+        Check(withChoice.PluginFolder == plugin, "the chosen plugin folder is the folder the library answers");
+        Check(withChoice.PluginSource.Contains("settings.json"), "the header says the folder came from settings.json");
+        Check(withChoice.ContentRoot == plugin, "the course library follows the chosen plugin folder");
+
+        var cleared = ManagerSettings.Load(app);
+        cleared.PluginFolderOverride = "";
+        cleared.Save(app);
+        var fallback = LibraryState.Detect(app);
+        Check(fallback.PluginFolder == plugin, "a cleared choice falls back to the folder the loader record names");
+        Check(!fallback.PluginSource.Contains("settings.json"), "a cleared choice is not claimed as settings.json");
+
+        var bogus = ManagerSettings.Load(app);
+        bogus.PluginFolderOverride = Path.Combine(root, "no-such-folder");
+        bogus.ContentFolder = Path.Combine(root, "no-such-library");
+        bogus.Save(app);
+        var ignored = LibraryState.Detect(app);
+        Check(ignored.PluginFolder == plugin, "a typed path that is not a folder is ignored rather than used");
+        Check(!ignored.PluginSource.Contains("settings.json"), "an unusable typed path is not claimed as settings.json");
+        Check(ignored.ContentRoot == plugin, "a typed course library that is not a folder falls back to the plugin folder");
+        Check(ignored.ContentSource.Contains("not a folder"), "the header says the typed library is not a folder rather than showing an empty library");
     }
 
     static void ScriptResolution(string appDirectory)

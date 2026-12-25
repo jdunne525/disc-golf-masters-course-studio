@@ -16,7 +16,7 @@ if (!docPath || !outPath) {
 const ppf = Number(scaleArg || 0.3); // 0.3 px/ft -> ~600x538 for a 2002x1794 ft plan
 
 const doc = JSON.parse(fs.readFileSync(docPath, 'utf8'));
-const grid = doc.gridSize;
+const grid = Number(doc.gridSize || 20);
 const heights = doc.terrainHeights || {};
 let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
 for (const key of Object.keys(heights)) {
@@ -24,6 +24,28 @@ for (const key of Object.keys(heights)) {
   if (x < minX) minX = x; if (x > maxX) maxX = x;
   if (y < minY) minY = y; if (y > maxY) maxY = y;
 }
+
+// A document with no painted terrain still has holes to place. Take the bounds of the tees, baskets,
+// trees and painted areas, padded, so the preview draws the layout instead of dividing by Infinity.
+if (!Number.isFinite(minX)) {
+  const pad = 40;
+  const seen = (x, y) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (x < minX) minX = x - pad; if (x > maxX) maxX = x + pad;
+    if (y < minY) minY = y - pad; if (y > maxY) maxY = y + pad;
+  };
+  for (const item of doc.items || []) {
+    if (Number.isFinite(item.x)) seen(item.x, item.y);
+    for (const point of item.points || []) seen(point.x, point.y);
+  }
+  if (!Number.isFinite(minX)) {
+    console.error(`nothing to draw: ${docPath} has no terrain heights and no placed items`);
+    process.exit(2);
+  }
+}
+
+// With no terrain to shade, the ground is one flat colour rather than a NaN ramp.
+const flatTerrain = Object.keys(heights).length === 0;
 function heightAt(xf, yf) {
   const gx = Math.min(Math.max((xf - minX) / grid, 0), (maxX - minX) / grid);
   const gy = Math.min(Math.max((yf - minY) / grid, 0), (maxY - minY) / grid);
@@ -47,6 +69,7 @@ const toPx = (xf, yf) => [Math.round((xf - minX) * ppf), Math.round((yf - minY) 
 // Terrain shading: low = dark green, high = pale grey-green.
 let hMin = Infinity, hMax = -Infinity;
 for (const v of Object.values(heights)) { if (v < hMin) hMin = v; if (v > hMax) hMax = v; }
+if (flatTerrain) { hMin = 0; hMax = 0; }
 const range = Math.max(hMax - hMin, 1e-6);
 for (let py = 0; py < hPx; py++) {
   for (let pxx = 0; pxx < wPx; pxx++) {

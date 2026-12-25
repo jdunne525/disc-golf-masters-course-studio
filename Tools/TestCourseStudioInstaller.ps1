@@ -210,6 +210,35 @@ try {
         & $windowsPowerShell @setupArguments
         Assert-True ($LASTEXITCODE -eq 0) 'direct Windows PowerShell -File setup failed.'
         Assert-True ((Get-Hash (Join-Path $directGameRoot 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll')) -eq (Get-Hash $archivePackagedDll)) 'direct setup did not install the packaged plugin.'
+
+        # The desktop window ships in the package, and the loader registry names it as the panel to run,
+        # which is what the mod loader's manager button opens.
+        foreach ($guiFile in @('CourseStudioManager.exe', 'CourseStudioManager.dll', 'CourseStudioManager.runtimeconfig.json', 'CourseStudioManager.deps.json')) {
+            Assert-True (Test-Path -LiteralPath (Join-Path $extractedPackageRoot $guiFile) -PathType Leaf) "the archive does not carry $guiFile at its root."
+        }
+        $guiExe = Join-Path $extractedPackageRoot 'CourseStudioManager.exe'
+        # Only Setup-CourseStudio.ps1 names a control panel; Install-CourseStudio.ps1 puts the plugin
+        # and editor down and leaves the panel to the setup program.
+        $registryJson = Get-Content -LiteralPath (Join-Path $directGameRoot 'loader-mods.json') -Raw | ConvertFrom-Json
+        $modPanel = @( $registryJson.mods | Where-Object { $_.id -eq 'coursestudio' } )[0].controlPanel
+        Assert-True ($modPanel -eq $guiExe) "the registry names '$modPanel', not the Course Studio Manager."
+        $offerPanel = @( $registryJson.offers | Where-Object { $_.id -eq 'coursestudio' } )[0].controlPanel
+        Assert-True ($offerPanel -eq $guiExe) "the offer names '$offerPanel', not the Course Studio Manager."
+
+        # A package built without the window still installs, and its panel falls back to the editor.
+        $noGuiPackage = Join-Path $tempRoot 'PackageWithoutGui'
+        Expand-Archive -LiteralPath $archiveFullPath -DestinationPath $noGuiPackage
+        Remove-Item -LiteralPath (Join-Path $noGuiPackage 'CourseStudioManager.exe') -Force
+        $noGuiGameRoot = Join-Path $tempRoot 'NoGuiGame'
+        New-FakeGameRoot $noGuiGameRoot
+        [IO.File]::WriteAllText((Join-Path $noGuiGameRoot 'Disc Golf Masters.exe'), '')
+        $noGuiArguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $noGuiPackage 'Setup-CourseStudio.ps1'), '-GameRoot', $noGuiGameRoot, '-NoShortcut')
+        if ($extractedManifest.draft) { $noGuiArguments += '-AllowDraft' }
+        & $windowsPowerShell @noGuiArguments
+        Assert-True ($LASTEXITCODE -eq 0) 'setup of a package without the manager failed.'
+        $noGuiRegistry = Get-Content -LiteralPath (Join-Path $noGuiGameRoot 'loader-mods.json') -Raw | ConvertFrom-Json
+        $fallbackPanel = @( $noGuiRegistry.mods | Where-Object { $_.id -eq 'coursestudio' } )[0].controlPanel
+        Assert-True ($fallbackPanel -eq (Join-Path $noGuiPackage 'CourseStudioEditor.cmd')) "without the manager the panel should be the editor, not '$fallbackPanel'."
     }
 
     $result = 'fresh install, update preservation, and default DRAFT refusal'
