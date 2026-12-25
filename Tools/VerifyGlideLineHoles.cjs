@@ -3,7 +3,7 @@
 // heights bilinear-sampled the way Studio's terrainGrid does), so this checks the conversion rather
 // than trusting either side's stored numbers.
 //
-// Usage: node Tools/VerifyGlideLineHoles.cjs <courseDocument.json> <installedCourse.json> [trees.json] [--log <bepInExLog>] [--layout <id|name>]
+// Usage: node Tools/VerifyGlideLineHoles.cjs <courseDocument.json> <installedCourse.json> [trees.json] [--log <bepInExLog>] [--layout <id|name>] [--layout-file <file>]
 // With --log, the loader's own "Placed hole N ..." lines (the transforms the game's tee pad and
 // basket objects ended at in game) are compared against the document as well, so placement in the
 // running game is verified hole by hole, not just the stored package numbers.
@@ -12,7 +12,9 @@
 // Hole numbers fall back to document order when the document carries none (Dellwood), and trees
 // inside a clearTrees hole's fairway corridor are expected to be absent, as gen-unity-data drops
 // them. Heights are read over Studio's bed under the water (UnitySceneBuild/waterBed.cjs), the same
-// carve the data generator and the course JSON apply. Exit code 1 on any mismatch beyond tolerance.
+// carve the data generator and the course JSON apply. With --layout-file the hole plan says which
+// holes the course plays and which Studio hole each game hole comes from, so the played hole set and
+// its order are checked too. Exit code 1 on any mismatch beyond tolerance.
 const fs = require('fs');
 const path = require('path');
 const { waterPolygons, withWaterBeds } = require('./UnitySceneBuild/waterBed.cjs');
@@ -27,7 +29,12 @@ const logIdx = argv.indexOf('--log');
 const logPath = logIdx >= 0 ? argv[logIdx + 1] : null;
 const layoutIdx = argv.indexOf('--layout');
 const layoutArg = layoutIdx >= 0 ? argv[layoutIdx + 1] : null;
-const positional = argv.filter((a, i) => !a.startsWith('--') && !(logIdx >= 0 && i === logIdx + 1) && !(layoutIdx >= 0 && i === layoutIdx + 1));
+const layoutFileIdx = argv.indexOf('--layout-file');
+const layoutFilePath = layoutFileIdx >= 0 ? argv[layoutFileIdx + 1] : null;
+const positional = argv.filter((a, i) => !a.startsWith('--')
+    && !(logIdx >= 0 && i === logIdx + 1)
+    && !(layoutIdx >= 0 && i === layoutIdx + 1)
+    && !(layoutFileIdx >= 0 && i === layoutFileIdx + 1));
 const [docPath, coursePath, treesPath] = positional;
 if (!docPath || !coursePath) {
   console.error('usage: node Tools/VerifyGlideLineHoles.cjs <courseDocument.json> <installedCourse.json> [trees.json] [--log <bepInExLog>]');
@@ -117,24 +124,93 @@ const baseDocLayout = mergedLayouts ? docLayoutById(baseCourseEntry) : layout;
 if (mergedLayouts && !baseDocLayout) {
   console.error(`the course's default layout '${baseCourseEntry.id}' matches no document layout`); process.exit(2);
 }
-const teeOf = (holeId) => items.find((i) => i.type === 'tee' && i.holeId === holeId && i.level === baseDocLayout.tee);
-const basketOf = (holeId) => items.find((i) => i.type === 'basket' && i.holeId === holeId && i.position === baseDocLayout.pin);
+const teeOf = (holeId) => items.find((i) => i.type === 'tee' && i.holeId === holeId && String(i.level || '').toLowerCase() === String(baseDocLayout.tee || '').toLowerCase());
+const basketOf = (holeId) => items.find((i) => i.type === 'basket' && i.holeId === holeId && String(i.position || '').toLowerCase() === String(baseDocLayout.pin || '').toLowerCase());
+// A hole plan may name the tee and pin in either case; Studio writes levels lower case and pins upper.
+const teeFor = (holeId, level) => items.find((i) => i.type === 'tee' && i.holeId === holeId && (!level || !i.level || String(i.level).toLowerCase() === String(level).toLowerCase()));
+const basketFor = (holeId, pin) => items.find((i) => i.type === 'basket' && i.holeId === holeId && (!pin || !i.position || String(i.position).toLowerCase() === String(pin).toLowerCase()));
 
-// A layout course covers only the holes this layout actually places pads and pins for (Dellwood's
-// Blue layout carries one pad); those unpaired holes are reported, not failures.
+// The hole plan (Tools/CourseLayouts.cjs schemaVersion 2): which Studio hole each game hole plays,
+// with the tee, pin and par it plays. A version 1 file names no Studio hole, so the document's own
+// order stays the course.
+const holesByNumber = new Map(holes.map((h) => [h.number, h]));
+const holePlan = layoutFilePath ? JSON.parse(fs.readFileSync(layoutFilePath, 'utf8')) : null;
+const planSchema = holePlan ? (Number(holePlan.schemaVersion) || 1) : 1;
+const planEntries = holePlan ? (holePlan.layouts || []).map((entry) => ({
+  id: entry.id,
+  name: entry.name || entry.id,
+  tee: entry.tee || '',
+  pin: entry.pin || '',
+  holeCount: Number.isInteger(entry.holeCount) ? entry.holeCount : null,
+  rows: Object.entries(entry.holes || {}).map(([key, sel]) => ({
+    pos: Number(key),
+    source: Number.isFinite(sel.source) ? Math.round(sel.source) : Number(key),
+    tee: sel.tee || '',
+    pin: sel.pin || '',
+    par: Number.isFinite(sel.par) ? Math.round(sel.par) : null,
+  })).filter((row) => Number.isInteger(row.pos) && row.pos >= 1),
+})) : [];
+function planEntryFor(docLayout, options = {}) {
+  if (!holePlan) return null;
+  if (!docLayout) return planEntries.find((e) => e.id === holePlan.defaultLayout) || planEntries[0] || null;
+  const own = planEntries.find((e) => e.id === docLayout.id)
+    || planEntries.find((e) => e.name === docLayout.name)
+    || planEntries.find((e) => slugOf(e.id || e.name) === slugOf(docLayout.name || docLayout.id));
+  // A plan that covers only the course's default layout says nothing about the other layouts: their
+  // overrides are checked against the document, not against the default layout's rows.
+  if (own) return own;
+  return options.allowDefault ? (planEntries.find((e) => e.id === holePlan.defaultLayout) || planEntries[0] || null) : null;
+}
+
+// The holes the course plays, in game order. With a version 2 plan that is the plan's rows - which
+// may be fewer holes than the document carries, and may name any Studio hole for each - otherwise it
+// is the document's holes the base layout pairs, exactly as before.
+const basePlanEntry = planEntryFor(baseDocLayout, { allowDefault: true });
+const mapped = planSchema >= 2 && basePlanEntry && Number.isInteger(basePlanEntry.holeCount);
+const played = [];
+const planProblems = [];
+if (mapped) {
+  for (let pos = 1; pos <= basePlanEntry.holeCount; pos++) {
+    const row = basePlanEntry.rows.find((r) => r.pos === pos) || { pos, source: pos, tee: '', pin: '', par: null };
+    const hole = holesByNumber.get(row.source);
+    if (!hole) { planProblems.push(`hole plan: game hole ${pos} names Studio hole ${row.source}, which the document does not carry`); continue; }
+    played.push({
+      pos,
+      hole,
+      tee: row.tee || basePlanEntry.tee || baseDocLayout.tee,
+      pin: row.pin || basePlanEntry.pin || baseDocLayout.pin,
+      par: row.par,
+      named: Boolean(row.tee || row.pin),
+    });
+  }
+}
+else {
+  holes.filter((h) => teeOf(h.id) && basketOf(h.id)).forEach((hole, index) => {
+    played.push({ pos: index + 1, hole, tee: baseDocLayout.tee, pin: baseDocLayout.pin, par: null, named: false });
+  });
+}
+// Holes the document carries that this course does not play, reported rather than failed: a trimmed
+// round is a choice, not an error.
+const unplayedHoles = holes.length - played.length;
 const pairedHoles = holes.filter((h) => teeOf(h.id) && basketOf(h.id));
 const unpairedHoles = holes.length - pairedHoles.length;
 
 const installed = course.holes || [];
 let failures = 0;
 const note = (msg) => { console.log(`FAIL ${msg}`); failures++; };
+for (const problem of planProblems) note(problem);
 
 console.log(`document: ${doc.name} layout=${baseDocLayout.id} tee=${baseDocLayout.tee} pin=${baseDocLayout.pin} holes=${pairedHoles.length}${unpairedHoles ? ` of ${holes.length} (${unpairedHoles} without a ${baseDocLayout.tee}/${baseDocLayout.pin} pair)` : ''}${holesNumberedNote(docHoles)}`);
+if (holePlan) {
+  console.log(`hole plan: ${path.basename(layoutFilePath)} v${planSchema}`
+    + (mapped ? ` plays ${played.length} hole(s) (${basePlanEntry.name || basePlanEntry.id})${unplayedHoles ? `, ${unplayedHoles} document hole(s) unplayed` : ''}`
+        : `: no hole mapping in this version - the document's order is the course`));
+}
 function holesNumberedNote(list) { return list.every((h) => Number.isFinite(h.number)) ? '' : ' (holes numbered by document order)'; }
 console.log(`package:  ${course.name || coursePath} holes=${installed.length} id=${course.id || '?'}`);
 
-if (installed.length !== pairedHoles.length)
-  note(`hole count: document ${pairedHoles.length} paired, package ${installed.length}`);
+if (installed.length !== played.length)
+  note(`hole count: ${mapped ? `the hole plan plays ${played.length}` : `the document pairs ${played.length}`}, package ${installed.length}`);
 
 // World bounds vs the plan canvas, in metres.
 if (course.mapWorldBounds) {
@@ -145,13 +221,15 @@ if (course.mapWorldBounds) {
   else console.log(`bounds ok: ${w.toFixed(2)} x ${l.toFixed(2)} m`);
 }
 
-pairedHoles.forEach((hole, index) => {
-  const got = installed[index];
-  if (!got) { note(`hole ${hole.number}: missing from package`); return; }
-  const tee = teeOf(hole.id);
-  const basket = basketOf(hole.id);
-  if (!tee) { note(`hole ${hole.number}: no ${baseDocLayout.tee} tee item for ${hole.id}`); return; }
-  if (!basket) { note(`hole ${hole.number}: no ${baseDocLayout.pin} basket item for ${hole.id}`); return; }
+played.forEach((entry) => {
+  const hole = entry.hole;
+  const got = installed[entry.pos - 1];
+  if (!got) { note(`hole ${entry.pos} (Studio hole ${hole.number}): missing from package`); return; }
+  const tee = teeFor(hole.id, entry.tee);
+  const basket = basketFor(hole.id, entry.pin);
+  if (!tee) { note(`hole ${entry.pos} (Studio hole ${hole.number}): no ${entry.tee} tee item for ${hole.id}`); return; }
+  if (!basket) { note(`hole ${entry.pos} (Studio hole ${hole.number}): no ${entry.pin} basket item for ${hole.id}`); return; }
+  if (entry.par !== null && got.par !== entry.par) note(`hole ${entry.pos}: par ${got.par}, the hole plan says ${entry.par}`);
 
   const expTee = { x: tee.x * FT, z: tee.y * FT, y: heightAt(tee.x, tee.y) * FT };
   const expBasket = { x: basket.x * FT, z: basket.y * FT, y: heightAt(basket.x, basket.y) * FT };
@@ -172,8 +250,8 @@ pairedHoles.forEach((hole, index) => {
   if (hTee > HEIGHT_TOL_M) bad.push(`tee height off ${hTee.toFixed(3)} m (doc ${expTee.y.toFixed(2)}, pkg ${gotTee.y.toFixed(2)})`);
   if (hBasket > HEIGHT_TOL_M) bad.push(`basket height off ${hBasket.toFixed(3)} m (doc ${expBasket.y.toFixed(2)}, pkg ${gotBasket.y.toFixed(2)})`);
   if (dDist > DIST_TOL_M) bad.push(`length off ${dDist.toFixed(3)} m (doc ${docDist.toFixed(2)}, pkg ${gotDist.toFixed(2)})`);
-  if (bad.length) note(`hole ${hole.number} (${hole.id}): ${bad.join('; ')}`);
-  else console.log(`hole ${String(hole.number).padStart(2)} ok: tee (${expTee.x.toFixed(2)}, ${expTee.z.toFixed(2)}, h ${expTee.y.toFixed(2)}) basket (${expBasket.x.toFixed(2)}, ${expBasket.z.toFixed(2)}, h ${expBasket.y.toFixed(2)}) length ${docDist.toFixed(1)} m par ${got.par ?? '?'}`);
+  if (bad.length) note(`hole ${entry.pos}${entry.pos !== hole.number ? ` (Studio hole ${hole.number})` : ''} (${hole.id}): ${bad.join('; ')}`);
+  else console.log(`hole ${String(entry.pos).padStart(2)}${entry.pos !== hole.number ? ` from Studio hole ${String(hole.number).padStart(2)}` : ''} ok: tee (${expTee.x.toFixed(2)}, ${expTee.z.toFixed(2)}, h ${expTee.y.toFixed(2)}) basket (${expBasket.x.toFixed(2)}, ${expBasket.z.toFixed(2)}, h ${expBasket.y.toFixed(2)}) length ${docDist.toFixed(1)} m par ${got.par ?? '?'}`);
 });
 
 // Merged-course variants: every layout entry the course declares (--layout's pick only, when
@@ -186,23 +264,33 @@ if (mergedLayouts) {
     const docLayout = docLayoutById(entry);
     if (!docLayout) { note(`layout '${entry.id}' matches no document layout`); continue; }
     if (wantLayout && docLayout !== wantLayout) continue;
-    const teeItems = items.filter((i) => i.type === 'tee' && (!docLayout.tee || !i.level || i.level === docLayout.tee));
-    const basketItems = items.filter((i) => i.type === 'basket' && (!docLayout.pin || !i.position || i.position === docLayout.pin));
     const overrides = new Map();
     for (const o of entry.holes || []) {
       if (overrides.has(o.hole)) { note(`layout ${entry.id}: overrides hole ${o.hole} twice`); continue; }
       overrides.set(o.hole, o);
     }
+    // A hole plan may give this layout its own Studio hole, tee, pin and par per game hole; without
+    // one the layout's uniform tee is checked on every hole the course plays.
+    const variantPlanEntry = planEntryFor(docLayout, { allowDefault: false });
+    const variantRows = planSchema >= 2 && variantPlanEntry && Number.isInteger(variantPlanEntry.holeCount) ? variantPlanEntry.rows : null;
+    if (variantRows && variantPlanEntry.holeCount !== played.length)
+      note(`layout ${entry.id}: the hole plan plays ${variantPlanEntry.holeCount} holes, the course has ${played.length}`);
     let checked = 0;
-    pairedHoles.forEach((hole, index) => {
-      const override = overrides.get(index + 1);
-      const tee = teeItems.find((i) => i.holeId === hole.id);
-      const basket = basketItems.find((i) => i.holeId === hole.id);
+    played.forEach((frame) => {
+      const row = variantRows ? variantRows.find((r) => r.pos === frame.pos) : null;
+      const teeLevel = (row && row.tee) || (variantPlanEntry && variantPlanEntry.tee) || docLayout.tee;
+      const pinPos = (row && row.pin) || (variantPlanEntry && variantPlanEntry.pin) || docLayout.pin;
+      const override = overrides.get(frame.pos);
+      const hole = frame.hole;
+      const where = `hole ${frame.pos}${frame.pos !== hole.number ? ` (Studio hole ${hole.number})` : ''}`;
+      const tee = teeFor(hole.id, teeLevel);
+      const basket = basketFor(hole.id, pinPos);
       if (!tee || !basket) {
-        if (override) note(`layout ${entry.id} hole ${hole.number}: overrides a hole the document has no ${docLayout.tee}/${docLayout.pin} pair for; it must keep the base tee`);
+        if (row && (row.tee || row.pin)) note(`layout ${entry.id} ${where}: the document has no ${teeLevel}/${pinPos} tee and basket for it`);
+        else if (override) note(`layout ${entry.id} ${where}: overrides a hole the document has no ${teeLevel}/${pinPos} pair for; it must keep the base tee`);
         return;
       }
-      if (!override) { note(`layout ${entry.id} hole ${hole.number}: the document has a ${docLayout.tee} tee but the layout does not override it`); return; }
+      if (!override) { note(`layout ${entry.id} ${where}: the document has a ${teeLevel} tee but the layout does not override it`); return; }
       const bad = [];
       const gotTee = override.mapTeePosition;
       if (!gotTee) bad.push('override has no mapTeePosition');
@@ -212,7 +300,7 @@ if (mergedLayouts) {
       }
       // The generator only overrides the basket when the pin moves, so a missing mapBasketPosition
       // must mean the document's basket sits on the base hole's basket.
-      const baseBasket = installed[index] && installed[index].mapBasketPosition;
+      const baseBasket = installed[frame.pos - 1] && installed[frame.pos - 1].mapBasketPosition;
       const gotBasket = override.mapBasketPosition || baseBasket;
       if (!gotBasket) bad.push('override has no mapBasketPosition and the base hole has none');
       else {
@@ -226,12 +314,13 @@ if (mergedLayouts) {
         if (Math.abs(override.lengthMeters - Math.min(Math.max(Math.round(playingM), 1), 2000)) > 1)
           bad.push(`lengthMeters ${override.lengthMeters} vs document ${Math.round(playingM)}`);
       }
-      if (bad.length) note(`layout ${entry.id} hole ${hole.number}: ${bad.join('; ')}`);
+      if (row && row.par !== null && override.par !== row.par) bad.push(`par ${override.par} vs the hole plan's ${row.par}`);
+      if (bad.length) note(`layout ${entry.id} ${where}: ${bad.join('; ')}`);
       else checked++;
     });
     for (const holeNumber of overrides.keys())
-      if (holeNumber < 1 || holeNumber > pairedHoles.length)
-        note(`layout ${entry.id}: override for hole ${holeNumber} outside the course's ${pairedHoles.length} holes`);
+      if (holeNumber < 1 || holeNumber > played.length)
+        note(`layout ${entry.id}: override for hole ${holeNumber} outside the course's ${played.length} holes`);
     console.log(`layout ${entry.id} (${docLayout.name || docLayout.id}, tee ${docLayout.tee}, pin ${docLayout.pin}): ${checked} override hole(s) match the document`);
   }
 }
@@ -246,11 +335,14 @@ if (treesPath) {
     t = Math.min(Math.max(t, 0), 1);
     return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
   };
-  const inClearedCorridor = (item) => holes.some((hole) => {
+  // The corridor follows the hole the course plays, at the tee and pin the plan picked: an unplayed
+  // hole clears nothing, because the world does not carry it.
+  const inClearedCorridor = (item) => played.some((entry) => {
+    const hole = entry.hole;
     if (!hole.clearTrees || hole.fairway === false) return false;
     const width = Number(hole.fairwayWidth);
     if (!Number.isFinite(width) || width <= 0) return false;
-    const t = teeOf(hole.id), b = basketOf(hole.id);
+    const t = teeFor(hole.id, entry.tee), b = basketFor(hole.id, entry.pin);
     if (!t || !b) return false;
     const line = [t, ...(Array.isArray(hole.doglegs) ? hole.doglegs : []), b];
     for (let i = 0; i + 1 < line.length; i++) {
@@ -415,10 +507,12 @@ if (logPath) {
   let m;
   while ((m = re.exec(text))) placed.set(Number(m[1]), { tee: [ +m[3], +m[4], +m[5] ], basket: [ +m[6], +m[7], +m[8] ], length: +m[9] });
   console.log(`in-game placement log: ${placed.size} hole(s) from ${logPath}`);
-  holes.forEach((hole) => {
-    const got = placed.get(hole.number);
-    if (!got) { note(`hole ${hole.number}: no in-game placement line in the log`); return; }
-    const tee = teeOf(hole.id), basket = basketOf(hole.id);
+  // The loader's lines name the hole the game plays, so they are matched against the hole plan's
+  // positions: a remapped course reports the Studio hole behind each game hole.
+  played.forEach((entry) => {
+    const got = placed.get(entry.pos);
+    if (!got) { note(`hole ${entry.pos}: no in-game placement line in the log`); return; }
+    const tee = teeFor(entry.hole.id, entry.tee), basket = basketFor(entry.hole.id, entry.pin);
     if (!tee || !basket) return;
     const expTee = { x: tee.x * FT, z: tee.y * FT, y: heightAt(tee.x, tee.y) * FT };
     const expBasket = { x: basket.x * FT, z: basket.y * FT, y: heightAt(basket.x, basket.y) * FT };
@@ -431,8 +525,8 @@ if (logPath) {
     if (dBasket > POS_TOL_M) bad.push(`basket plan offset ${dBasket.toFixed(3)} m`);
     if (hTee > HEIGHT_TOL_M) bad.push(`tee height off ${hTee.toFixed(3)} m`);
     if (hBasket > HEIGHT_TOL_M) bad.push(`basket height off ${hBasket.toFixed(3)} m`);
-    if (bad.length) note(`hole ${hole.number} in game: ${bad.join('; ')}`);
-    else console.log(`hole ${String(hole.number).padStart(2)} in game ok: tee (${got.tee.map((v) => v.toFixed(2)).join(', ')}) basket (${got.basket.map((v) => v.toFixed(2)).join(', ')})`);
+    if (bad.length) note(`hole ${entry.pos}${entry.pos !== entry.hole.number ? ` (Studio hole ${entry.hole.number})` : ''} in game: ${bad.join('; ')}`);
+    else console.log(`hole ${String(entry.pos).padStart(2)}${entry.pos !== entry.hole.number ? ` from Studio hole ${String(entry.hole.number).padStart(2)}` : ''} in game ok: tee (${got.tee.map((v) => v.toFixed(2)).join(', ')}) basket (${got.basket.map((v) => v.toFixed(2)).join(', ')})`);
   });
 }
 

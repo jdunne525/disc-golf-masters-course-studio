@@ -1,0 +1,1666 @@
+namespace DgmCourseStudioManager;
+
+/// <summary>
+/// The window. Two tabs - Courses and Import - over a log that streams whatever a script says, with a
+/// Cancel that kills the child process. Everything the buttons do goes through ImportRunner, which
+/// runs the Tools scripts; nothing here converts, validates or installs by itself.
+/// </summary>
+public sealed class MainForm : Form
+{
+    readonly string _appDirectory;
+    readonly ImportRunner _runner = new();
+    LibraryState _state = new();
+
+    Label _coursesLine = null!;
+    Label _pluginLine = null!;
+    Label _gameLine = null!;
+    Label _unityLine = null!;
+    Label _nodeLine = null!;
+    Label _studioLine = null!;
+    Label _catalogLine = null!;
+    ComboBox _units = null!;
+    Button _refresh = null!;
+    Button _openEditor = null!;
+    Button _folders = null!;
+
+    TabControl _tabs = null!;
+    Label _coursesSummary = null!;
+    TextBox _findCourse = null!;
+    ComboBox _showCourses = null!;
+    FlowLayoutPanel _courseRows = null!;
+
+    RadioButton _radioStudio = null!;
+    RadioButton _radioPallet = null!;
+    Panel _studioPanel = null!;
+    Panel _palletPanel = null!;
+
+    TextBox _documentPath = null!;
+    Label _probeLine = null!;
+    TextBox _courseId = null!;
+    TextBox _courseName = null!;
+    ComboBox _baseCourse = null!;
+    Label _baseHint = null!;
+    RadioButton _playBuild = null!;
+    RadioButton _playOnBase = null!;
+    Panel _needPanel = null!;
+    LinkLabel _needUnity = null!;
+    LinkLabel _needStudio = null!;
+    TextBox _permission = null!;
+    ComboBox _layoutPick = null!;
+    ComboBox _holeCountPick = null!;
+    DataGridView _holeTable = null!;
+    Label _tableSummary = null!;
+    PictureBox _preview = null!;
+    Button _installButton = null!;
+    /// <summary>Layouts the person added in the window; the document's own layouts sit above these.</summary>
+    readonly List<string> _addedLayouts = new();
+
+    DataGridView _palletCatalog = null!;
+    ComboBox _scenePick = null!;
+    TextBox _palletPage = null!;
+    TextBox _palletId = null!;
+    TextBox _palletName = null!;
+    ComboBox _palletBase = null!;
+    NumericUpDown _palletHoles = null!;
+    Label _palletLine = null!;
+    TextBox _palletPath = null!;
+
+    TextBox _log = null!;
+    Button _cancel = null!;
+
+    StudioDocument? _document;
+    ConversionDraft _draft = new();
+    PalletSource? _palletSource;
+    bool _busy;
+
+    /// <summary>One line per choice, on every dropdown and button, so a choice says what it does.</summary>
+    readonly ToolTip _tips = new ToolTip { AutoPopDelay = 9000, InitialDelay = 250, ReshowDelay = 120 };
+
+    /// <summary>The Studio checkout's own version, recorded with a course built from it.</summary>
+    LinkLabel _needNode = null!;
+    Label _needHarness = null!;
+    Button _sampleButton = null!;
+
+    /// <summary>
+    /// The game courses a port may sit its runtime layout over. The list is read from the catalog the
+    /// game wrote (LibraryState.ReadBaseCatalog), never typed out here: a course the catalog does not
+    /// name cannot be chosen.
+    /// </summary>
+    List<BaseCourse> _catalogCourses = new();
+
+    public MainForm(string appDirectory)
+    {
+        _appDirectory = appDirectory;
+        Text = "Course Studio Manager";
+        ClientSize = new Size(1040, 760);
+        MinimumSize = new Size(900, 620);
+        StartPosition = FormStartPosition.CenterScreen;
+
+        _state = LibraryState.Detect(_appDirectory);
+        _runner.State = _state;
+        _runner.Log = WriteLine;
+        _runner.Scripts.Log = WriteLine;
+
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 128));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 200));
+        Controls.Add(root);
+        root.Controls.Add(BuildHeader(), 0, 0);
+        root.Controls.Add(BuildTabs(), 0, 1);
+        root.Controls.Add(BuildLog(), 0, 2);
+
+        // Enter runs the page's one primary button; a file dropped anywhere in the window is read the
+        // same way choosing it is.
+        KeyPreview = true;
+        AllowDrop = true;
+        KeyDown += (_, eventArgs) =>
+        {
+            if (eventArgs.KeyCode != Keys.Enter) return;
+            eventArgs.Handled = true;
+            if (_radioStudio.Checked) InstallChosen();
+            else if (_radioPallet.Checked) ImportPallet();
+        };
+        DragEnter += OnDragEnter;
+        DragDrop += OnDragDrop;
+        _studioPanel.AllowDrop = true;
+        _studioPanel.DragEnter += OnDragEnter;
+        _studioPanel.DragDrop += OnDragDrop;
+        ApplyTooltips();
+
+        // The right edge is placed when the window first has a real width, not in the constructor, and
+        // again on every resize.
+        Load += (_, _) => PlaceRightEdge();
+        SizeChanged += (_, _) => PlaceRightEdge();
+
+        RefreshState();
+    }
+
+    readonly List<(Control Control, int Offset)> _rightEdge = new();
+    readonly List<(Control Control, int Reserve)> _stretch = new();
+    readonly List<(Control Control, int Reserve)> _wrap = new();
+    readonly List<(Control Control, int ReserveWidth, int ReserveHeight)> _fit = new();
+
+    /// <summary>
+    /// A control that belongs at its container's right edge. Its distance from that edge is what is
+    /// recorded; the x is set later, when the container has its actual width. Two things were measured
+    /// here with UI Automation rather than assumed: a control whose x is computed in the constructor is
+    /// placed against a width the window never ends up having, and a control anchored without Left or
+    /// Right is moved by half the container's width change - which pushed the Import page's Choose and
+    /// Clear buttons past the window's own right edge. Everything else in these pages is anchored
+    /// Top|Left and this helper does the right-edge work.
+    /// </summary>
+    void RightEdge(Control control, int offsetFromRight) => _rightEdge.Add((control, offsetFromRight));
+
+    /// <summary>A box that stretches across the window, keeping this much room for what sits beside it.</summary>
+    void Stretch(Control control, int reserve) => _stretch.Add((control, reserve));
+
+    /// <summary>A wrapped label's wrap width, so a long sentence does not run past the window.</summary>
+    void Wrap(Control control, int reserve) => _wrap.Add((control, reserve));
+
+    /// <summary>A grid that fills the page between its top position and this much room left at the bottom.</summary>
+    void FitTable(Control control, int reserveWidth, int reserveHeight) => _fit.Add((control, reserveWidth, reserveHeight));
+
+    void PlaceRightEdge()
+    {
+        foreach (var (control, offset) in _rightEdge)
+            control.Location = new Point(Math.Max(0, (control.Parent?.ClientSize.Width ?? ClientSize.Width) - offset), control.Location.Y);
+        foreach (var (control, reserve) in _stretch)
+            control.Size = new Size(Math.Max(120, (control.Parent?.ClientSize.Width ?? ClientSize.Width) - reserve), control.Height);
+        foreach (var (control, reserve) in _wrap)
+            control.MaximumSize = new Size(Math.Max(200, (control.Parent?.ClientSize.Width ?? ClientSize.Width) - reserve), 0);
+        foreach (var (control, reserveWidth, reserveHeight) in _fit)
+            control.Size = new Size(Math.Max(300, (control.Parent?.ClientSize.Width ?? ClientSize.Width) - reserveWidth),
+                Math.Max(120, (control.Parent?.ClientSize.Height ?? 760) - reserveHeight));
+    }
+
+
+    Panel BuildHeader()
+    {
+        // Docked rows and a fixed-width button column, so nothing in the header depends on the window's
+        // width and the folder lines never sit on top of the tool line.
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Padding = new Padding(12, 8, 12, 8) };
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 500f));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+
+        var title = new Label { Text = "Course Studio Manager", AutoSize = true, Font = new Font(Font.FontFamily, 12, FontStyle.Bold), Dock = DockStyle.Left };
+        panel.Controls.Add(title, 0, 0);
+
+        var tools = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
+        _refresh = new Button { Text = "Refresh", Size = new Size(90, 26) };
+        _refresh.Click += (_, _) => RefreshState();
+        tools.Controls.Add(_refresh);
+        _openEditor = new Button { Text = "Open Course Studio (web)", Size = new Size(180, 26) };
+        _openEditor.Click += (_, _) => _runner.OpenWebEditor();
+        tools.Controls.Add(_openEditor);
+        _folders = new Button { Text = "Folders\u2026", Size = new Size(110, 26) };
+        _folders.Click += (_, _) => ChooseFolders();
+        tools.Controls.Add(_folders);
+        _units = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 90 };
+        _units.Items.AddRange(new object[] { "feet", "meters" });
+        _units.SelectedItem = _state.Settings.Units;
+        _units.SelectedIndexChanged += (_, _) =>
+        {
+            _state.Settings.Units = _units.SelectedItem?.ToString() ?? "feet";
+            _state.Settings.Save(_appDirectory);
+            RefreshCourses();
+        };
+        tools.Controls.Add(_units);
+        panel.Controls.Add(tools, 1, 0);
+
+        var lines = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, AutoSize = true };
+        lines.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90f));
+        lines.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        lines.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        lines.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        lines.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _coursesLine = new Label { AutoSize = true };
+        _pluginLine = new Label { AutoSize = true };
+        _gameLine = new Label { AutoSize = true };
+        _unityLine = new Label { AutoSize = true, Margin = new Padding(0, 0, 12, 0) };
+        _nodeLine = new Label { AutoSize = true, Margin = new Padding(0, 0, 12, 0) };
+        _studioLine = new Label { AutoSize = true, Margin = new Padding(0, 0, 12, 0) };
+        _catalogLine = new Label { AutoSize = true, Margin = new Padding(0, 0, 12, 0) };
+        lines.Controls.Add(new Label { Text = "Courses:", AutoSize = true }, 0, 0);
+        lines.Controls.Add(_coursesLine, 1, 0);
+        lines.Controls.Add(new Label { Text = "Plugin:", AutoSize = true }, 0, 1);
+        lines.Controls.Add(_pluginLine, 1, 1);
+        lines.Controls.Add(new Label { Text = "Game:", AutoSize = true }, 0, 2);
+        lines.Controls.Add(_gameLine, 1, 2);
+        panel.Controls.Add(lines, 0, 1);
+        panel.SetColumnSpan(lines, 2);
+
+        var extras = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, AutoSize = true };
+        extras.Controls.Add(_unityLine);
+        extras.Controls.Add(_nodeLine);
+        extras.Controls.Add(_studioLine);
+        extras.Controls.Add(_catalogLine);
+        panel.Controls.Add(extras, 0, 2);
+        panel.SetColumnSpan(extras, 2);
+        return panel;
+    }
+
+    TabControl BuildTabs()
+    {
+        _tabs = new TabControl { Dock = DockStyle.Fill };
+        var courses = new TabPage("Courses");
+        var import = new TabPage("Import");
+        _tabs.TabPages.Add(courses);
+        _tabs.TabPages.Add(import);
+
+        var coursesPanel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+        coursesPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 70));
+        coursesPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var coursesTop = new Panel { Dock = DockStyle.Fill };
+        _coursesSummary = new Label { AutoSize = true, Location = new Point(8, 6) };
+        coursesTop.Controls.Add(_coursesSummary);
+        var install = new Button { Text = "Install map file…", Size = new Size(150, 26), Location = new Point(8, 32) };
+        install.Click += (_, _) => InstallMapFile();
+        coursesTop.Controls.Add(install);
+        _findCourse = new TextBox { Location = new Point(166, 33), Width = 200 };
+        _findCourse.TextChanged += (_, _) => RefreshCourses();
+        coursesTop.Controls.Add(_findCourse);
+        _showCourses = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140, Location = new Point(374, 33) };
+        _showCourses.Items.AddRange(new object[] { "All courses", "Needs setup", "Missing data" });
+        _showCourses.SelectedIndexChanged += (_, _) => RefreshCourses();
+        coursesTop.Controls.Add(_showCourses);
+        coursesPanel.Controls.Add(coursesTop, 0, 0);
+
+        _courseRows = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Padding = new Padding(8) };
+        coursesPanel.Controls.Add(_courseRows, 0, 1);
+        courses.Controls.Add(coursesPanel);
+
+        var importPanel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+        importPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        importPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var radios = new Panel { Dock = DockStyle.Fill };
+        _radioStudio = new RadioButton { Text = "GlideLine course file (.dgcourse.json)", AutoSize = true, Location = new Point(8, 8), Checked = true };
+        _radioStudio.CheckedChanged += (_, _) => ShowImportPage();
+        _radioPallet = new RadioButton { Text = "BONELAB pallet", AutoSize = true, Location = new Point(280, 8) };
+        _radioPallet.CheckedChanged += (_, _) => ShowImportPage();
+        radios.Controls.Add(_radioStudio);
+        radios.Controls.Add(_radioPallet);
+        importPanel.Controls.Add(radios, 0, 0);
+        _studioPanel = BuildStudioPage();
+        _palletPanel = BuildPalletPage();
+        _palletPanel.Visible = false;
+        importPanel.Controls.Add(_studioPanel, 0, 1);
+        importPanel.Controls.Add(_palletPanel, 0, 1);
+        import.Controls.Add(importPanel);
+        return _tabs;
+    }
+
+    Panel BuildStudioPage()
+    {
+        var panel = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(8) };
+
+        panel.Controls.Add(new Label { Text = "1 · File", AutoSize = true, Location = new Point(4, 6) });
+        _documentPath = new TextBox { Location = new Point(120, 5), Width = 520, Anchor = AnchorStyles.Top | AnchorStyles.Left };
+        Stretch(_documentPath, 330);
+        panel.Controls.Add(_documentPath);
+        var choose = new Button { Text = "Choose…", Size = new Size(90, 26), Anchor = AnchorStyles.Top | AnchorStyles.Left, Location = new Point(0, 4) };
+        RightEdge(choose, 190);
+        choose.Click += (_, _) => ChooseDocument();
+        panel.Controls.Add(choose);
+        var clear = new Button { Text = "Clear", Size = new Size(70, 26), Anchor = AnchorStyles.Top | AnchorStyles.Left, Location = new Point(0, 4) };
+        RightEdge(clear, 96);
+        clear.Click += (_, _) =>
+        {
+            _document = null;
+            _documentPath.Text = "";
+            _probeLine.Text = "Nothing chosen yet.";
+            _preview.Image = null;
+            _layoutPick.Items.Clear();
+            _holeTable.Rows.Clear();
+            RefreshImportControls();
+        };
+        panel.Controls.Add(clear);
+
+        panel.Controls.Add(new Label { Text = "2 · What it is", AutoSize = true, Location = new Point(4, 34) });
+        _probeLine = new Label { AutoSize = true, Location = new Point(120, 34), MaximumSize = new Size(700, 0), Text = "Nothing chosen yet." };
+        Wrap(_probeLine, 138);
+        panel.Controls.Add(_probeLine);
+
+        panel.Controls.Add(new Label { Text = "3 · Course", AutoSize = true, Location = new Point(4, 64) });
+        panel.Controls.Add(new Label { Text = "Name:", AutoSize = true, Location = new Point(4, 68) });
+        _courseName = new TextBox { Location = new Point(120, 62), Width = 240 };
+        panel.Controls.Add(_courseName);
+        panel.Controls.Add(new Label { Text = "Course id:", AutoSize = true, Location = new Point(286, 68) });
+        _courseId = new TextBox { Location = new Point(372, 62), Width = 180 };
+        panel.Controls.Add(_courseId);
+        var baseLabel = new Label { Text = "Base course:", AutoSize = true, Anchor = AnchorStyles.Top | AnchorStyles.Left, Location = new Point(0, 68) };
+        RightEdge(baseLabel, 300);
+        panel.Controls.Add(baseLabel);
+        _baseCourse = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180, Anchor = AnchorStyles.Top | AnchorStyles.Left, Location = new Point(0, 62) };
+        RightEdge(_baseCourse, 206);
+        panel.Controls.Add(_baseCourse);
+        _baseHint = new Label { AutoSize = true, Location = new Point(120, 90) };
+        panel.Controls.Add(_baseHint);
+
+        _playBuild = new RadioButton { Text = "Build the GlideLine map", AutoSize = true, Location = new Point(120, 114) };
+        _playOnBase = new RadioButton { Text = "Play on a game course", AutoSize = true, Location = new Point(360, 114), Checked = true };
+        _playBuild.CheckedChanged += (_, _) => { if (_playBuild.Checked) _playOnBase.Checked = false; RefreshImportControls(); };
+        _playOnBase.CheckedChanged += (_, _) => { if (_playOnBase.Checked) _playBuild.Checked = false; RefreshImportControls(); };
+        panel.Controls.Add(_playBuild);
+        panel.Controls.Add(_playOnBase);
+
+        _needPanel = new Panel { Location = new Point(120, 140), Size = new Size(700, 96), BorderStyle = BorderStyle.FixedSingle, Visible = false };
+        Stretch(_needPanel, 138);
+        _needPanel.Controls.Add(new Label { Text = "What you need before the map can be built:", AutoSize = true, Location = new Point(6, 4) });
+        _needUnity = new LinkLabel { Text = "Unity editor", AutoSize = true, Location = new Point(6, 22) };
+        _needUnity.LinkClicked += (_, _) => OpenLink("https://unity.com/download", "Unity download");
+        _needNode = new LinkLabel { Text = "Node.js", AutoSize = true, Location = new Point(260, 22) };
+        _needNode.LinkClicked += (_, _) => OpenLink("https://nodejs.org/en/download", "Node download");
+        _needStudio = new LinkLabel { Text = "GlideLine Studio checkout", AutoSize = true, Location = new Point(6, 40) };
+        _needStudio.LinkClicked += (_, _) => OpenLink("https://github.com/Sulphuric6297/GlideLine", "GlideLine");
+        _needHarness = new Label
+        {
+            Text = "Tree export harness: Tools/ExportStudioTrees/README.md names the setup - npm install in the "
+                + "checkout, a vite server on 5199, serve-doc.cjs, then run-export.cjs.",
+            AutoSize = true,
+            Location = new Point(6, 58),
+            MaximumSize = new Size(680, 0),
+        };
+        Wrap(_needHarness, 146);
+        _needPanel.Controls.Add(_needUnity);
+        _needPanel.Controls.Add(_needStudio);
+        _needPanel.Controls.Add(_needNode);
+        _needPanel.Controls.Add(_needHarness);
+        panel.Controls.Add(_needPanel);
+        panel.Controls.Add(new Label { Text = "4 · Holes and layouts", AutoSize = true, Location = new Point(4, 210) });
+        panel.Controls.Add(new Label { Text = "Layout:", AutoSize = true, Location = new Point(4, 214) });
+        _layoutPick = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200, Location = new Point(120, 208) };
+        _layoutPick.SelectedIndexChanged += (_, _) => SelectLayout();
+        panel.Controls.Add(_layoutPick);
+        panel.Controls.Add(new Label { Text = "Holes:", AutoSize = true, Location = new Point(284, 214) });
+        _holeCountPick = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 60, Location = new Point(336, 208) };
+        for (int count = 1; count <= HolePlan.MaxHoles; count++) _holeCountPick.Items.Add(count);
+        _holeCountPick.SelectedIndexChanged += (_, _) =>
+        {
+            _draft.PlanFor(_draft.EditedLayoutId).SetHoleCount(_holeCountPick.SelectedIndex + 1);
+            RebuildTable();
+        };
+        panel.Controls.Add(_holeCountPick);
+
+        var tableButtons = new FlowLayoutPanel { Location = new Point(4, 238), Size = new Size(520, 34), Anchor = AnchorStyles.Top | AnchorStyles.Left };
+        Stretch(tableButtons, 290);
+        tableButtons.Controls.Add(SmallButton("Front 9", (_, _) => SetBlock(1, 9), "Game holes 1-9 play Studio holes 1-9; the holes past 9 are dropped."));
+        tableButtons.Controls.Add(SmallButton("Back 9", (_, _) => SetBlock(10, 18), "Game holes 1-9 play Studio holes 10-18; the document's back nine."));
+        tableButtons.Controls.Add(SmallButton("All 18", (_, _) => SetBlock(1, 18), "Eighteen game holes, one per Studio hole. A course holds at most 18."));
+        tableButtons.Controls.Add(SmallButton("Reset to 1-to-1", (_, _) => ResetTable(), "Every game hole plays the Studio hole of the same number again."));
+        tableButtons.Controls.Add(SmallButton("Export CSV", (_, _) => SaveCsv(), "Write the hole & tee table as the CSV the Course Studio editor reads back."));
+        tableButtons.Controls.Add(SmallButton("Import CSV", (_, _) => LoadCsv(), "Read a hole & tee table CSV; rows that cannot be used are reported, not guessed."));
+        tableButtons.Controls.Add(SmallButton("Add layout", (_, _) => AddLayout(), "A new tee/pin variant, starting as a copy of the table now shown."));
+        tableButtons.Controls.Add(SmallButton("Make layouts from the document", (_, _) => MakeLayoutsFromDocument(), "One layout per tee colour x pin the document holds - the 9 layouts x 2 pins case."));
+        panel.Controls.Add(tableButtons);
+
+        _holeTable = new DataGridView
+        {
+            Location = new Point(4, 272),
+            Size = new Size(700, 200),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left,
+            AllowUserToAddRows = false,
+            RowHeadersVisible = false,
+            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+        };
+        FitTable(_holeTable, 290, 130);
+        _holeTable.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Game hole", FillWeight = 30, Name = "game" });
+        _holeTable.Columns.Add(new DataGridViewComboBoxColumn { HeaderText = "Studio hole", FillWeight = 40, Name = "source" });
+        _holeTable.Columns.Add(new DataGridViewComboBoxColumn { HeaderText = "Tee pad", FillWeight = 45, Name = "tee" });
+        _holeTable.Columns.Add(new DataGridViewComboBoxColumn { HeaderText = "Pad for an unmapped level", FillWeight = 45, Name = "pad" });
+        _holeTable.Columns.Add(new DataGridViewComboBoxColumn { HeaderText = "Pin", FillWeight = 30, Name = "pin" });
+        _holeTable.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Par", FillWeight = 25, Name = "par" });
+        _holeTable.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Distance", FillWeight = 45, Name = "distance", ReadOnly = true });
+        _holeTable.CellEndEdit += (_, e) => CaptureTableCell(e.RowIndex);
+        panel.Controls.Add(_holeTable);
+        _tableSummary = new Label { AutoSize = true };
+
+        // The card column sits at the right edge of the page; a docked panel inside an AutoScroll page
+        // moves the absolutely-placed controls beside it, so its x is set with the page's other right-edge
+        // controls instead.
+        var cardPanel = new Panel { Location = new Point(0, 200), Size = new Size(260, 300), Padding = new Padding(8, 4, 8, 4) };
+        RightEdge(cardPanel, 286);
+        cardPanel.Controls.Add(new Label { Text = "5 · Card", AutoSize = true, Dock = DockStyle.Top });
+        _preview = new PictureBox
+        {
+            Dock = DockStyle.Top,
+            Size = new Size(244, 220),
+            SizeMode = PictureBoxSizeMode.Zoom,
+            BorderStyle = BorderStyle.FixedSingle,
+        };
+        cardPanel.Controls.Add(_preview);
+        var previewButton = SmallButton("Draw preview", (_, _) => DrawPreview(), "Draw the document top-down and show it here; it also becomes the selector card.");
+        previewButton.Dock = DockStyle.Bottom;
+        cardPanel.Controls.Add(previewButton);
+        panel.Controls.Add(cardPanel);
+
+        // The install row sits below the hole table, in a flow panel rather than at fixed x: the summary,
+        // the two install buttons and the permission box are each a different width.
+        var installRow = new FlowLayoutPanel { Location = new Point(4, 506), Size = new Size(980, 46), WrapContents = false };
+        Stretch(installRow, 50);
+        installRow.Controls.Add(_tableSummary);
+        installRow.Controls.Add(new Label { Text = "6 · Install", AutoSize = true, Margin = new Padding(8, 8, 4, 0) });
+        _installButton = new Button { Text = "Install", Size = new Size(190, 30) };
+        _installButton.Click += (_, _) => InstallChosen();
+        installRow.Controls.Add(_installButton);
+        _sampleButton = new Button { Text = "Install the bundled sample", Size = new Size(160, 26) };
+        _sampleButton.Click += (_, _) => Run("installing the bundled sample course", () =>
+        {
+            var entry = _runner.InstallSampleCourse();
+            RefreshCourses();
+            WriteLine(entry.Problem.Length > 0 ? entry.Problem : $"{entry.Id} validates.");
+        });
+        installRow.Controls.Add(_sampleButton);
+        installRow.Controls.Add(new Label { Text = "Asset permission reference (mod page URL or written permission):", AutoSize = true, Margin = new Padding(8, 8, 4, 0) });
+        _permission = new TextBox { Width = 200 };
+        installRow.Controls.Add(_permission);
+        panel.Controls.Add(installRow);
+        return panel;
+    }
+    Panel BuildPalletPage()
+    {
+        var panel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8) };
+
+        var step1 = new Label { Text = "1 · Pallet", AutoSize = true, Location = new Point(4, 6) };
+        panel.Controls.Add(step1);
+        _palletPath = new TextBox { Location = new Point(120, 5), Width = 520, Anchor = AnchorStyles.Top | AnchorStyles.Left };
+        Stretch(_palletPath, 330);
+        panel.Controls.Add(_palletPath);
+        var choose = new Button { Text = "Choose…", Size = new Size(90, 26), Anchor = AnchorStyles.Top | AnchorStyles.Left, Location = new Point(0, 4) };
+        RightEdge(choose, 190);
+        choose.Click += (_, _) => ChoosePallet();
+        panel.Controls.Add(choose);
+        var clear = new Button { Text = "Clear", Size = new Size(70, 26), Anchor = AnchorStyles.Top | AnchorStyles.Left, Location = new Point(0, 4) };
+        RightEdge(clear, 96);
+        clear.Click += (_, _) => { _palletSource = null; _palletPath.Text = ""; _palletLine.Text = ""; _palletCatalog.Rows.Clear(); _scenePick.Items.Clear(); };
+        panel.Controls.Add(clear);
+        _palletLine = new Label { AutoSize = true, Location = new Point(4, 34), Text = "Nothing chosen yet." };
+        panel.Controls.Add(_palletLine);
+
+        var step2 = new Label { Text = "2 · What it is", AutoSize = true, Location = new Point(4, 58) };
+        panel.Controls.Add(step2);
+        _palletCatalog = new DataGridView
+        {
+            Location = new Point(4, 80),
+            Size = new Size(700, 120),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left,
+            AllowUserToAddRows = false,
+            RowHeadersVisible = false,
+            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+            SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+        };
+        Stretch(_palletCatalog, 30);
+        _palletCatalog.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Pallet", FillWeight = 60, Name = "pallet" });
+        _palletCatalog.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Version", FillWeight = 30, Name = "version" });
+        _palletCatalog.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "File", FillWeight = 60, Name = "file" });
+        panel.Controls.Add(_palletCatalog);
+
+        var step3 = new Label { Text = "Scene (only scenes with Unity content are offered)", AutoSize = true, Location = new Point(4, 212) };
+        panel.Controls.Add(step3);
+        _palletPage = new TextBox
+        {
+            Location = new Point(0, 206),
+            Width = 300,
+            Anchor = AnchorStyles.Top | AnchorStyles.Left,
+            PlaceholderText = "mod page URL (recorded with the course)",
+        };
+        RightEdge(_palletPage, 326);
+        panel.Controls.Add(_palletPage);
+        _scenePick = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, Location = new Point(120, 206) };
+        _scenePick.SelectedIndexChanged += (_, _) =>
+        {
+            var scene = _scenePick.SelectedItem as PalletSource.SceneRow;
+            if (scene == null) return;
+            if (_palletId.Text.Length == 0 || _palletId.Tag == scene) _palletId.Text = scene.Slug;
+            if (_palletName.Text.Length == 0 || _palletName.Tag == scene) _palletName.Text = scene.Name;
+            _palletId.Tag = scene;
+            _palletName.Tag = scene;
+            var missing = scene.Missing.Count > 0 ? $"Missing from this pallet: {string.Join(", ", scene.Missing)}" : "Nothing missing.";
+            _palletLine.Text = $"{_palletSource?.SummaryLine ?? ""} · {scene.Summary} · {missing}";
+        };
+        panel.Controls.Add(_scenePick);
+
+        var step4 = new Label { Text = "3 · Course", AutoSize = true, Location = new Point(4, 244) };
+        panel.Controls.Add(step4);
+        _palletId = new TextBox { Location = new Point(120, 242), Width = 180 };
+        _palletName = new TextBox { Location = new Point(312, 242), Width = 240 };
+        _palletBase = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160, Anchor = AnchorStyles.Top | AnchorStyles.Left, Location = new Point(0, 242) };
+        RightEdge(_palletBase, 186);
+        _palletHoles = new NumericUpDown { Minimum = 1, Maximum = 18, Value = 9, Width = 60, Location = new Point(560, 242) };
+        panel.Controls.Add(_palletId);
+        panel.Controls.Add(_palletName);
+        panel.Controls.Add(_palletBase);
+        panel.Controls.Add(_palletHoles);
+
+        var step5 = new Label { Text = "4 · Install", AutoSize = true, Location = new Point(4, 278) };
+        panel.Controls.Add(step5);
+        var import = new Button { Text = "Add the scene with a basket at each hole", Size = new Size(260, 30), Location = new Point(4, 296) };
+        import.Click += (_, _) => ImportPallet();
+        panel.Controls.Add(import);
+        var openStudio = new Button { Text = "Open Course Studio (web)", Size = new Size(180, 30), Location = new Point(274, 296) };
+        openStudio.Click += (_, _) => _runner.OpenWebEditor();
+        panel.Controls.Add(openStudio);
+        var note = new Label
+        {
+            Text = "A pallet scene has no holes, tees, pins, OB or mandos - those live in the pallet's Unity scene, "
+                + "not in its data. The scene gets baskets at its own pin spots, and holes, tee pads, pins and OB "
+                + "are set afterwards in the Course Studio editor. If you want a map that plays as the pallet looks, "
+                + "take the holes from the pallet's scene and fill the hole & tee table by hand, then Build the "
+                + "GlideLine map. Marrow's own packing rules for a PC pallet: "
+                + "https://github.com/StressLevelZero/MarrowSDK/blob/main/Docs/BuildPallet.md; its level docs: "
+                + "https://github.com/StressLevelZero/MarrowSDK/blob/main/Docs/Levels.md",
+            AutoSize = true,
+            Location = new Point(4, 334),
+            MaximumSize = new Size(660, 0),
+        };
+        Wrap(note, 30);
+        panel.Controls.Add(note);
+        return panel;
+    }
+
+    Panel BuildLog()
+    {
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 2 };
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
+        var label = new Label { Text = "Log", AutoSize = true, Location = new Point(4, 6) };
+        panel.Controls.Add(label, 0, 0);
+        _cancel = new Button { Text = "Cancel", Size = new Size(100, 24), Enabled = false };
+        _cancel.Click += (_, _) =>
+        {
+            _runner.Scripts.Cancel();
+            WriteLine("cancelled the running script; anything it had already written stays.");
+        };
+        panel.Controls.Add(_cancel, 1, 0);
+        _log = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, WordWrap = false };
+        panel.Controls.Add(_log, 0, 1);
+        return panel;
+    }
+
+    Button SmallButton(string text, EventHandler handler, string? tip = null)
+    {
+        var button = new Button { Text = text, Size = new Size(140, 26) };
+        button.Click += handler;
+        if (!string.IsNullOrEmpty(tip)) _tips.SetToolTip(button, tip!);
+        return button;
+    }
+
+    /// <summary>The one-line explanation of a choice, held by the tooltip.</summary>
+    void Tip(Control control, string text) => _tips.SetToolTip(control, text);
+
+    /// <summary>Every dropdown and button carries one line saying what the choice does.</summary>
+    void ApplyTooltips()
+    {
+        Tip(_units, "Units this window shows. The course files always hold metres.");
+        Tip(_refresh, "Re-read the game, the plugin folder, the library and the catalog.");
+        Tip(_openEditor, "Open the offline Course Studio editor for this plugin folder.");
+        Tip(_documentPath, "A GlideLine Studio .dgcourse.json. Drop it anywhere in this window instead.");
+        Tip(_courseName, "The name the game shows. Blank keeps the document's own name.");
+        Tip(_courseId, "The course id: the file in Courses, the map folder and the scene name.");
+        Tip(_baseCourse, "The game course whose runtime layout these holes are placed over. Its hole lengths come from the catalog the game wrote.");
+        Tip(_playBuild, "Build the scene: Studio assets, tree export, Unity build, then the bundle in the library. Minutes.");
+        Tip(_playOnBase, "No Unity build: holes, tee pads, pins, card and par from the document over a game course.");
+        Tip(_layoutPick, "The layout this table edits. Every layout here is converted into the course.");
+        Tip(_holeCountPick, "How many holes the course plays; rows past it are dropped.");
+        Tip(_installButton, "Do whatever the How it plays choice above says. Enter also runs it.");
+        Tip(_sampleButton, "Install the sample course this package ships, as it is, to edit in the web editor.");
+        Tip(_preview, "The document drawn top-down; it becomes the course card.");
+        Tip(_permission, "Where the map's assets may be shared: the mod page URL or a written permission. Needed to export a course with an imported map.");
+        Tip(_palletPath, "A BONELAB pallet ZIP, or the folder you extracted it into.");
+        Tip(_palletPage, "The mod page this pallet came from. Recorded in the ledger as attribution; it is not a legal determination.");
+        Tip(_scenePick, "A scene the pallet's catalog carries a Unity bundle for. Scenes with no bundle are not offered.");
+        Tip(_palletId, "The course id this scene is installed under.");
+        Tip(_palletName, "The name the game shows.");
+        Tip(_palletBase, "The game course the scene's runtime layout is built over.");
+        Tip(_palletHoles, "How many baskets to place at the scene's own pin spots.");
+        Tip(_cancel, "Kill the script this window started. Anything it already wrote stays.");
+        Tip(_findCourse, "Filter the course list by name or id.");
+        Tip(_showCourses, "Show every course, only the ones needing setup, or only the ones missing data.");
+    }
+
+    void WriteLine(string line)
+    {
+        if (_log.InvokeRequired)
+        {
+            _log.BeginInvoke(new Action<string>(WriteLine));
+            return;
+        }
+        _log.AppendText(line + "\n");
+        if (_log.Text.Length > 200_000) _log.Text = _log.Text[^80_000..];
+    }
+
+    void RefreshState()
+    {
+        _state = LibraryState.Detect(_appDirectory);
+        _runner.State = _state;
+        _units.SelectedItem = _state.Settings.Units;
+
+        _coursesLine.Text = $"{_state.ContentRoot} ({_state.ContentSource})";
+        _pluginLine.Text = string.IsNullOrEmpty(_state.PluginFolder) ? "no plugin folder found" : $"{_state.PluginFolder} ({_state.PluginSource})";
+        _gameLine.Text = _state.GameRunning
+            ? $"RUNNING ({_state.GameRoot}) - close it before installing"
+            : $"{_state.GameRoot} ({_state.GameSource})";
+        _gameLine.ForeColor = _state.GameRunning ? Color.Firebrick : SystemColors.ControlText;
+        _unityLine.Text = $"Unity: {(string.IsNullOrEmpty(_state.UnityExe) ? "not found" : Path.GetFileNameWithoutExtension(_state.UnityExe))}"
+            + (string.IsNullOrEmpty(_state.UnityVersion) ? "" : $" (project names {_state.UnityVersion})");
+        _nodeLine.Text = $"node: {(string.IsNullOrEmpty(_state.NodeExe) ? "not found" : Path.GetFileNameWithoutExtension(_state.NodeExe))}";
+        _studioLine.Text = $"Studio: {(string.IsNullOrEmpty(_state.StudioRoot) ? "not found" : _state.StudioRoot)}"
+            + (string.IsNullOrEmpty(_state.StudioVersion) ? "" : $" v{_state.StudioVersion}");
+        _catalogLine.Text = File.Exists(_state.CatalogPath)
+            ? $"catalog: written by the game \u2014 {_state.CatalogCourseCount} course(s)" : "catalog: not written yet";
+        FillBaseCourses();
+        RefreshCourses();
+        RefreshImportControls();
+    }
+
+    /// <summary>
+    /// The base-course dropdown, from the catalog the game wrote. A course the catalog does not name
+    /// cannot be chosen, because the port takes the base hole lengths from that file.
+    /// </summary>
+    void FillBaseCourses()
+    {
+        _catalogCourses = _state.ReadBaseCatalog();
+        _baseCourse.Items.Clear();
+        _palletBase.Items.Clear();
+        foreach (var course in _catalogCourses)
+        {
+            _baseCourse.Items.Add(course);
+            _palletBase.Items.Add(course);
+        }
+        var preferred = _catalogCourses.FirstOrDefault(course => course.Id == "MinokaSprings") ?? _catalogCourses.FirstOrDefault();
+        _baseCourse.SelectedItem = preferred;
+        _palletBase.SelectedItem = _catalogCourses.FirstOrDefault(course => course.Id == "CanonPark") ?? preferred;
+    }
+
+    void RefreshCourses()
+    {
+        if (_courseRows.InvokeRequired)
+        {
+            BeginInvoke(new Action(RefreshCourses));
+            return;
+        }
+        _courseRows.Controls.Clear();
+        var entries = _state.ListCourses();
+        var find = _findCourse.Text.Trim();
+        var show = _showCourses.SelectedIndex;
+        var shown = entries.Where(entry =>
+            (find.Length == 0 || entry.Name.Contains(find, StringComparison.OrdinalIgnoreCase) || entry.Id.Contains(find, StringComparison.OrdinalIgnoreCase))
+            && show switch
+            {
+                1 => entry.Problem.Length > 0,
+                2 => entry.HasImportedMap && !entry.HasBundle,
+                _ => true,
+            }).ToList();
+        _coursesSummary.Text = $"Installed in {_state.ContentRoot} - {shown.Count} course(s) shown of {entries.Count}";
+        foreach (var entry in shown) _courseRows.Controls.Add(BuildCourseRow(entry));
+    }
+
+    Panel BuildCourseRow(CourseEntry entry)
+    {
+        var row = new Panel { Size = new Size(980, 128), BorderStyle = BorderStyle.FixedSingle, Padding = new Padding(8) };
+        var name = new Label { Text = $"{entry.Name} ({entry.Id})", AutoSize = true, Font = new Font(Font.FontFamily, 10, FontStyle.Bold), Location = new Point(8, 6) };
+        row.Controls.Add(name);
+        // GLIDELINE or BONELAB only. A course this app did not install carries no badge at all, so the
+        // status line starts at the left edge instead of behind an empty box.
+        var badge = new Label { Text = entry.Badge, AutoSize = true, Location = new Point(8, 28), Visible = entry.Badge.Length > 0 };
+        badge.BackColor = Color.FromArgb(220, 236, 220);
+        row.Controls.Add(badge);
+        var status = new Label
+        {
+            Text = entry.Problem.Length > 0
+                ? entry.Problem
+                : entry.Validated ? "plays fine (validated)" : "plays fine",
+            AutoSize = true,
+            Location = new Point(entry.Badge.Length > 0 ? badge.Location.X + Math.Max(90, badge.Width + 12) : 8, 28),
+            ForeColor = entry.Problem.Length > 0 ? Color.Firebrick : Color.DarkGreen,
+        };
+        row.Controls.Add(status);
+        var detail = new Label { Text = entry.SummaryLine(_state.Settings.Units == "feet"), AutoSize = true, Location = new Point(8, 52) };
+        row.Controls.Add(detail);
+        var pars = new Label { Text = "par " + entry.ParLine(), AutoSize = true, Location = new Point(8, 72) };
+        row.Controls.Add(pars);
+        if (!string.IsNullOrEmpty(entry.SourceDocument))
+        {
+            var from = new Label { Text = "from " + Path.GetFileName(entry.SourceDocument), AutoSize = true, Location = new Point(400, 72) };
+            row.Controls.Add(from);
+        }
+
+        // Buttons under the row, in a flow panel rather than at fixed x: "Export as map file" is wider
+        // than "Validate", and at fixed spacing it lands on top of "Remove".
+        var buttons = new FlowLayoutPanel
+        {
+            Location = new Point(8, 86),
+            Size = new Size(row.Width - 16, 30),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            WrapContents = false,
+        };
+        var ledgerBadge = ImportLedger.BadgeFor(_state, entry.Id);
+        buttons.Controls.Add(RowButton("Validate", (_, _) => Run("validating", () => { _runner.ValidateCourse(entry); RefreshCourses(); })));
+        buttons.Controls.Add(RowButton("Open folder", (_, _) => _runner.OpenFolder(string.IsNullOrEmpty(entry.MapFolder) ? _state.CoursesFolder : entry.MapFolder)));
+        var export = RowButton("Export as map file", (_, _) => ExportZip(entry));
+        buttons.Controls.Add(export);
+        buttons.Controls.Add(RowButton("Remove", (_, _) => RemoveCourse(entry)));
+        row.Controls.Add(buttons);
+        // A BONELAB scene has no document to export from, so the button is disabled and the reason is on the line.
+        if (ledgerBadge == "BONELAB")
+        {
+            export.Enabled = false;
+            row.Controls.Add(new Label
+            {
+                Text = "no export: a BONELAB scene has no course document to rebuild a map file from",
+                AutoSize = true,
+                Location = new Point(8, 116),
+                ForeColor = Color.DarkOrange,
+            });
+        }
+        return row;
+    }
+
+    Button RowButton(string text, EventHandler handler)
+    {
+        var button = new Button { Text = text, Size = new Size(Math.Max(96, text.Length * 7 + 16), 26) };
+        button.Click += handler;
+        return button;
+    }
+
+    void Run(string what, Action action)
+    {
+        if (_busy)
+        {
+            WriteLine("One script runs at a time; wait for it or press Cancel.");
+            return;
+        }
+        _busy = true;
+        _cancel.Enabled = true;
+        SetPagesEnabled(false);
+        WriteLine($"{what}…");
+        // The script runs off the UI thread so the log streams live and Cancel is reachable while it
+        // runs; every answer comes back to the window through OnUi.
+        Task.Run(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception error)
+            {
+                WriteLine("Stopped: " + error.Message);
+            }
+            finally
+            {
+                OnUi(() =>
+                {
+                    _busy = false;
+                    _cancel.Enabled = false;
+                    SetPagesEnabled(true);
+                });
+            }
+        });
+    }
+
+    /// <summary>Run on the window's thread, from wherever a script finished.</summary>
+    void OnUi(Action action)
+    {
+        if (_tabs.InvokeRequired) BeginInvoke(action);
+        else action();
+    }
+
+    /// <summary>Nothing on the pages is clickable while a script runs.</summary>
+    void SetPagesEnabled(bool enabled)
+    {
+        foreach (TabPage page in _tabs.TabPages)
+        {
+            foreach (Control control in page.Controls) SetControlEnabled(control, enabled);
+        }
+        _cancel.Enabled = !enabled;
+    }
+
+    void SetControlEnabled(Control control, bool enabled)
+    {
+        if (control is not TableLayoutPanel && control is not FlowLayoutPanel && control is not Panel)
+            control.Enabled = enabled;
+        foreach (Control child in control.Controls) SetControlEnabled(child, enabled);
+    }
+
+    void OnDragEnter(object? sender, DragEventArgs e)
+    {
+        // The window accepts drops; Windows shows the copy cursor for what AllowDrop accepts, and the
+        // drop handler itself refuses anything that is not a course file or an archive.
+        _ = DroppedFiles(e).Any(IsDroppable);
+    }
+    void OnDragDrop(object? sender, DragEventArgs e)
+    {
+        var picked = DroppedFiles(e).FirstOrDefault(IsDroppable);
+        if (picked == null)
+        {
+            WriteLine("Only a GlideLine course file (.json) or a map file / pallet archive (.zip) can be dropped here.");
+            return;
+        }
+        HandleDroppedFile(picked);
+    }
+
+    static List<string> DroppedFiles(DragEventArgs e)
+    {
+        if (e.Data is null || !e.Data.GetDataPresent(DataFormats.FileDrop)) return new List<string>();
+        return (e.Data.GetData(DataFormats.FileDrop) as string[] ?? Array.Empty<string>()).ToList();
+    }
+
+    static bool IsDroppable(string path) =>
+        path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A dropped file is read exactly as choosing it is.</summary>
+    void HandleDroppedFile(string path)
+    {
+        if (_radioPallet.Checked)
+        {
+            if (!path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                WriteLine("The BONELAB page takes a pallet ZIP, or the folder you extracted it into.");
+                return;
+            }
+            LoadPallet(path);
+            return;
+        }
+        LoadDocument(path);
+    }
+
+    void InstallMapFile(string? chosen = null)
+    {
+        var path = chosen;
+        if (string.IsNullOrEmpty(path))
+        {
+            var dialog = new OpenFileDialog { Filter = "Map file ZIP (*.zip)|*.zip|All files (*.*)|*.*", Title = "Choose a map file ZIP" };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            path = dialog.FileName;
+        }
+        Run("installing the map file", () =>
+        {
+            var conflicts = CourseConflictNames(path!);
+            var overwrite = conflicts.Count == 0 || Confirm(
+                $"The library already holds {string.Join(", ", conflicts)}.\nReplace them?\nLibrary: {_state.CoursesFolder}",
+                "Overwrite these courses?");
+            if (!overwrite)
+            {
+                WriteLine("Nothing was installed.");
+                return;
+            }
+            var installed = _runner.InstallMapFile(path!, overwrite);
+            RefreshCourses();
+            foreach (var entry in installed) WriteLine($"{entry.Name} installed: {entry.SummaryLine(_state.Settings.Units == "feet")}");
+        });
+    }
+
+    List<string> CourseConflictNames(string zipPath)
+    {
+        try
+        {
+            ImportRunner.ReadZipHeader(zipPath);
+            using var archive = System.IO.Compression.ZipFile.OpenRead(zipPath);
+            var entry = archive.Entries.FirstOrDefault(candidate => Path.GetFileName(candidate.FullName) == "manifest.json");
+            if (entry == null) return new List<string>();
+            var manifest = System.Text.Json.JsonDocument.Parse(new System.IO.StreamReader(entry.Open()).ReadToEnd()).RootElement;
+            if (!manifest.TryGetProperty("courses", out var courses)) return new List<string>();
+            return courses.EnumerateArray()
+                .Select(item => System.IO.Path.GetFileNameWithoutExtension(LibraryState.ReadString(item, "file")))
+                .Where(id => !string.IsNullOrEmpty(id) && File.Exists(Path.Combine(_state.CoursesFolder, id + ".json")))
+                .ToList();
+        }
+        catch (Exception error)
+        {
+            WriteLine(error.Message);
+            return new List<string>();
+        }
+    }
+
+    void ExportZip(CourseEntry entry)
+    {
+        var dialog = new SaveFileDialog
+        {
+            FileName = entry.Id + ".zip",
+            Filter = "Map file ZIP (*.zip)|*.zip",
+            Title = "Export this course as a map file",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        var answer = entry.HasImportedMap
+            ? ExportPrompt.Ask(this, "This course carries an imported map. Where may its assets be shared? "
+                + "(Its mod page URL, or a written permission record.) - and who is the author to credit?")
+            : new ExportAnswer("", "");
+        if (entry.HasImportedMap && string.IsNullOrWhiteSpace(answer.Permission))
+        {
+            WriteLine("The export was not run: an imported map needs a permission source named.");
+            return;
+        }
+        Run("exporting", () => _runner.ExportZip(entry, dialog.FileName, answer.Permission, answer.Author));
+    }
+
+    void RemoveCourse(CourseEntry entry)
+    {
+        if (!Confirm($"Remove '{entry.Name}' ({entry.Id})?\nFiles:\n  {string.Join("\n  ", entry.FilesToRemove)}\nThe library keeps every other course.", "Remove this course?")) return;
+        Run("removing", () =>
+        {
+            _runner.RemoveCourse(entry);
+            RefreshCourses();
+        });
+    }
+
+    bool Confirm(string text, string title) =>
+        MessageBox.Show(this, text, title, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) == DialogResult.OK;
+
+    void ChooseDocument()
+    {
+        var dialog = new OpenFileDialog { Filter = "GlideLine course document (*.dgcourse.json)|*.dgcourse.json|JSON (*.json)|*.json", Title = "Choose a GlideLine course file" };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        LoadDocument(dialog.FileName);
+    }
+
+    void LoadDocument(string path)
+    {
+        // A finished map file chosen here skips steps 3-5: it already carries its own course JSON
+        // and layouts, so it goes straight to Install.
+        if (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            _documentPath.Text = path;
+            _probeLine.Text = "A map file ZIP - it carries its own course JSON and layouts, so it installs as it is.";
+            InstallMapFile(path);
+            return;
+        }
+
+        var document = StudioDocument.Read(path);
+        _document = document;
+        _documentPath.Text = path;
+        _probeLine.Text = document.ProbeLine;
+        foreach (var problem in document.Problems) WriteLine(problem);
+        if (!document.IsStudioDocument)
+        {
+            _layoutPick.Items.Clear();
+            _holeTable.Rows.Clear();
+            _preview.Image = null;
+            RefreshImportControls();
+            return;
+        }
+        if (_courseId.Text.Length == 0) _courseId.Text = document.DocumentId.Length > 0 ? document.DocumentId : Path.GetFileNameWithoutExtension(path);
+        if (_courseName.Text.Length == 0) _courseName.Text = document.Name;
+        _draft.DocumentPath = path;
+        _draft.LayoutPlans.Clear();
+        _addedLayouts.Clear();
+        _holeCountPick.SelectedIndex = Math.Min(document.Holes.Count, HolePlan.MaxHoles) - 1;
+        FillLayoutPick();
+        RebuildTable();
+        DrawPreview();
+        RefreshImportControls();
+    }
+
+    /// <summary>The layout dropdown: the document's own layouts first, then any layout added in the window.</summary>
+    void FillLayoutPick()
+    {
+        _layoutPick.Items.Clear();
+        if (_document != null)
+        {
+            foreach (var layout in _document.Layouts)
+                _layoutPick.Items.Add(new LayoutChoice { Id = layout.Id, Name = string.IsNullOrEmpty(layout.Name) ? layout.Id : layout.Name });
+        }
+        foreach (var name in _addedLayouts)
+            _layoutPick.Items.Add(new LayoutChoice { Id = LayoutIdFrom(name), Name = name });
+        var preferred = _document?.Layouts.FirstOrDefault(layout => layout.Id == _document.ActiveLayout)?.Id;
+        if (_layoutPick.Items.Count == 0) { _draft.EditedLayoutId = ""; return; }
+        var match = _layoutPick.Items.Cast<LayoutChoice>().FirstOrDefault(item => item.Id == preferred);
+        _layoutPick.SelectedItem = match ?? _layoutPick.Items[0];
+    }
+
+    void SelectLayout()
+    {
+        var choice = _layoutPick.SelectedItem as LayoutChoice;
+        if (choice == null || _document == null) return;
+        _draft.EditedLayoutId = choice.Id;
+        if (!_draft.LayoutPlans.ContainsKey(choice.Id))
+        {
+            var count = _holeCountPick.SelectedIndex >= 0 ? _holeCountPick.SelectedIndex + 1 : _document.Holes.Count;
+            _draft.LayoutPlans[choice.Id] = HolePlan.FromDocument(_document, choice.Id, count);
+        }
+        RebuildTable();
+    }
+
+    /// <summary>A layout in the dropdown: its id for the plan file, its name for the window.</summary>
+    sealed class LayoutChoice
+    {
+        public string Id = "";
+        public string Name = "";
+        public override string ToString() => Name;
+    }
+
+    void RebuildTable()
+    {
+        var document = _document;
+        if (document == null) return;
+        var plan = _draft.PlanFor(_draft.EditedLayoutId);
+        var sources = document.Holes.Select(hole => hole.Number).ToList();
+        var levels = HolePlan.LevelsToShow(document);
+        var pins = HolePlan.PinsToShow(document);
+
+        _holeTable.Rows.Clear();
+        ((DataGridViewComboBoxColumn)_holeTable.Columns["source"]).DataSource = sources;
+        ((DataGridViewComboBoxColumn)_holeTable.Columns["tee"]).DataSource = levels;
+        ((DataGridViewComboBoxColumn)_holeTable.Columns["pad"]).DataSource = HolePlan.PadNames;
+        ((DataGridViewComboBoxColumn)_holeTable.Columns["pin"]).DataSource = pins;
+        _holeCountPick.SelectedIndex = Math.Min(plan.HoleCount, HolePlan.MaxHoles) - 1;
+        for (int position = 1; position <= plan.HoleCount; position++)
+        {
+            var row = plan.HoleAt(position);
+            var sourceValue = sources.Contains(row.SourceHole) ? row.SourceHole : (sources.Count > 0 ? sources[0] : position);
+            var teeValue = levels.Contains(row.TeeLevel) ? row.TeeLevel : (levels.Count > 0 ? levels[0] : "");
+            var padValue = row.LevelHasGamePad ? HolePlan.PadForLevel(teeValue) : HolePlan.PadNames.Contains(row.PadChoice) ? row.PadChoice : "";
+            var pinValue = pins.Contains(row.PinWord) ? row.PinWord : (pins.Count > 0 ? pins[0] : "");
+            var index = _holeTable.Rows.Add(position, sourceValue, teeValue,
+                row.LevelHasGamePad ? "" : padValue, pinValue,
+                row.Par ?? HolePlan.ParForDistance(row.DistanceFeet, row.TeeLevel, row.Foliage),
+                CourseEntry.LengthText(row.DistanceFeet, _state.Settings.Units == "feet"));
+            _holeTable.Rows[index].Cells["tee"].Style.BackColor = HolePlan.PadColor(row.Pad);
+        }
+
+        var named = levels.Where(level => HolePlan.PadForLevel(level).Length == 0).ToList();
+        _tableSummary.Text = $"{plan.HoleCount} holes, {CourseEntry.LengthText(plan.TotalFeet(), _state.Settings.Units == "feet")}"
+            + (named.Count > 0 ? $"; tees with no game pad: {string.Join("/", named)} (they play the Default pad)" : "");
+    }
+
+    void CaptureTableCell(int rowIndex)
+    {
+        var document = _document;
+        if (document == null || rowIndex < 0 || rowIndex >= _holeTable.Rows.Count) return;
+        var row = _draft.PlanFor(_draft.EditedLayoutId).HoleAt(rowIndex + 1);
+        var source = _holeTable.Rows[rowIndex].Cells["source"].Value;
+        if (source != null && int.TryParse(source.ToString(), out var number)) row.SourceHole = number;
+        var tee = _holeTable.Rows[rowIndex].Cells["tee"].Value as string;
+        if (!string.IsNullOrEmpty(tee)) row.TeeLevel = tee.ToLowerInvariant();
+        var pad = _holeTable.Rows[rowIndex].Cells["pad"].Value as string;
+        if (!string.IsNullOrEmpty(pad)) row.PadChoice = HolePlan.PadFromWord(pad);
+        var pin = _holeTable.Rows[rowIndex].Cells["pin"].Value as string;
+        if (!string.IsNullOrEmpty(pin)) row.PinWord = pin.ToLowerInvariant();
+        var par = _holeTable.Rows[rowIndex].Cells["par"].Value;
+        if (par != null && int.TryParse(par.ToString(), out var parValue)) row.Par = Math.Clamp(parValue, 1, 8);
+        _holeTable.Rows[rowIndex].Cells["distance"].Value = CourseEntry.LengthText(
+            document.HoleByNumber(row.SourceHole)?.DistanceFeet ?? row.DistanceFeet, _state.Settings.Units == "feet");
+        _holeTable.Rows[rowIndex].Cells["tee"].Style.BackColor = HolePlan.PadColor(row.Pad);
+    }
+
+    void SetCount(int count)
+    {
+        _draft.PlanFor(_draft.EditedLayoutId).SetHoleCount(count);
+        _holeCountPick.SelectedIndex = Math.Min(count, HolePlan.MaxHoles) - 1;
+        RebuildTable();
+    }
+
+    /// <summary>
+    /// The quick choices: Front 9, Back 9, All 18. The plan re-pairs game holes onto the Studio holes
+    /// this block names; the holes past the block are dropped, exactly as the converter drops them.
+    /// </summary>
+    void SetBlock(int first, int last)
+    {
+        var document = _document;
+        if (document == null) return;
+        var sources = document.Holes.Select(hole => hole.Number).ToList();
+        var want = Enumerable.Range(first, last - first + 1).Where(sources.Contains).ToList();
+        if (want.Count == 0)
+        {
+            WriteLine($"The document has no Studio holes {first}-{last}, so that block cannot be played.");
+            return;
+        }
+        var plan = _draft.PlanFor(_draft.EditedLayoutId);
+        plan.Holes.Clear();
+        plan.HoleCount = want.Count;
+        for (int position = 1; position <= want.Count; position++) plan.HoleAt(position).SourceHole = want[position - 1];
+        plan.NormalizeLevels(document);
+        _holeCountPick.SelectedIndex = plan.HoleCount - 1;
+        RebuildTable();
+    }
+
+    /// <summary>Game hole N plays Studio hole N, the document's own pairing, for every hole it holds.</summary>
+    void ResetTable()
+    {
+        var document = _document;
+        if (document == null) return;
+        var layout = _layoutPick.SelectedItem as LayoutChoice;
+        var plan = HolePlan.FromDocument(document, layout?.Id ?? _draft.EditedLayoutId, document.Holes.Count);
+        _draft.LayoutPlans[plan.LayoutId] = plan;
+        _draft.EditedLayoutId = plan.LayoutId;
+        _holeCountPick.SelectedIndex = plan.HoleCount - 1;
+        RebuildTable();
+        WriteLine("Reset to 1-to-1: every game hole plays the Studio hole of the same number.");
+    }
+
+    /// <summary>Add a layout with a name; it starts as a copy of the table now shown.</summary>
+    void AddLayout()
+    {
+        var name = AskPrompt.Ask(this, "Name the new layout", "e.g. Blue B");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        var id = LayoutIdFrom(name);
+        if (_addedLayouts.Contains(name) || _document?.Layouts.Any(layout => layout.Id == id) == true)
+        {
+            WriteLine($"A layout named '{name}' is already in this plan.");
+            return;
+        }
+        var copy = _draft.PlanFor(_draft.EditedLayoutId).Clone(id, name.Trim());
+        _draft.LayoutPlans[id] = copy;
+        _addedLayouts.Add(name.Trim());
+        FillLayoutPick();
+        _layoutPick.SelectedItem = id;
+        WriteLine($"Added layout '{name.Trim()}' (id {id}) carrying the {copy.HoleCount} hole(s) the table held.");
+    }
+
+    /// <summary>
+    /// One layout per tee colour the document holds x one pin letter it holds, each playing the document's
+    /// holes. This is the 9 layouts x 2 pins case the plan names; the person edits the tables afterwards.
+    /// </summary>
+    void MakeLayoutsFromDocument()
+    {
+        var document = _document;
+        if (document == null || !document.IsStudioDocument) return;
+        var levels = HolePlan.LevelsToShow(document);
+        var pins = HolePlan.PinsToShow(document);
+        _addedLayouts.Clear();
+        _draft.LayoutPlans.Clear();
+        for (int levelIndex = 0; levelIndex < levels.Count; levelIndex++)
+        {
+            for (int pinIndex = 0; pinIndex < pins.Count; pinIndex++)
+            {
+                var level = levels[levelIndex];
+                var pin = pins[pinIndex];
+                var id = LayoutIdFrom($"{level}-{pin}");
+                var name = $"{level.ToUpperInvariant()} {pin.ToUpperInvariant()}";
+                var plan = HolePlan.FromDocument(document, document.Layouts.FirstOrDefault()?.Id ?? "", document.Holes.Count);
+                plan.LayoutId = id;
+                plan.LayoutName = name;
+                plan.Tee = level;
+                plan.Pin = pin;
+                foreach (var position in Enumerable.Range(1, plan.HoleCount))
+                {
+                    plan.HoleAt(position).TeeLevel = level;
+                    plan.HoleAt(position).PinWord = pin;
+                }
+                _draft.LayoutPlans[id] = plan;
+                _addedLayouts.Add(name);
+            }
+        }
+        FillLayoutPick();
+        if (_layoutPick.Items.Count > 0) _layoutPick.SelectedIndex = 0;
+        WriteLine($"Made {_addedLayouts.Count} layout(s) from the document: {string.Join(" ", levels)} x {string.Join(" ", pins)}. "
+            + "Each plays every hole; trim or remap the tables as you want.");
+    }
+
+    static string LayoutIdFrom(string name)
+    {
+        var chars = name.Trim().ToLowerInvariant().Where(c => char.IsLetterOrDigit(c) || c == '-' || c == '_').ToArray();
+        var id = new string(chars);
+        return id.Length == 0 ? "layout" : id;
+    }
+
+    void OpenLink(string url, string what)
+    {
+        _runner.Scripts.OpenUrl(url);
+        WriteLine("opened " + what + " in the browser: " + url);
+    }
+
+    void LoadCsv()
+    {
+        var dialog = new OpenFileDialog { Filter = "Hole & tee table CSV (*.csv)|*.csv|All files (*.*)|*.*", Title = "Load a hole & tee table" };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            var plan = HolePlan.ParseCsv(File.ReadAllText(dialog.FileName), _draft.EditedLayoutId);
+            var current = _draft.PlanFor(_draft.EditedLayoutId);
+            current.Holes = plan.Holes;
+            current.HoleCount = plan.HoleCount;
+            RebuildTable();
+            WriteLine($"Read {plan.HoleCount} hole row(s) from {Path.GetFileName(dialog.FileName)}.");
+        }
+        catch (Exception error)
+        {
+            WriteLine("That CSV was not read: " + error.Message);
+        }
+    }
+
+    void SaveCsv()
+    {
+        var dialog = new SaveFileDialog { FileName = _draft.CourseId + "-hole-tee.csv", Filter = "Hole & tee table CSV (*.csv)|*.csv", Title = "Save the hole & tee table" };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        File.WriteAllText(dialog.FileName, _draft.PlanFor(_draft.EditedLayoutId).ToCsv());
+        WriteLine("Saved " + Path.GetFileName(dialog.FileName) + "; the editor reads this shape back.");
+    }
+
+    void DrawPreview()
+    {
+        var document = _document;
+        if (document == null || !document.IsStudioDocument) return;
+        var node = _state.NodeExe;
+        if (string.IsNullOrEmpty(node))
+        {
+            WriteLine("No node on this machine, so the preview cannot be drawn.");
+            return;
+        }
+        var script = _state.FindScript("RenderGlideLineTopDown.cjs");
+        if (!File.Exists(script))
+        {
+            WriteLine("RenderGlideLineTopDown.cjs is not installed, so the preview cannot be drawn.");
+            return;
+        }
+        var bmp = Path.Combine(_runner.StagingRoot, "preview.bmp");
+        Directory.CreateDirectory(_runner.StagingRoot);
+        var result = _runner.Scripts.Run(node, new[] { script, document.FilePath, bmp });
+        if (!result.RanClean || !File.Exists(bmp))
+        {
+            WriteLine("The preview render did not produce a picture.");
+            return;
+        }
+        var png = Path.Combine(_runner.StagingRoot, "preview.png");
+        CardImage.BmpToPng(bmp, png);
+        using var stream = new FileStream(png, FileMode.Open, FileAccess.Read);
+        _preview.Image = new Bitmap(Image.FromStream(stream));
+        WriteLine("Preview drawn from the document.");
+    }
+
+    /// <summary>The single Install button: it does whatever the How it plays choice says.</summary>
+    void InstallChosen()
+    {
+        if (_playBuild.Checked) BuildMap();
+        else PortLayout();
+    }
+
+    void PortLayout()
+    {
+        var document = _document;
+        if (document == null || !document.IsStudioDocument)
+        {
+            WriteLine("Choose a GlideLine course file first.");
+            return;
+        }
+        var courseId = _draft.DefaultCourseId();
+        var exists = File.Exists(Path.Combine(_state.CoursesFolder, courseId + ".json"));
+        if (exists)
+        {
+            var choice = AskUpdate(courseId);
+            if (choice == null)
+            {
+                WriteLine("Nothing was changed.");
+                return;
+            }
+            if (choice.NewId.Length > 0) _courseId.Text = choice.NewId;
+            if (choice.KeepLayouts) RecoverInstalledLayouts(courseId, document);
+            else ResetTable();
+        }
+        DraftFromWindow();
+        var plan = _draft.PlanFor(_draft.EditedLayoutId);
+        var problems = plan.ValidateAgainst(document);
+        if (problems.Count > 0)
+        {
+            foreach (var line in problems) WriteLine("The plan is not playable: " + line);
+            return;
+        }
+        Run(exists ? "updating the course's holes, tee pads, pins, card and par" : "installing the course's layout", () =>
+        {
+            var entry = _runner.PortLayout(_draft);
+            RefreshCourses();
+            WriteLine(entry.Problem.Length > 0 ? entry.Problem : $"{entry.Id} validates.");
+        });
+    }
+
+    /// <summary>
+    /// Keep your current layouts: the installed course's own layout is read back with
+    /// CourseLayouts.cjs export and re-applied to the new document, with the holes remapped where the
+    /// document changed. Anything the export fell back on is reported, not guessed.
+    /// </summary>
+    void RecoverInstalledLayouts(string courseId, StudioDocument document)
+    {
+        var recovered = _runner.RecoverInstalledLayout(courseId, _documentPath.Text);
+        if (recovered == null)
+        {
+            WriteLine("The installed course's layouts could not be read back; choose Use the document's layouts.");
+            ResetTable();
+            return;
+        }
+        var notes = new List<string>();
+        recovered.Plan.RemapOnto(document, notes);
+        foreach (var line in recovered.Report) WriteLine("layout read back: " + line);
+        foreach (var line in notes) WriteLine("layout re-applied: " + line);
+        _draft.LayoutPlans[recovered.Plan.LayoutId] = recovered.Plan;
+        _draft.EditedLayoutId = recovered.Plan.LayoutId;
+        _holeCountPick.SelectedIndex = Math.Min(recovered.Plan.HoleCount, HolePlan.MaxHoles) - 1;
+        RebuildTable();
+    }
+
+    /// <summary>The Update question: which layouts to play, and whether to keep the id.</summary>
+    UpdateChoice? AskUpdate(string courseId)
+    {
+        var form = new Form
+        {
+            Text = "Update " + courseId,
+            ClientSize = new Size(560, 210),
+            StartPosition = FormStartPosition.CenterParent,
+        };
+        var intro = new Label
+        {
+            Text = $"'{courseId}' is already installed in {_state.CoursesFolder}.",
+            AutoSize = true, Location = new Point(12, 10), MaximumSize = new Size(540, 0),
+        };
+        form.Controls.Add(intro);
+        var keep = new RadioButton { Text = "Keep your current layouts", AutoSize = true, Location = new Point(12, 44), Checked = true };
+        var useDoc = new RadioButton { Text = "Use the document's layouts", AutoSize = true, Location = new Point(12, 68) };
+        var sameId = new RadioButton { Text = "Keep the same id", AutoSize = true, Location = new Point(12, 98), Checked = true };
+        var newId = new RadioButton { Text = "Install as a new id", AutoSize = true, Location = new Point(12, 122) };
+        var idBox = new TextBox { Location = new Point(160, 120), Width = 200 };
+        var backup = new Label { Text = "The files this replaces are copied to a backup folder first, whatever you choose.", AutoSize = true, Location = new Point(12, 148) };
+        var ok = new Button { Text = "Update", DialogResult = DialogResult.OK, Location = new Point(360, 172) };
+        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new Point(450, 172) };
+        form.Controls.Add(keep);
+        form.Controls.Add(useDoc);
+        form.Controls.Add(sameId);
+        form.Controls.Add(newId);
+        form.Controls.Add(idBox);
+        form.Controls.Add(backup);
+        form.Controls.Add(ok);
+        form.Controls.Add(cancel);
+        if (form.ShowDialog(this) != DialogResult.OK) return null;
+        return new UpdateChoice
+        {
+            KeepLayouts = keep.Checked,
+            NewId = newId.Checked ? idBox.Text.Trim() : "",
+        };
+    }
+
+    /// <summary>The answer to the Update question.</summary>
+    sealed class UpdateChoice
+    {
+        public bool KeepLayouts;
+        public string NewId = "";
+    }
+
+
+    void BuildMap()
+    {
+        var document = _document;
+        if (document == null || !document.IsStudioDocument)
+        {
+            WriteLine("Choose a GlideLine course file first.");
+            return;
+        }
+        if (!_ConfirmLong(document)) return;
+        DraftFromWindow();
+        Run("building the scene (asset vendor, tree export, Unity build)", () =>
+        {
+            var entry = _runner.BuildMap(_draft);
+            RefreshCourses();
+            WriteLine(entry.Problem.Length > 0 ? entry.Problem : $"{entry.Id} validates.");
+        });
+    }
+
+    bool _ConfirmLong(StudioDocument document)
+    {
+        var courseId = _draft.DefaultCourseId();
+        var exists = File.Exists(Path.Combine(_state.CoursesFolder, courseId + ".json"));
+        var text = $"Build '{courseId}' from '{document.Name}'?\n"
+            + $"Studio checkout: {(string.IsNullOrEmpty(_state.StudioRoot) ? "not found - the asset stage needs one" : _state.StudioRoot)}\n"
+            + $"Unity editor: {(_state.UnityExe)}\n"
+            + $"Unity project: {(_state.UnityProject)}\n"
+            + $"This takes minutes and writes {_state.MapsFolder}\\{courseId}-map\\scene.bundle."
+            + (exists ? "\nAn installed course with this id will be replaced (its files are backed up first)." : "");
+        return MessageBox.Show(this, text, "Build the scene in Unity", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) == DialogResult.OK;
+    }
+
+    void DraftFromWindow()
+    {
+        _draft.DocumentPath = _documentPath.Text;
+        _draft.CourseId = _courseId.Text;
+        _draft.CourseName = _courseName.Text;
+        _draft.BaseCourse = ( _baseCourse.SelectedItem as BaseCourse)?.Id ?? "";
+        // Every layout the window holds is converted, into one course file, which is how a document
+        // with 9 layouts x 2 pins becomes one 18-hole course whose holes play different layouts.
+        _draft.ConvertAllLayouts = _draft.LayoutPlans.Count > 1;
+        _draft.MergeIntoOneCourse = true;
+        _draft.OneLayoutPerGameHole = false;
+        _draft.AssetPermissionReference = _permission.Text;
+        _draft.PlanLayoutId = _draft.EditedLayoutId;
+    }
+
+    void RefreshImportControls()
+    {
+        var hasDocument = _document?.IsStudioDocument == true;
+        var hasBase = _baseCourse.SelectedItem is BaseCourse;
+        var canBuild = hasDocument && !string.IsNullOrEmpty(_state.UnityExe) && !string.IsNullOrEmpty(_state.UnityProject);
+
+        _baseHint.Text = _catalogCourses.Count switch
+        {
+            0 => "This needs the catalog the game writes. Open Disc Golf Masters and pick a course in its selector, then press Refresh.",
+            _ => $"Base courses read from the catalog the game wrote ({_catalogCourses.Count} courses).",
+        };
+        _needUnity.Visible = string.IsNullOrEmpty(_state.UnityExe);
+        _needUnity.Text = string.IsNullOrEmpty(_state.UnityVersion)
+            ? "Install the Unity editor with Unity Hub"
+            : $"Install Unity {_state.UnityVersion} with Unity Hub";
+        _needNode.Visible = string.IsNullOrEmpty(_state.NodeExe);
+        _needStudio.Visible = string.IsNullOrEmpty(_state.StudioRoot);
+        _needHarness.Visible = string.IsNullOrEmpty(_state.StudioRoot) || !File.Exists(Path.Combine(_state.StudioRoot, "node_modules"));
+        _needPanel.Visible = hasDocument && !canBuild;
+        _playBuild.Enabled = hasDocument && canBuild;
+        _playOnBase.Enabled = hasDocument;
+        if (!hasDocument) _playOnBase.Checked = true;
+        if (!canBuild && _playBuild.Checked) _playOnBase.Checked = true;
+        _installButton.Text = hasDocument && File.Exists(Path.Combine(_state.CoursesFolder, _draft.DefaultCourseId() + ".json"))
+            ? "Update\u2026" : "Install";
+        _installButton.Enabled = hasDocument && hasBase;
+        _holeTable.Enabled = hasDocument;
+        _preview.Enabled = hasDocument;
+    }
+
+    void ShowImportPage()
+    {
+        _studioPanel.Visible = _radioStudio.Checked;
+        _palletPanel.Visible = _radioPallet.Checked;
+    }
+
+    /// <summary>
+    /// The folders this window works on, for the case a record beside the app does not answer. Only the
+    /// answers the header shows are set here; settings.json holds them and RefreshState re-reads them, so
+    /// a typed path that is not there is never used as if it were.
+    /// </summary>
+    void ChooseFolders()
+    {
+        var rows = new (string Label, string Value, string Tip)[]
+        {
+            ("Course library", _state.Settings.ContentFolder,
+                "Where Courses/ and Maps/ live. Left empty, the plugin's course-library.txt answers, else the plugin folder itself."),
+            ("Plugin folder", _state.Settings.PluginFolderOverride,
+                "The CustomCourseLoader folder the game loads. Left empty, loader-root.txt, the loader's doorstop config and the game folder answer."),
+            ("Unity project", _state.Settings.UnityProject,
+                "The scene-builder project. Needed for Build the GlideLine map."),
+            ("Unity editor", _state.Settings.UnityEditorPath,
+                "Editor\\Unity.exe. Needed for Build the GlideLine map."),
+            ("GlideLine checkout", _state.Settings.StudioRoot,
+                "A checkout of the Studio repo, with npm install run in it."),
+        };
+
+        var dialog = new Form
+        {
+            Text = "Folders this window works on",
+            ClientSize = new Size(640, rows.Length * 40 + 52),
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent,
+            MaximizeBox = false,
+            MinimizeBox = false,
+        };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = rows.Length + 1 };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
+        dialog.Controls.Add(grid);
+
+        var boxes = new List<TextBox>();
+        for (int index = 0; index < rows.Length; index++)
+        {
+            var (label, value, tip) = rows[index];
+            grid.Controls.Add(new Label { Text = label, AutoSize = true }, 0, index);
+            var box = new TextBox { Text = value, Dock = DockStyle.Fill };
+            Tip(box, tip);
+            boxes.Add(box);
+            grid.Controls.Add(box, 1, index);
+            var browse = new Button { Text = "Browse\u2026", Dock = DockStyle.Fill };
+            browse.Click += (_, _) =>
+            {
+                using var picker = new FolderBrowserDialog { Description = label, SelectedPath = value };
+                if (picker.ShowDialog(dialog) == DialogResult.OK) box.Text = picker.SelectedPath;
+            };
+            grid.Controls.Add(browse, 2, index);
+        }
+
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(0, 6, 0, 0) };
+        var clear = new Button { Text = "Clear the choices", Size = new Size(150, 26) };
+        clear.Click += (_, _) => { foreach (var box in boxes) box.Text = ""; };
+        buttons.Controls.Add(clear);
+        var save = new Button { Text = "Save", Size = new Size(90, 26) };
+        save.Click += (_, _) =>
+        {
+            var saved = _state.Settings;
+            saved.ContentFolder = boxes[0].Text.Trim();
+            saved.PluginFolderOverride = boxes[1].Text.Trim();
+            saved.UnityProject = boxes[2].Text.Trim();
+            saved.UnityEditorPath = boxes[3].Text.Trim();
+            saved.StudioRoot = boxes[4].Text.Trim();
+            try
+            {
+                saved.Save(_appDirectory);
+            }
+            catch (Exception error)
+            {
+                WriteLine("could not write settings.json beside the exe: " + error.Message);
+                return;
+            }
+            dialog.Close();
+            RefreshState();
+            for (int index = 0; index < boxes.Count; index++)
+            {
+                var typed = boxes[index].Text;
+                if (typed.Length == 0) continue;
+                var found = index switch
+                {
+                    0 => _state.ContentRoot,
+                    1 => _state.PluginFolder,
+                    2 => _state.UnityProject,
+                    3 => _state.UnityExe,
+                    _ => _state.StudioRoot,
+                };
+                if (!string.Equals(found, Path.GetFullPath(typed), StringComparison.OrdinalIgnoreCase))
+                    WriteLine($"'{rows[index].Label}' did not resolve as a folder this window can use; the header shows what it uses instead.");
+            }
+        };
+        buttons.Controls.Add(save);
+        grid.Controls.Add(buttons, 0, rows.Length);
+        dialog.ShowDialog();
+    }
+
+    void ChoosePallet()
+    {
+        var dialog = new OpenFileDialog { Filter = "Pallet archive (*.zip)|*.zip|All files (*.*)|*.*", Title = "Choose a BONELAB pallet ZIP (or extract it and choose a file inside)" };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        LoadPallet(dialog.FileName);
+    }
+
+    void LoadPallet(string path)
+    {
+        var source = PalletSource.Read(path, _palletPage.Text.Trim());
+        _palletSource = source;
+        _palletPath.Text = path;
+        foreach (var problem in source.Problems) WriteLine(problem);
+        _palletLine.Text = source.Pallets.Count > 0 ? source.SummaryLine : "No pallet catalog found in this file.";
+        _palletCatalog.Rows.Clear();
+        foreach (var pallet in source.Pallets) _palletCatalog.Rows.Add(pallet.Name, pallet.Version, pallet.CatalogPath);
+        _scenePick.Items.Clear();
+        if (source.Pallets.Count == 0) return;
+
+        // Only a scene the catalog pairs with a Unity bundle can be installed; the others are named in
+        // the log rather than offered as a choice that would fail.
+        foreach (var scene in source.Scenes(source.Pallets[0]))
+        {
+            if (scene.HasUnityScene) _scenePick.Items.Add(scene);
+            else WriteLine($"{scene.Name}: no scene bundle in this pallet, so it is not offered.");
+        }
+        if (_scenePick.Items.Count > 0) _scenePick.SelectedIndex = 0;
+        else WriteLine("This pallet carries no scene with a Unity bundle, so nothing can be added from it.");
+    }
+
+    void ImportPallet()
+    {
+        var source = _palletSource;
+        var scene = _scenePick.SelectedItem as PalletSource.SceneRow;
+        if (source == null || scene == null)
+        {
+            WriteLine("Choose a pallet and a scene first.");
+            return;
+        }
+        var pallet = source.Pallets.FirstOrDefault() ?? throw new InvalidOperationException("No pallet in this archive.");
+        var courseId = _palletId.Text.Length > 0 ? _palletId.Text : scene.Slug;
+        if (File.Exists(Path.Combine(_state.CoursesFolder, courseId + ".json")) &&
+            !Confirm($"'{courseId}' is already installed.\nReplace it with this scene?", "Replace this course?"))
+        {
+            WriteLine("Nothing was changed.");
+            return;
+        }
+        Run("adding the scene", () =>
+        {
+            var entry = _runner.ImportPallet(source, pallet, scene, courseId,
+                _palletName.Text.Length > 0 ? _palletName.Text : scene.Name,
+                _palletBase.SelectedItem?.ToString() ?? "CanonPark", (int)_palletHoles.Value);
+            RefreshCourses();
+            WriteLine(entry.Problem.Length > 0 ? entry.Problem : $"{entry.Id} validates.");
+        });
+    }
+}
+
+/// <summary>A one-line text question: a layout name, or the id to install a course under.</summary>
+static class AskPrompt
+{
+    public static string Ask(IWin32Window owner, string title, string hint)
+    {
+        var form = new Form { Text = title, ClientSize = new Size(460, 120), StartPosition = FormStartPosition.CenterParent };
+        form.Controls.Add(new Label { Text = hint, AutoSize = true, Location = new Point(12, 10) });
+        var input = new TextBox { Location = new Point(12, 40), Width = 420 };
+        form.Controls.Add(input);
+        form.Controls.Add(new Button { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(300, 76) });
+        form.Controls.Add(new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new Point(390, 76) });
+        return form.ShowDialog(owner) == DialogResult.OK ? input.Text : "";
+    }
+}
+
+/// <summary>The answer to the export question: the permission source and the author to credit.</summary>
+sealed class ExportAnswer
+{
+    public ExportAnswer(string permission, string author)
+    {
+        Permission = permission;
+        Author = author;
+    }
+
+    public string Permission;
+    public string Author;
+}
+
+/// <summary>A short question that is not a warning dialog: where the assets may be shared, and the author.</summary>
+static class ExportPrompt
+{
+    public static ExportAnswer Ask(IWin32Window owner, string text)
+    {
+        var form = new Form { Text = "Asset permission", ClientSize = new Size(520, 156), StartPosition = FormStartPosition.CenterParent };
+        form.Controls.Add(new Label { Text = text, AutoSize = true, MaximumSize = new Size(500, 0), Location = new Point(12, 10) });
+        form.Controls.Add(new Label { Text = "Permission source (required):", AutoSize = true, Location = new Point(12, 62) });
+        var input = new TextBox { Location = new Point(12, 78), Width = 480 };
+        form.Controls.Add(input);
+        form.Controls.Add(new Label { Text = "Author to credit (optional):", AutoSize = true, Location = new Point(12, 100) });
+        var author = new TextBox { Location = new Point(12, 116), Width = 480 };
+        form.Controls.Add(author);
+        var ok = new Button { Text = "Name them", DialogResult = DialogResult.OK, Location = new Point(360, 136) };
+        var answer = form.ShowDialog(owner);
+        return answer == DialogResult.OK ? new ExportAnswer(input.Text, author.Text) : new ExportAnswer("", "");
+    }
+}

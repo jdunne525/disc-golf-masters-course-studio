@@ -39,6 +39,8 @@ Use `ConvertGlideLineCourse.ps1` with one course document saved by GlideLine Stu
 
 The adapter needs the base course's per-hole distances and tee/pin variants: pass the Course Editor catalog with `-CatalogPath` (the generated `CourseEditor/catalog.js` inside the plugin folder), or give every hole's base distance in `-BaseLengths`. It stops rather than guessing. With no `-BaseCourse` or `-BaseLayout` it searches the catalog's built-in courses and takes the layout with the same hole count whose per-hole distances sit closest to the ported course's, because a hole laid onto a base hole of a very different length would drag its basket a long way across the base ground; name a course and layout when you want a particular ground. Each ported hole writes `basketAnchor: "tee"`, so its basket lands on the hole's own tee-to-basket vector measured from the base tee, which needs nothing about where the base basket stands. `-TeeLevel` and `-Pin` choose the GlideLine tee colour and pin when the document holds several, `-ObZones $false` drops out-of-bounds polygons, and the layout file is only replaced with `-Overwrite`.
 
+`-LayoutFile <plan>` ports a **hole plan** instead of the document's own layout list: a `Tools/CourseLayouts.cjs` layout file (schema version 2) says which Studio hole each game hole plays, its tee, pin, par and game tee pad, and how many holes the course plays. `-PlanLayout <id>` ports one layout of that plan; without it the plan's default layout is ported. The played holes are scored against the base holes in the plan's order, not the document's order, and a hole whose Studio hole the document no longer carries is reported rather than guessed.
+
 ~~~powershell
 .\Tools\ConvertGlideLineCourse.ps1 `
   -ProjectPath 'C:\Maps\thunder-hollow.dgcourse.json' `
@@ -52,6 +54,73 @@ The adapter needs the base course's per-hole distances and tee/pin variants: pas
 ~~~
 
 Ported: hole order, the played layout's tee colour and pin, the tee-to-basket line with its doglegs, the tee's aim, each hole's length and par (GlideLine's own PDGA rule, so climb, doglegs and foliage carry the par), and out-of-bounds areas and lines as per-hole OB polygons clipped to that hole's corridor. Left out: the terrain shape as ground, trees, structures, amenities, paths and roads, mandos, drop zones, and out-of-play areas that are not OB. A `courseOffsets` course plays the base course's ground and scenery, so every hole sits in its own tee's frame and holes are not placed relative to one another. `Tools/Samples/glideline-course.example.dgcourse.json` is a synthetic fixture, not a real course.
+
+## The Course Studio Manager window
+
+`Tools/CourseStudioManager` is the player's front end: one WinForms window, two tabs (**Courses**, **Import**),
+that lists the library and runs the scripts in this folder — it implements no conversion of its own. It is
+built and shipped with Course Studio (`New-ReleasePackage.ps1` builds it and puts `CourseStudioManager.exe`
+and its dll at the archive root; `Tools/build-installer.ps1` stages the same four files into the installer
+payload; `Setup-CourseStudio.ps1` makes it the desktop shortcut and the mod loader's control panel), and the
+web editor stays installed as it was, opened from a button inside the window.
+
+Build it with the project-local CLI:
+
+~~~powershell
+.\Tools\build-manager.ps1
+~~~
+
+Run the window with no arguments. Every other verb is the same program from a command line:
+
+~~~powershell
+.\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --status
+.\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --selftest
+.\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --install-zip <map-file.zip> [--overwrite]
+.\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --validate <course-id>
+.\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --remove-course <course-id>
+.\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --export-zip <course-id> [--out <zip>] [--permission <url or written permission>]
+.\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --import-doc <doc.dgcourse.json> [same switches]   # the window's own choice: build when Unity and its project are here, port when they are not
+.\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --port-course <doc.dgcourse.json> [--base-course <course>] [--plan <json|csv>] [--layout <id>] [--all-layouts] [--per-hole-layouts]
+.\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --build-map <doc.dgcourse.json> [same switches]
+.\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --import-pallet <pallet.zip|folder> --scene <name> [--base-course <course>] [--holes <n>] [--page <mod.io url>]
+.\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --render-preview <doc.dgcourse.json> [--id <course-id>]
+.\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --convert-card <preview.bmp> <card.png>
+~~~
+
+An installed map file is installed by the installer **inside** the archive, which is what a package made by
+any Course Studio version installs under; `Tools/Install-CourseModPackage.ps1` in this folder has no
+manifest beside it and refuses anything but an extracted package. The window reads the manifest the same way
+that installer and the editor's Install page do — `files[]` paths under `courses/` — and refuses on
+**course ids**: a library that answers an id in a differently named file is refused by that file's name,
+because a second course JSON with the same id is something the loader will not load.
+
+`--selftest` runs the offline checks with no window, no game and no player data: ZIP header rules, the map-file
+rules against a synthetic package and a disposable library (the installer carried inside the archive is the
+one that runs, the manifest's own fields, the course-id collision naming the file that holds it, the overwrite
+refusal and its backup, the ledger kind and manifest version), the layout file and CSV round trip, hole-order
+rules, named layout variants, the document reader, the library
+list and its bundle paths, the ledger round trip and its badges, the pallet reader over a synthetic Marrow
+catalog, the BMP-to-PNG card conversion, the plan shapes an Install writes, the Update rules, and script
+resolution. It exits non-zero when a check fails. The window refuses to write anything while DGM is
+running, keeps every install record in `import-ledger.json` beside the library, backs up what it replaces,
+and never offers a ZIP export for a BONELAB course, whose bundle is someone else's packed pallet content.
+
+## The hole plan and its CSV
+
+`Tools/CourseLayouts.cjs` is the record of which Studio hole, tee, pin, par and game pad each in-game hole
+plays, and the CSV face of the same plan (`pos,hole,pad,pin,par`, optional leading layout column):
+
+~~~powershell
+node .\Tools\CourseLayouts.cjs export --document <doc> [--course <installed json>] --out <plan.json>
+node .\Tools\CourseLayouts.cjs check  --document <doc> --layout-file <plan.json>
+node .\Tools\CourseLayouts.cjs csv-out --document <doc> --layout-file <plan.json> --out <csv>
+node .\Tools\CourseLayouts.cjs csv-in  --document <doc> --csv <csv> --out <plan.json>
+~~~
+
+The web editor's Hole & tee table, this script and the manager write and read the same file; see
+`docs/COURSE_LAYOUT_WORKFLOW.md` and `Tools/Samples/hole-plan.example.csv`. Run
+`node --test .\Tools\TestCourseLayouts.cjs` and `node --test .\Tools\TestCourseLayoutTable.cjs` for the
+plan file, the CSV, the legacy three-column form and the generator's use of the plan.
 
 ## Normalized course-layout converter
 

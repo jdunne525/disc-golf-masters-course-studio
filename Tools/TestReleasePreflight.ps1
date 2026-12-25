@@ -92,7 +92,7 @@ try {
         }
         Invoke-PowerShellCheck 'Release archive asset-boundary policy' (Join-Path $projectRoot 'Tools\TestReleasePackagePolicy.ps1') @{}
         Invoke-PowerShellCheck 'Git ignore boundaries' (Join-Path $projectRoot 'Tools\TestGitIgnore.ps1') @{}
-        Invoke-ExternalCheck 'Course Editor, map catalog, and settings checks' $nodeCommand.Source @('--test', '.\Tools\TestCourseEditorExport.cjs', '.\Tools\TestMapCatalog.cjs', '.\Tools\TestMapLightingSettings.cjs', '.\Tools\TestCourseLayoutTable.cjs')
+        Invoke-ExternalCheck 'Course Editor, map catalog, and settings checks' $nodeCommand.Source @('--test', '.\Tools\TestCourseEditorExport.cjs', '.\Tools\TestMapCatalog.cjs', '.\Tools\TestMapLightingSettings.cjs', '.\Tools\TestCourseLayoutTable.cjs', '.\Tools\TestCourseLayouts.cjs')
         Write-Host "`n=== CourseEditor JavaScript syntax ==="
         foreach ($editorScript in (Get-ChildItem -LiteralPath (Join-Path $projectRoot 'CourseEditor') -Filter '*.js' -File -Recurse)) {
             & $nodeCommand.Source --check $editorScript.FullName
@@ -111,6 +111,10 @@ try {
         foreach ($checkProject in $checkProjects) {
             Invoke-ExternalCheck "Pure C# checks: $checkProject" $dotnetCommand @('run', '--project', $checkProject, '--configuration', 'Release')
         }
+
+        # The manager window's offline checks run through its own project: --selftest opens no window,
+        # reads no game, and writes only temporary fixtures.
+        Invoke-ExternalCheck 'Course Studio Manager self test' $dotnetCommand @('run', '--project', 'Tools\CourseStudioManager\CourseStudioManager.csproj', '--configuration', 'Release', '--', '--selftest')
 
         if (-not [string]::IsNullOrWhiteSpace($DraftArchivePath)) {
             $archiveFullPath = (Resolve-Path -LiteralPath $DraftArchivePath).Path

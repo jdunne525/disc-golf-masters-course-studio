@@ -69,6 +69,9 @@ try {
         }
         if ([IO.Path]::GetExtension($entryPath) -ieq '.dll' -and
             $entryPath -cne 'BepInEx/plugins/CustomCourseLoader/CustomCourseLoader.dll' -and
+            # The Course Studio Manager ships at the package root, beside the setup script. Only its
+            # own dll, at that path - a dll anywhere else is someone else's binary.
+            $entryPath -cne 'CourseStudioManager.dll' -and
             $entryPath -notmatch '(^|/)vendor/mod-loader/') {
             throw "Archive contains an unexpected DLL: $entryPath"
         }
@@ -90,6 +93,10 @@ try {
         'THIRD_PARTY_NOTICES.md',
         'AGENTS.md',
         'BepInEx/plugins/CustomCourseLoader/CustomCourseLoader.dll',
+        'CourseStudioManager.exe',
+        'CourseStudioManager.dll',
+        'CourseStudioManager.runtimeconfig.json',
+        'CourseStudioManager.deps.json',
         'BepInEx/plugins/CustomCourseLoader/Courses/SampleMeadowNine.json',
         'Source/CustomCourseLoader/Tools/Samples/SampleMeadowNine.json',
         'BepInEx/plugins/CustomCourseLoader/CourseEditor/index.html',
@@ -286,7 +293,7 @@ try {
         }
     }
 
-    $editorScripts = @('app-core.js', 'app-library.js', 'app-inspector.js', 'app-map.js', 'app-files.js', 'app-settings.js', 'app-events.js', 'app-utils.js', 'app.js')
+    $editorScripts = @('app-core.js', 'app-layouts.js', 'app-library.js', 'app-inspector.js', 'app-map.js', 'app-files.js', 'app-settings.js', 'app-events.js', 'app-utils.js', 'app.js')
     $htmlEntry = Get-ZipEntryByPath 'BepInEx/plugins/CustomCourseLoader/CourseEditor/index.html'
     $htmlReader = [IO.StreamReader]::new($htmlEntry.Open())
     try { $html = $htmlReader.ReadToEnd() } finally { $htmlReader.Dispose() }

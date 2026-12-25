@@ -92,7 +92,7 @@ try {
             PluginDirectory = $samplePluginRoot
         }
 
-        Invoke-Native 'Course Editor and map-catalog tests' $node @('--test', '.\Tools\TestCourseEditorExport.cjs', '.\Tools\TestMapCatalog.cjs', '.\Tools\TestMapLightingSettings.cjs', '.\Tools\TestTeeCardSettings.cjs', '.\Tools\TestCourseLayoutTable.cjs')
+        Invoke-Native 'Course Editor and map-catalog tests' $node @('--test', '.\Tools\TestCourseEditorExport.cjs', '.\Tools\TestMapCatalog.cjs', '.\Tools\TestMapLightingSettings.cjs', '.\Tools\TestTeeCardSettings.cjs', '.\Tools\TestCourseLayoutTable.cjs', '.\Tools\TestCourseLayouts.cjs')
         Write-Host "`n=== CourseEditor JavaScript syntax ==="
         foreach ($script in (Get-ChildItem -LiteralPath (Join-Path $projectRoot 'CourseEditor') -Filter '*.js' -File -Recurse)) {
             Invoke-Native $script.FullName $node @('--check', $script.FullName)
@@ -126,6 +126,10 @@ try {
         foreach ($checkProject in $checkProjects) {
             Invoke-Native "Pure C# checks: $checkProject" $dotnet @('run', '--project', $checkProject, '--configuration', 'Release')
         }
+
+        # The manager window's offline checks: its own project, run with --selftest so no window opens,
+        # no game is read, and every fixture lives in a temporary folder.
+        Invoke-Native 'Course Studio Manager self test' $dotnet @('run', '--project', 'Tools\CourseStudioManager\CourseStudioManager.csproj', '--configuration', 'Release', '--', '--selftest')
     }
     finally {
         Pop-Location

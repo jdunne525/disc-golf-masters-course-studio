@@ -7,6 +7,12 @@ param(
     [string]$BaseLayout = '',
     [string]$TeeLevel = '',
     [string]$Pin = '',
+    # The hole plan (Tools/CourseLayouts.cjs layout file): which Studio hole each game hole plays, with
+    # its tee, pin, par and game tee pad, and how many holes the course plays. -PlanLayout picks which
+    # layout of the plan to port; without it the plan's default layout is used. The name is
+    # -PlanLayout, not -Layout: that name collides with the output layout object built here.
+    [string]$LayoutFile = '',
+    [string]$PlanLayout = '',
     [string]$CourseId = '',
     [string]$CourseName = '',
     [string[]]$BaseLengths = @(),
@@ -33,6 +39,10 @@ $ErrorActionPreference = 'Stop'
 # doglegs, the tee's aim, the hole's length, its par (GlideLine's own PDGA rule, so climb, doglegs and
 # foliage carry the par), and out-of-bounds areas and lines as per-hole OB polygons clipped to the
 # hole's own corridor.
+# With -LayoutFile (Tools/CourseLayouts.cjs layout file, schemaVersion 2) the hole plan is the course:
+# each game hole names the Studio hole it comes from, the tee and pin it plays, the par it carries and
+# the game tee pad it stands on, and the plan's hole count says how many holes the course plays. A
+# version 1 file names no Studio hole, so the document's own hole order stays the course.
 # What is left out: the terrain shape and elevation as ground, trees, structures, amenities, paths and
 # roads, mandos, drop zones, and out-of-play areas that are not OB. DGM plays the base course's ground,
 # so each hole is laid out in its own tee's frame; holes are not placed relative to one another.
@@ -44,7 +54,7 @@ $ErrorActionPreference = 'Stop'
 
 $allowedBases = @('CanonPark', 'MinokaSprings', 'BaldurDgc', 'MapleHill', 'ChampionsLanding', 'WinthropGold', 'NokiaDiscGolfPark', 'Terminalen')
 $teeOrder = @('gold', 'blue', 'white', 'red', 'green', 'purple')
-$pinOrder = @('a', 'b', 'c', 'd')
+$pinOrder = @('a', 'b', 'c', 'd', 'e')
 # GlideLine's par table in feet per tee colour: where par 4, par 5 and par 6 begin.
 $parThresholds = @{
     gold   = @(250, 625, 1000)
@@ -646,7 +656,61 @@ $layoutTee = $layoutTee.ToLowerInvariant()
 $layoutPin = $layoutPin.ToLowerInvariant()
 if ($layoutTee -notin $teeOrder) { throw "Tee colour '$layoutTee' is not one of: $($teeOrder -join ', ')." }
 if ($layoutPin -notin $pinOrder) { throw "Pin position '$layoutPin' is not one of: a, b, c, d." }
+# The hole plan, when one is given. Version 2 names the Studio hole behind each game hole, so the
+# course the port writes is the plan's hole list - which may be fewer holes than the document carries,
+# and may name any Studio hole for each. A version 1 file names no Studio hole, and the document's own
+# hole order stays the course, exactly as every port before.
+$planEntry = $null
+$planSchema = 1
+if (-not [string]::IsNullOrWhiteSpace($LayoutFile)) {
+    if (-not (Test-Path -LiteralPath $LayoutFile -PathType Leaf)) { throw "No hole plan file at -LayoutFile '$LayoutFile'." }
+    $plan = $null
+    try { $plan = Get-Content -LiteralPath $LayoutFile -Raw | ConvertFrom-Json } catch { throw "Could not parse the hole plan '$LayoutFile': $($_.Exception.Message)" }
+    $planSchema = [int]$plan.schemaVersion
+    $planLayouts = @($plan.layouts)
+    if ($planLayouts.Count -eq 0) { throw "The hole plan '$LayoutFile' names no layout." }
+    if (-not [string]::IsNullOrWhiteSpace($PlanLayout)) {
+        $planEntry = @($planLayouts | Where-Object { $_.id -eq $PlanLayout -or $_.name -eq $PlanLayout })[0]
+        if ($null -eq $planEntry) { throw "The hole plan has no layout '$PlanLayout'; it names $(@($planLayouts | ForEach-Object { $_.id }) -join ', ')" }
+    }
+    else {
+        $planEntry = @($planLayouts | Where-Object { $_.id -eq $plan.defaultLayout })[0]
+        if ($null -eq $planEntry) { $planEntry = $planLayouts[0] }
+    }
+    # A chosen tee or pin on the command line still wins over the plan.
+    if ([string]::IsNullOrWhiteSpace($TeeLevel) -and -not [string]::IsNullOrWhiteSpace([string]$planEntry.tee)) { $layoutTee = ([string]$planEntry.tee).ToLowerInvariant() }
+    if ([string]::IsNullOrWhiteSpace($Pin) -and -not [string]::IsNullOrWhiteSpace([string]$planEntry.pin)) { $layoutPin = ([string]$planEntry.pin).ToLowerInvariant() }
+    if ($layoutTee -notin $teeOrder) { throw "The hole plan's tee colour '$layoutTee' is not one of: $($teeOrder -join ', ')." }
+    if ($layoutPin -notin $pinOrder) { throw "The hole plan's pin position '$layoutPin' is not one of: $($pinOrder -join ', ')." }
+}
+
+# The game tee pad a plan names. A Studio level with no game pad (green, purple) is left to the
+# course's own variant rather than rounded to a nearby colour.
+function Get-PlanTeeVariant([string]$Pad, [string]$TeeWord) {
+    $word = if (-not [string]::IsNullOrWhiteSpace($Pad)) { $Pad.ToLowerInvariant() } else { $TeeWord.ToLowerInvariant() }
+    if ($word -eq 'default' -or $word -eq 'white') { return 'Default' }
+    if ($word -eq 'blue') { return 'Blue' }
+    if ($word -eq 'red') { return 'Red' }
+    if ($word -eq 'yellow' -or $word -eq 'gold') { return 'Yellow' }
+    if ($word -eq 'black') { return 'Black' }
+    return ''
+}
+function Get-PlanPinVariant([string]$PinWord) {
+    $word = [string]$PinWord
+    if (-not [string]::IsNullOrWhiteSpace($word)) { $word = $word.ToLowerInvariant() }
+    switch -Exact ($word) {
+        'a' { return 'Default' }
+        'b' { return 'Blue' }
+        'c' { return 'Red' }
+        'd' { return 'Yellow' }
+        'e' { return 'Black' }
+        default { return '' }
+    }
+}
+
 $layoutName = if ($null -ne $activeLayout -and -not [string]::IsNullOrWhiteSpace([string]$activeLayout.name)) { [string]$activeLayout.name } else { $layoutTee }
+# The layout the plan ports is the one the plan names, when it carries a name of its own.
+if ($null -ne $planEntry -and -not [string]::IsNullOrWhiteSpace([string]$planEntry.name)) { $layoutName = [string]$planEntry.name }
 
 # Hole numbers in the order they are played: a hole's own number, or the first free one, as GlideLine
 # numbers a course with no numbers typed in.
@@ -670,10 +734,71 @@ $playOrder = @(0..($holes.Count - 1) | Sort-Object { $holeNumbers[$_] })
 $orderedHoles = @($playOrder | ForEach-Object { $holes[$_] })
 $orderedNumbers = @($playOrder | ForEach-Object { $holeNumbers[$_] })
 
-function Get-HoleTee([string]$HoleId) {
+# The holes the port writes, in the order the game plays them. With a version 2 plan these are the
+# plan's rows: each game hole names the Studio hole it comes from, the tee and pin it plays, and the
+# par it carries. Without a plan it is the document's hole order, as every port before.
+$holesByNumber = @{}
+for ($position = 0; $position -lt $orderedHoles.Count; $position++) { $holesByNumber[[int]$orderedNumbers[$position]] = $orderedHoles[$position] }
+$planDriven = ($null -ne $planEntry) -and ($planSchema -ge 2) -and ([int]$planEntry.holeCount -gt 0)
+$played = [System.Collections.Generic.List[object]]::new()
+if ($planDriven) {
+    for ($pos = 1; $pos -le [int]$planEntry.holeCount; $pos++) {
+        $property = $planEntry.holes.PSObject.Properties["$pos"]
+        $sel = if ($null -ne $property) { $property.Value } else { $null }
+        $source = if ($null -ne $sel -and $null -ne $sel.source) { [int]$sel.source } else { $pos }
+        $docHole = $holesByNumber[[int]$source]
+        if ($null -eq $docHole) { throw "game hole $pos names Studio hole $source, which the document does not carry" }
+        $teeWord = if ($null -ne $sel -and -not [string]::IsNullOrWhiteSpace([string]$sel.tee)) { ([string]$sel.tee).ToLowerInvariant() } else { $layoutTee }
+        $pinWord = if ($null -ne $sel -and -not [string]::IsNullOrWhiteSpace([string]$sel.pin)) { ([string]$sel.pin).ToLowerInvariant() } else { $layoutPin }
+        if ($teeWord -notin $teeOrder) { throw "game hole $pos names tee '$teeWord', which is not one of: $($teeOrder -join ', ')" }
+        if ($pinWord -notin $pinOrder) { throw "game hole $pos names pin '$pinWord', which is not one of: $($pinOrder -join ', ')" }
+        $selPar = if ($null -ne $sel -and $null -ne $sel.par) { [int]$sel.par } else { $null }
+        $selPad = ''
+        if ($null -ne $sel -and -not [string]::IsNullOrWhiteSpace([string]$sel.pad)) { $selPad = ([string]$sel.pad).ToLowerInvariant() }
+        # A row that names a tee or a pin means that exact one: the document not carrying it is a
+        # mistake in the plan, not something to round to the nearest colour. A row that names nothing
+        # keeps the older fallback of the layout's own selection.
+        $teeNamed = ($null -ne $sel) -and -not [string]::IsNullOrWhiteSpace([string]$sel.tee)
+        $pinNamed = ($null -ne $sel) -and -not [string]::IsNullOrWhiteSpace([string]$sel.pin)
+        $played.Add([pscustomobject]@{
+            Pos = $pos
+            Hole = $docHole
+            StudioNumber = $source
+            Tee = $teeWord
+            Pin = $pinWord
+            Par = $selPar
+            Pad = $selPad
+            TeeNamed = $teeNamed
+            PinNamed = $pinNamed
+            Named = ($teeNamed -or $pinNamed)
+        })
+    }
+    if ($played.Count -gt 18) { throw "the hole plan plays $($played.Count) holes; a course holds at most 18" }
+    $planRemapped = @($played | Where-Object { $_.Pos -ne $_.StudioNumber }).Count
+}
+else {
+    for ($position = 0; $position -lt $orderedHoles.Count; $position++) {
+        $played.Add([pscustomobject]@{
+            Pos = $position + 1
+            Hole = $orderedHoles[$position]
+            StudioNumber = $orderedNumbers[$position]
+            Tee = $layoutTee
+            Pin = $layoutPin
+            Par = $null
+            Pad = ''
+            TeeNamed = $false
+            PinNamed = $false
+            Named = $false
+        })
+    }
+}
+
+function Get-HoleTee([string]$HoleId, [string]$TeeWord, [bool]$Exact = $false) {
+    if ([string]::IsNullOrWhiteSpace($TeeWord)) { $TeeWord = $layoutTee }
     $tees = @($items | Where-Object { $_.type -eq 'tee' -and [string]$_.holeId -eq $HoleId })
     if ($tees.Count -eq 0) { return $null }
-    $wanted = $teeOrder.IndexOf($layoutTee)
+    if ($Exact) { return @(Get-SortedBy $tees { ([string]$_.level).ToLower() -eq $TeeWord })[0] }
+    $wanted = $teeOrder.IndexOf($TeeWord)
     return @(Get-SortedBy $tees {
         $level = ([string]$_.level).ToLower()
         $index = $teeOrder.IndexOf($level)
@@ -681,10 +806,12 @@ function Get-HoleTee([string]$HoleId) {
     })[0]
 }
 
-function Get-HoleBasket([string]$HoleId) {
+function Get-HoleBasket([string]$HoleId, [string]$PinWord, [bool]$Exact = $false) {
+    if ([string]::IsNullOrWhiteSpace($PinWord)) { $PinWord = $layoutPin }
     $baskets = @($items | Where-Object { $_.type -eq 'basket' -and ([string]$_.holeId -eq $HoleId -or @($_.alsoHoles) -contains $HoleId) })
     if ($baskets.Count -eq 0) { return $null }
-    $wanted = @($baskets | Where-Object { ([string]$_.position).ToLower() -eq $layoutPin })
+    $wanted = @($baskets | Where-Object { ([string]$_.position).ToLower() -eq $PinWord })
+    if ($Exact) { return @($wanted)[0] }
     if ($wanted.Count -gt 0) { return @($wanted)[0] }
     return @(Get-SortedBy $baskets {
         $position = ([string]$_.position).ToLower()
@@ -735,23 +862,30 @@ function Get-LinePath([object]$LineItem) {
 }
 
 $treePoints = @(foreach ($item in @($items | Where-Object { $_.type -eq 'tree' })) { Get-PlanPoint $item 'tree' })
-$holeIds = @($orderedHoles | ForEach-Object { [string]$_.id })
+$holeIds = @($played | ForEach-Object { [string]$_.Hole.id })
 $elevationFactor = 3
 if ($null -ne $document.rules -and $null -ne $document.rules.elevationFactor) {
     $elevationFactor = Assert-Number $document.rules.elevationFactor 'rules.elevationFactor' 0 20
 }
 
 $portableHoles = [System.Collections.Generic.List[object]]::new()
-foreach ($position in 0..($orderedHoles.Count - 1)) {
-    $hole = $orderedHoles[$position]
-    $number = $orderedNumbers[$position]
-    if ($null -eq $hole -or [string]::IsNullOrWhiteSpace([string]$hole.id)) { throw "holes[$position] has no id; every GlideLine hole needs one." }
+foreach ($entry in $played) {
+    $hole = $entry.Hole
+    $number = $entry.Pos
+    $studioNote = if ($number -ne $entry.StudioNumber) { " (Studio hole $($entry.StudioNumber))" } else { '' }
+    if ($null -eq $hole -or [string]::IsNullOrWhiteSpace([string]$hole.id)) { throw "game hole $number has no Studio hole behind it; every GlideLine hole needs an id." }
     $holeId = [string]$hole.id
 
-    $teeItem = Get-HoleTee $holeId
-    $basketItem = Get-HoleBasket $holeId
-    if ($null -eq $teeItem) { throw "Hole $number ('$holeId') has no tee to play: no tee of colour '$layoutTee' or any other colour. Add one in GlideLine Studio." }
-    if ($null -eq $basketItem) { throw "Hole $number ('$holeId') has no basket. Add one in GlideLine Studio." }
+    $teeItem = Get-HoleTee $holeId $entry.Tee $entry.TeeNamed
+    $basketItem = Get-HoleBasket $holeId $entry.Pin $entry.PinNamed
+    if ($null -eq $teeItem) {
+        if ($entry.Named) { throw "game hole $number$studioNote asks for tee '$($entry.Tee)', which the document does not carry for hole '$holeId'. Change the hole plan or add the tee in GlideLine Studio." }
+        throw "Hole $number$studioNote ('$holeId') has no tee to play: no tee of colour '$($entry.Tee)' or any other colour. Add one in GlideLine Studio."
+    }
+    if ($null -eq $basketItem) {
+        if ($entry.Named) { throw "game hole $number$studioNote asks for pin '$($entry.Pin)', which the document does not carry for hole '$holeId'. Change the hole plan or add the basket in GlideLine Studio." }
+        throw "Hole $number$studioNote ('$holeId') has no basket. Add one in GlideLine Studio."
+    }
     $tee = Get-PlanPoint $teeItem "tee '$($teeItem.id)'"
     $basket = Get-PlanPoint $basketItem "basket '$($basketItem.id)'"
 
@@ -762,7 +896,7 @@ foreach ($position in 0..($orderedHoles.Count - 1)) {
 
     $line = @(@(@($tee) + @($doglegs)) + @($basket))
     $lengthFeet = Get-PathLength $line
-    if ($lengthFeet -le 0) { throw "Hole $number ('$holeId') has its tee and basket at the same place." }
+    if ($lengthFeet -le 0) { throw "Hole $number$studioNote ('$holeId') has its tee and basket at the same place." }
     $smoothed = Smooth-Path $line 10
 
     $aimDegrees = Get-TeeAimDegrees $hole $teeItem $tee $basket
@@ -784,7 +918,7 @@ foreach ($position in 0..($orderedHoles.Count - 1)) {
     $foliage = 'light'
     if ($null -ne $hole.foliage) { $foliage = ([string]$hole.foliage).ToLower() }
     elseif ($treesInFairway -ge (Get-Maximum 3 ($lengthFeet / 60))) { $foliage = 'heavy' }
-    if ($foliage -notin @('light', 'heavy')) { throw "Hole $number ('$holeId') has foliage '$foliage'; GlideLine uses 'light' or 'heavy'." }
+    if ($foliage -notin @('light', 'heavy')) { throw "Hole $number$studioNote ('$holeId') has foliage '$foliage'; GlideLine uses 'light' or 'heavy'." }
 
     $turnTotal = 0.0
     for ($k = 1; $k -lt $line.Count - 1; $k++) {
@@ -806,10 +940,11 @@ foreach ($position in 0..($orderedHoles.Count - 1)) {
     if ($effectiveFeet -lt 0) { $effectiveFeet = 0 }
 
     $par = $null
-    if ($null -ne $teeItem.par) { $par = Assert-Number $teeItem.par 'tee.par' 1 8 -Integer }
+    if ($null -ne $entry.Par) { $par = Assert-Number $entry.Par 'hole plan par' 1 8 -Integer }
+    elseif ($null -ne $teeItem.par) { $par = Assert-Number $teeItem.par 'tee.par' 1 8 -Integer }
     elseif ($null -ne $hole.par) { $par = Assert-Number $hole.par 'hole.par' 1 8 -Integer }
     else {
-        $limits = $parThresholds[$layoutTee]
+        $limits = $parThresholds[$entry.Tee]
         if ($effectiveFeet -lt $limits[1]) { $par = 3 }
         elseif ($effectiveFeet -lt $limits[2]) { $par = 4 }
         elseif ($effectiveFeet -lt $limits[2] + ($limits[2] - $limits[1])) { $par = 5 }
@@ -899,7 +1034,11 @@ foreach ($position in 0..($orderedHoles.Count - 1)) {
 
     $portableHoles.Add([pscustomobject]@{
         Number = $number
+        StudioNumber = $entry.StudioNumber
         Id = $holeId
+        # The pad and pin the hole plan names, when it names them; empty means the base course's own.
+        TeeVariant = if ($planDriven) { Get-PlanTeeVariant $entry.Pad $entry.Tee } else { '' }
+        PinVariant = if ($planDriven) { Get-PlanPinVariant $entry.Pin } else { '' }
         LengthMeters = [int][Math]::Max(1, [Math]::Round($lengthFeet * $metersPerFoot, 0))
         Par = [int]$par
         AimDegrees = $aimDegrees
@@ -1028,13 +1167,20 @@ for ($position = 0; $position -lt $portableHoles.Count; $position++) {
         }
     }
 
+    # The pad and pin the hole plan names win over the base course's own; when the plan names
+    # nothing, the hole keeps the variant the base layout gives it.
+    $pinVariant = if ([string]::IsNullOrWhiteSpace($hole.PinVariant)) { $basePinVariants[$position] } else { $hole.PinVariant }
+    $teeVariant = if ([string]::IsNullOrWhiteSpace($hole.TeeVariant)) { $baseTeeVariants[$position] } else { $hole.TeeVariant }
+
     if ($CoordinateSpace -eq 'unityWorld') {
+        $unityPinVariant = if ([string]::IsNullOrWhiteSpace($hole.PinVariant)) { 'Default' } else { $hole.PinVariant }
+        $unityTeeVariant = if ([string]::IsNullOrWhiteSpace($hole.TeeVariant)) { 'Default' } else { $hole.TeeVariant }
         $convertedHoles.Add([ordered]@{
             par = $hole.Par
             lengthMeters = $hole.LengthMeters
             shotLimit = 0
-            pinVariant = 'Default'
-            teeVariant = 'Default'
+            pinVariant = $unityPinVariant
+            teeVariant = $unityTeeVariant
             teeYawDegrees = 0
             basketYawDegrees = 0
             teeEnabled = $false
@@ -1044,19 +1190,20 @@ for ($position = 0; $position -lt $portableHoles.Count; $position++) {
             basketPosition = $hole.BasketWorld
             obZones = @($zones)
         })
-        $report.Add(('hole {0}: {1} m, par {2}, tee aim {3:F0} deg, tee ({4:F1}, {5:F1}, {6:F1}) m, basket ({7:F1}, {8:F1}, {9:F1}) m, OB zones {10}, foliage {11}, elevation change {12:F1} ft' -f
+        $remapNote = if ($number -ne $hole.StudioNumber) { " from Studio hole $($hole.StudioNumber)" } else { '' }
+        $report.Add(('hole {0}: {1} m, par {2}, tee aim {3:F0} deg, tee ({4:F1}, {5:F1}, {6:F1}) m, basket ({7:F1}, {8:F1}, {9:F1}) m, OB zones {10}, foliage {11}, elevation change {12:F1} ft{13}' -f
             $number, $hole.LengthMeters, $hole.Par, $hole.AimDegrees,
             $hole.TeeWorld.x, $hole.TeeWorld.y, $hole.TeeWorld.z,
             $hole.BasketWorld.x, $hole.BasketWorld.y, $hole.BasketWorld.z,
-            $zones.Count, $hole.Foliage, $hole.ElevationChangeFeet))
+            $zones.Count, $hole.Foliage, $hole.ElevationChangeFeet, $remapNote))
     }
     else {
         $convertedHoles.Add([ordered]@{
             par = $hole.Par
             lengthMeters = $hole.LengthMeters
             shotLimit = 0
-            pinVariant = $basePinVariants[$position]
-            teeVariant = $baseTeeVariants[$position]
+            pinVariant = $pinVariant
+            teeVariant = $teeVariant
             teeYawDegrees = 0
             basketYawDegrees = 0
             teeEnabled = $false
@@ -1071,8 +1218,9 @@ for ($position = 0; $position -lt $portableHoles.Count; $position++) {
             }
             obZones = @($zones)
         })
-        $report.Add(('hole {0}: {1} m, par {2}, tee aim {3:F0} deg, basket {4:F1} m right / {5:F1} m forward from the base tee, base hole {6} m, OB zones {7}, foliage {8}, elevation change {9:F1} ft' -f
-            $number, $hole.LengthMeters, $hole.Par, $hole.AimDegrees, $basketRight, ($hole.BasketForwardFeet * $metersPerFoot), $baseHoleLengths[$position], $zones.Count, $hole.Foliage, $hole.ElevationChangeFeet))
+        $remapNote = if ($number -ne $hole.StudioNumber) { " from Studio hole $($hole.StudioNumber)" } else { '' }
+        $report.Add(('hole {0}: {1} m, par {2}, tee aim {3:F0} deg, basket {4:F1} m right / {5:F1} m forward from the base tee, base hole {6} m, OB zones {7}, foliage {8}, elevation change {9:F1} ft{10}' -f
+            $number, $hole.LengthMeters, $hole.Par, $hole.AimDegrees, $basketRight, ($hole.BasketForwardFeet * $metersPerFoot), $baseHoleLengths[$position], $zones.Count, $hole.Foliage, $hole.ElevationChangeFeet, $remapNote))
     }
 }
 
@@ -1149,5 +1297,9 @@ if ($CoordinateSpace -eq 'unityWorld') {
     Write-Host "Left out of the DGM layout: $($leftOut -join '; '). DGM plays the base course's own ground, trees and structures."
 }
 Write-Host "Base course and hole framing from $baseLengthSource."
+if ($planDriven) {
+    $planRemapNote = if ($planRemapped -gt 0) { ", $planRemapped of them from a different Studio hole" } else { '' }
+    Write-Host "Hole plan $([IO.Path]::GetFileName($LayoutFile)) layout $($planEntry.id): $($played.Count) hole(s)$planRemapNote."
+}
 Write-Host "Converted '$courseTitle' to interchange layout: $outputPath"
 Write-Host "Next: .\Tools\ConvertCourseLayoutJson.ps1 -LayoutPath '$outputPath' -PluginDirectory '<CustomCourseLoader folder>'"

@@ -96,6 +96,13 @@ SelectDirBrowseLabel=To continue, click Next. To choose a different folder, clic
 ; and it is ticked by default, because it is how the editor is opened again.
 Name: "desktopicon"; Description: "Create a shortcut on the Desktop for the Course Studio editor"; GroupDescription: "Extras:"
 
+[InstallDelete]
+; The shortcut this setup used to write: the web editor by itself. The window replaces it, so the old
+; name is removed rather than left beside the new one - a person would otherwise find two entries and
+; no way to tell which one opens what.
+Type: files; Name: "{autodesktop}\Disc Golf Course Studio.lnk"
+Type: files; Name: "{group}\Disc Golf Course Studio.lnk"
+
 [Files]
 ; The package as it is staged: the plugin beside the Course Editor, the scripts that install them, the
 ; pinned mod loader (library, command line, manager), CourseStudioEditor.cmd, and loader-package.zip -
@@ -105,14 +112,16 @@ Name: "desktopicon"; Description: "Create a shortcut on the Desktop for the Cour
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-; The editor is what a person comes back for. Its target reads loader-root.txt, so the shortcut opens
-; the plugin the game actually loads - this folder's copy or the folder of the mod that brought the
-; loader first. The mod loader's manager keeps its own shortcuts, written by the loader into
+; The window is what a person comes back for: it finds the library, installs a map file and imports a
+; GlideLine course, and it opens the web editor from inside. The editor's cmd stays in the payload -
+; the window's buttons run it, and it still reads loader-root.txt to reach the plugin the game actually
+; loads. The mod loader's manager keeps its own shortcuts, written by the loader into
 ; Start Menu\Programs\Disc Golf Masters and always on the Desktop; this setup neither writes nor
 ; removes those.
-Name: "{group}\Disc Golf Course Studio"; Filename: "{app}\CourseStudioEditor.cmd"
-Name: "{group}\Disc Golf Course Studio - mod loader status"; Filename: "{app}\Tools\Loader.cmd"; Parameters: "status"
-Name: "{autodesktop}\Disc Golf Course Studio"; Filename: "{app}\CourseStudioEditor.cmd"; Tasks: desktopicon
+Name: "{group}\Course Studio"; Filename: "{app}\CourseStudioManager.exe"
+Name: "{group}\Course Studio - the web editor"; Filename: "{app}\CourseStudioEditor.cmd"
+Name: "{group}\Course Studio - mod loader status"; Filename: "{app}\Tools\Loader.cmd"; Parameters: "status"
+Name: "{autodesktop}\Course Studio"; Filename: "{app}\CourseStudioManager.exe"; Tasks: desktopicon
 
 [Run]
 ; Course Studio installed by its own setup script, which asks the mod loader for everything the loader
@@ -121,8 +130,8 @@ Name: "{autodesktop}\Disc Golf Course Studio"; Filename: "{app}\CourseStudioEdit
 ; the manager onto the loader and giving that manager its shortcut. Hidden, and it waits: an install
 ; that has not finished before the setup program closes is an install nobody can read.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "{code:SetupArgs}"; StatusMsg: "Installing Course Studio on the mod loader"; Flags: runhidden waituntilterminated
-; Offered on the finish page, ticked by Inno's own default: the editor is the reason for the install.
-Filename: "{app}\CourseStudioEditor.cmd"; Description: "Open the Course Studio editor"; Flags: nowait postinstall skipifsilent
+; Offered on the finish page, ticked by Inno's own default: the window is the reason for the install.
+Filename: "{app}\CourseStudioManager.exe"; Description: "Open Course Studio"; Flags: nowait postinstall skipifsilent
 
 [Code]
 const
@@ -384,11 +393,11 @@ begin
     Result := Result + ' -LoaderGui "' + Gui + '"';
   if FileExists(LoaderCli) then
     Result := Result + ' -LoaderCli "' + LoaderCli + '"';
-  // This mod's own editor and this setup's own file, recorded on the loader. The manager opens the
-  // editor by running it - it holds nothing of Course Studio, which is why the editor stays this
-  // mod's program with this mod's courses in it - and names this setup when this mod's copy under
-  // the loader is gone, because a mod uninstalled from a manager has no folder left to install from.
-  Result := Result + ' -ControlPanel "' + AddBackslash(App) + 'CourseStudioEditor.cmd"';
+  // This mod's own window and this setup's own file, recorded on the loader. The manager opens the
+  // window, which in turn opens the web editor; the editor's cmd stays this mod's program with this
+  // mod's courses in it, and naming this setup is what lets a re-install find the folder again when a
+  // mod uninstalled from a manager has no folder left.
+  Result := Result + ' -ControlPanel "' + AddBackslash(App) + 'CourseStudioManager.exe"';
   Result := Result + ' -Setup "' + ExpandConstant('{srcexe}') + '"';
   // Where the mod loader's manager shortcut goes: the loader's own Start Menu folder, and the Desktop
   // always. The manager is the point of entry to the mods, so its Desktop copy is not the desktopicon

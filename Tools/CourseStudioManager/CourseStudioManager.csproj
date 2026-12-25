@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <!-- The window's files annotate nullable references; the project compiles the loader's schema too,
+         whose own nullability is the loader's, so the annotation-context warning is silenced here
+         rather than changed in Domain/CourseDefinition.cs. -->
+    <NoWarn>CS8632</NoWarn>
+    <AssemblyName>CourseStudioManager</AssemblyName>
+    <RootNamespace>DgmCourseStudioManager</RootNamespace>
+    <!-- The window is code-laid-out: no designer file, no .resx, the same house rule as the TechDisc
+         panel and the mod loader's manager. DPI awareness is embedded in the exe rather than carried
+         as app.manifest, because the release archive audit forbids .manifest files in the package. -->
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The loader's own course schema, compiled in, exactly as TechDiscModGui compiles
+         TechDiscTokenStore.cs: "what the game would reject" is then the loader's answer in the
+         loader's words. It is pure System.Text.Json - no Unity, no BepInEx. -->
+    <Compile Include="../../Domain/CourseDefinition.cs" Link="CourseDefinition.cs" />
+  </ItemGroup>
+</Project>

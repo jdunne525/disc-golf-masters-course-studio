@@ -106,6 +106,25 @@ if (-not $doc.layouts -or @($doc.layouts).Count -lt 1) { $problems += 'the docum
 if ($problems.Count) { throw ("Document probe failed: " + ($problems -join '; ') + ".") }
 Report 'validate' 'ok' "$([IO.Path]::GetFileName($docFull)): $(@($doc.holes).Count) holes, $(@($doc.layouts).Count) layouts, course id '$CourseId'"
 
+# The hole plan, when one is given: which Studio hole each game hole plays, with its tee, pin and par,
+# and how many holes the course plays. Read here so a broken plan stops this stage with its own words
+# instead of failing deeper in the generators.
+$layoutFileFull = ''
+if (-not [string]::IsNullOrWhiteSpace($LayoutFile)) {
+    if (-not (Test-Path -LiteralPath $LayoutFile -PathType Leaf)) { throw "No hole plan file at -LayoutFile '$LayoutFile'." }
+    $layoutFileFull = [IO.Path]::GetFullPath($LayoutFile)
+    try { $plan = Get-Content -LiteralPath $layoutFileFull -Raw | ConvertFrom-Json } catch { throw "Could not parse the hole plan '$layoutFileFull': $($_.Exception.Message)" }
+    $planLayouts = @($plan.layouts)
+    if (-not $planLayouts) { throw "The hole plan '$layoutFileFull' names no layout." }
+    if ([int]$plan.schemaVersion -lt 2) {
+        Write-Host "The hole plan is schemaVersion $([int]$plan.schemaVersion), which names no Studio hole: the document's own hole order stays the course."
+    } else {
+        $planCount = [int]$planLayouts[0].holeCount
+        $planCountNote = if ($planCount) { "$planCount holes" } else { "the document's own hole count" }
+        Report 'validate' 'ok' "hole plan $([IO.Path]::GetFileName($layoutFileFull)): $(@($planLayouts).Count) layout(s), $planCountNote"
+    }
+}
+
 # ---- 2. Studio tree export ----
 # The export is what makes an imported course look like the Studio document it came from:
 # the classic look-alikes the builder falls back to are flat crowns on bare cylinders whose
@@ -189,9 +208,14 @@ if (-not (Test-Path -LiteralPath (Join-Path $storeVersionRoot 'manifest.json') -
     & (Join-Path $PSScriptRoot 'VendorStudioAssets.ps1') -StudioRoot $StudioRoot -StoreRoot $StoreRoot
 }
 $assetsDir = Join-Path $UnityProject 'Assets'
-& node (Join-Path $PSScriptRoot 'ImportGlideLineAssets.cjs') $StudioRoot $assetsDir $docFull --store $StoreRoot $CourseId
+# The scene's tee furniture and fairway grass follow the plan, so a course trimmed to nine holes gets
+# nine pads and nine corridors rather than the document's eighteen.
+$assetArgs = @((Join-Path $PSScriptRoot 'ImportGlideLineAssets.cjs'), $StudioRoot, $assetsDir, $docFull, '--store', $StoreRoot, $CourseId)
+if ($layoutFileFull) { $assetArgs += @('--layout-file', $layoutFileFull) }
+& node @assetArgs
 if ($LASTEXITCODE -ne 0) { throw "Asset import failed with exit code $LASTEXITCODE." }
-Report 'assets' 'ok' "Studio $studioVersion; data regenerated into $assetsDir\Data"
+$planNote = if ($layoutFileFull) { ", hole plan $([IO.Path]::GetFileName($layoutFileFull))" } else { '' }
+Report 'assets' 'ok' "Studio $studioVersion; data regenerated into $assetsDir\Data$planNote"
 
 
 # ---- 4. Unity scene build (optional) ----
@@ -238,7 +262,7 @@ $stage = 5
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 $courseArgs = @((Join-Path $PSScriptRoot 'UnitySceneBuild\gen-course-json.cjs'), $docFull, '--base-course', $BaseCourse, '--out', $OutputDir, '--scene-id', $CourseId)
 if ($Id) { $courseArgs += @('--id', $Id) }
-if ($LayoutFile) { $courseArgs += @('--layout-file', $LayoutFile) }
+if ($layoutFileFull) { $courseArgs += @('--layout-file', $layoutFileFull) }
 if ($CourseName) { $courseArgs += @('--name', $CourseName) }
 & node @courseArgs
 if ($LASTEXITCODE -ne 0) { throw "Course JSON generation failed with exit code $LASTEXITCODE." }
@@ -266,10 +290,16 @@ foreach ($entry in @($provenance.files)) {
     # one layout it was generated from (Dellwood's Blue layout places one pad, White eighteen).
     $verifyArgs = @((Join-Path $PSScriptRoot 'VerifyGlideLineHoles.cjs'), $docFull, $courseFile, (Join-Path $dataDir 'trees.json'))
     if (-not $entry.baseLayoutId) { $verifyArgs += @('--layout', $entry.layoutId) }
+    # The plan is part of what is checked: the played hole set and its order, and each game hole's tee,
+    # basket and par against the Studio hole the plan names.
+    if ($layoutFileFull) { $verifyArgs += @('--layout-file', $layoutFileFull) }
     $holesCheck = & node @verifyArgs
     if ($LASTEXITCODE -ne 0) { throw "Hole validation failed for $($entry.courseId): `n$holesCheck" }
     $layoutNote = if ($entry.baseLayoutId) { "layouts $(@($entry.layouts).Count)" } else { "layout $($entry.layoutId)" }
     Report 'verify' 'ok' "$($entry.courseId) ($layoutNote) holes match the document"
+    # The plan travels with the built output: it is what a rebuild of the same document lands on, and
+    # provenance.json names the file it came from.
+    if ($layoutFileFull) { Copy-Item -LiteralPath $layoutFileFull -Destination (Join-Path $OutputDir 'hole-plan.json') -Force }
     if ($bundlePath) {
         $treeDump = Join-Path $UnityProject 'build\tree-dump.json'
         $worldCheck = & node (Join-Path $PSScriptRoot 'VerifyWorldMapping.cjs') $docFull (Join-Path $dataDir 'trees.json') (Join-Path $dataDir 'holes.json') (Join-Path $dataDir 'scenery.json') $courseFile 'x'

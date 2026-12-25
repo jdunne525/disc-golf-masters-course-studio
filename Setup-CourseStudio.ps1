@@ -345,7 +345,7 @@ try {
             -Version $studioVersion -PluginPath $pluginDll -Files @($pluginDll) `
             -Keep @((Join-Path $pluginFolder 'Courses'), (Join-Path $pluginFolder 'Maps'), (Join-Path $pluginFolder 'CourseEditor')) `
             -Installer 'Course Studio setup' -RecordFile (Join-Path $PackageRoot 'game-root.txt') `
-            -ControlPanel $(if ($ControlPanel) { $ControlPanel } else { Join-Path $PackageRoot 'CourseStudioEditor.cmd' }) | ForEach-Object {
+            -ControlPanel $(if ($ControlPanel) { $ControlPanel } elseif (Test-Path -LiteralPath (Join-Path $PackageRoot 'CourseStudioManager.exe') -PathType Leaf) { Join-Path $PackageRoot 'CourseStudioManager.exe' } else { Join-Path $PackageRoot 'CourseStudioEditor.cmd' }) | ForEach-Object {
                 Write-Host "  registered $($_.Mod['id']) v$($_.Mod['version'])"
                 Write-Host "  $($_.Write['Action']) $($_.Write['Path'])"
             }
@@ -396,7 +396,7 @@ try {
         # install a mod still on disk could not install the one just taken out. The copy is this
         # mod's dll alone - a person's Courses, Maps and editor data are never part of it, because an
         # install must not carry anyone's content into the loader.
-        $panelPath = $(if ($ControlPanel) { $ControlPanel } else { Join-Path $PackageRoot 'CourseStudioEditor.cmd' })
+        $panelPath = $(if ($ControlPanel) { $ControlPanel } elseif (Test-Path -LiteralPath (Join-Path $PackageRoot 'CourseStudioManager.exe') -PathType Leaf) { Join-Path $PackageRoot 'CourseStudioManager.exe' } else { Join-Path $PackageRoot 'CourseStudioEditor.cmd' })
         $payloadDll = $(if (Test-Path -LiteralPath $pluginDll -PathType Leaf) { $pluginDll }
                         elseif (Test-Path -LiteralPath ($pluginDll + '.disabled') -PathType Leaf) { $pluginDll + '.disabled' }
                         else { '' })
@@ -423,12 +423,24 @@ try {
     }
     if (-not $NoShortcut) {
         $desktop = [Environment]::GetFolderPath('DesktopDirectory')
-        $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desktop 'Disc Golf Course Studio.lnk'))
-        $shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $launcher = Join-Path $bepInExRoot 'plugins\CustomCourseLoader\CourseEditor\Launch-Course-Editor.ps1'
-        $shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $launcher + '"'
-        $shortcut.WorkingDirectory = Split-Path -Parent $launcher
-        $shortcut.Description = 'Open Disc Golf Course Studio'
+        # The window is the entry point now: it finds the library, installs a map file, imports a
+        # GlideLine course and opens the web editor from inside. A package built without the manager
+        # still gets a shortcut, to the editor's launcher, and the old shortcut name is removed so a
+        # person does not find two entries.
+        Remove-Item -LiteralPath (Join-Path $desktop 'Disc Golf Course Studio.lnk') -Force -ErrorAction SilentlyContinue
+        $managerExe = Join-Path $PackageRoot 'CourseStudioManager.exe'
+        $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desktop 'Course Studio.lnk'))
+        if (Test-Path -LiteralPath $managerExe -PathType Leaf) {
+            $shortcut.TargetPath = $managerExe
+            $shortcut.WorkingDirectory = $PackageRoot
+            $shortcut.Description = 'Open Course Studio'
+        } else {
+            $launcher = Join-Path $bepInExRoot 'plugins\CustomCourseLoader\CourseEditor\Launch-Course-Editor.ps1'
+            $shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            $shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $launcher + '"'
+            $shortcut.WorkingDirectory = Split-Path -Parent $launcher
+            $shortcut.Description = 'Open Disc Golf Course Studio'
+        }
         $shortcut.Save()
     }
     Write-Host 'Setup complete. Start the game once, open the offline course selector, then use the Course Studio desktop shortcut.'

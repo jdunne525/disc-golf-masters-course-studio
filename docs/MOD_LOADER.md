@@ -50,7 +50,8 @@ loader during the install, whether this install brought the loader or went onto 
 Nothing is installed separately: a person installs Course Studio and gets the window that lists both
 mods, with one Windows shortcut named "Disc Golf Masters Mod Manager" on the Desktop and in
 `Start Menu\Programs\Disc Golf Masters`. The manager is the mods' point of entry, so its Desktop copy
-is not the setup's Desktop box to choose - that box is the editor's Desktop shortcut alone.
+is not the setup's Desktop box to choose - that box is Course Studio's own Desktop shortcut, named
+"Course Studio" and pointing at `CourseStudioManager.exe`.
 
 The window reads `<loader root>\loader-mods.json`, so it offers what is actually installed rather than a
 list either mod wrote into it: Install, Enable, Disable, Uninstall this mod, Take every mod out, a
@@ -62,9 +63,11 @@ Two things each install records make those buttons work after the mod is gone. T
 what it installed under the loader, in `<loader root>\mods\<mod id>`, with where each file goes: that is
 what **Install** puts back, with no setup program and no repo on the machine, and a person's `Courses`
 and `Maps` are never part of the copy. And the mod names its own control panel - Course Studio's is
-`CourseStudioEditor.cmd`, the editor its own plugin serves - which the manager opens by *running that
-file*. The manager reads no mod's settings and hosts no mod's panel: a mod's tool is that mod's program,
-with its own files in it.
+`CourseStudioManager.exe`, the window that lists the library and imports courses, and opens the web
+editor from inside it - which the manager opens by *running that file*. A Course Studio installed before
+the window shipped still names `CourseStudioEditor.cmd`, and its setup keeps that panel when no manager
+exe is in the package. The manager reads no mod's settings and hosts no mod's panel: a mod's tool is that
+mod's program, with its own files in it.
 
 The shortcut and the manager go with the loader, so they survive both mods' individual uninstalls and
 are removed when the last mod on that loader is taken out. Course Studio's setup neither writes nor

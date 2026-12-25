@@ -166,7 +166,9 @@ try {
     foreach ($dependencyId in @($internalIds | Where-Object { $_ -match '(?i)_(monoscripts|unitybuiltinshaders)\.bundle$' })) {
         if (-not $dependencyIds.Contains($dependencyId)) { $dependencyIds.Add($dependencyId) }
     }
-    foreach ($requestedDependency in $DependencyBundlePaths) {
+    # A caller that hands one comma-joined list - the Course Studio Manager, or a command line that
+    # cannot build a real array - means the same list, so it is split here rather than looked up whole.
+    foreach ($requestedDependency in @($DependencyBundlePaths | ForEach-Object { $_ -split ',' } | Where-Object { $_ -and $_.Trim() })) {
         $requestedPath = $requestedDependency.Replace('\', '/').TrimStart('/')
         $dependencyMatches = @($internalIds | Where-Object {
             $_.EndsWith('.bundle', [StringComparison]::OrdinalIgnoreCase) -and

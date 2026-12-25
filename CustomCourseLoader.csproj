@@ -26,6 +26,9 @@
          type it copies. -->
     <Compile Remove="_sandbox/**/*.cs" />
     <Compile Remove="Tools/OneClickBootstrap.cs" />
+    <!-- The Course Studio Manager is its own WinForms app (net8.0-windows), not part of the plugin.
+         Its files would compile into the plugin against the game's interop and fail. -->
+    <Compile Remove="Tools/CourseStudioManager/**/*.cs" />
     <Compile Remove="Tools/AimClampPolicyChecks/**/*.cs" />
     <Compile Remove="Tools/FoliageGeometryChecks/**/*.cs" />
     <Compile Remove="Tools/PersonalBestChecks/**/*.cs" />

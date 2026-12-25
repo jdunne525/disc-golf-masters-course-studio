@@ -32,11 +32,36 @@ Studio tee and which pin each in-game hole plays:
 - The file never carries positions. Positions come from the document at import time, so a layout
   file stays valid when the map's geometry moves.
 
+`export` writes **schemaVersion 2** from then on: each hole entry also carries `source`, the Studio
+hole that game hole plays, and each layout carries `holeCount`, the number of holes the plan plays.
+That is the mapping an update needs when the newer document renumbers its holes, and it is import
+metadata — the course JSON the loader reads keeps no mapping field. A version 1 file still reads and
+keeps the behaviour it had.
+
+## The CSV face of the same plan
+
+The same plan has a spreadsheet form, `pos,hole,pad,pin,par` (with an optional leading layout
+column), which is what a person edits and what the two front ends write:
+
+```
+node Tools/CourseLayouts.cjs csv-out --document <doc> --layout-file <file> --out <csv>
+node Tools/CourseLayouts.cjs csv-in  --document <doc> --csv <csv> --out <file> [--course-id <id>]
+```
+
+`CourseEditor/app-layouts.js` — the web editor's **Hole & tee table** — exports and imports that file,
+and the **Course Studio Manager** window (`Tools/CourseStudioManager`) writes it as its hole-plan and
+reads it back on an Update. The older `hole,tee,pin` form still reads in all three; see
+[COURSE_FORMAT.md](COURSE_FORMAT.md#the-hole-plan-csv) for the columns and `Tools/Samples/hole-plan.example.csv`
+for a worked example. A remapped row (`pos 2` playing Studio hole `3`) carries its `hole` column; the
+web editor leaves that column blank, because its table speaks game holes only.
+
 Commands:
 
 ```
 node Tools/CourseLayouts.cjs export --document <old doc> [--course <installed json>] --out <file>
 node Tools/CourseLayouts.cjs check  --document <new doc> --layout-file <file>
+node Tools/CourseLayouts.cjs csv-out --document <doc> --layout-file <file> --out <csv>
+node Tools/CourseLayouts.cjs csv-in  --document <doc> --csv <csv> --out <file>
 ```
 
 `export` writes the document's layouts; with `--course` it also recovers per-hole overrides from an
@@ -65,6 +90,12 @@ back.
    for — confirm each is intended, not a lost tee pad.
 5. **Validate and install** as usual (`ValidateCoursePackage.ps1`, then copy the bundle and JSON
    into the library), and confirm in game that the course registers the same layouts.
+
+The **Course Studio Manager** window drives this same workflow: the Import page runs the port or the
+built map with the plan the person edited, and **Update…** on an installed course runs steps 1-4 above
+itself — back up, read the installed layout back with `export --document … --course …` using the
+document the ledger recorded, then re-import — reporting every hole the new document cannot supply.
+It runs the scripts in `Tools/`; it implements none of them.
 
 ## How many holes a course can have
 

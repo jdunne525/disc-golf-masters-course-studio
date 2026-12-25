@@ -1,6 +1,8 @@
 using Dgm;
 using HarmonyLib;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using System;
+using System.Text;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
@@ -292,6 +294,42 @@ internal static partial class CourseScenePatcher
     private static Color OriginalAmbientColor;
     private static float OriginalAmbientIntensity;
 
+    // Gated by debug-view.txt beside the loader (see Diagnostics/DebugPlayerView.cs). A layout that
+    // names a tee pad or basket pin the scene does not carry plays the hole's active one, which is
+    // silent otherwise; this says which object the hole actually holds for each named variant, and
+    // which pads and pins the scene carries at all, for the holes a variant layout is read on.
+    private static void LogNamedVariantReadout(CustomCourseRecord custom, CourseManager courseManager, int count)
+    {
+        if (!DebugPlayerView.DebugOn) return;
+        for (var i = 0; i < Math.Min(count, 4); i++)
+        {
+            var holeSettings = courseManager.holeList[i];
+            if (holeSettings == null) continue;
+            var definition = custom.Definition.Holes[i];
+            var teeVariant = CourseRegistry.ParseVariant(definition.TeeVariant);
+            var pinVariant = CourseRegistry.ParseVariant(definition.PinVariant);
+            var tee = holeSettings.GetTeepad(teeVariant) ?? holeSettings.ActiveTeepad;
+            var basket = holeSettings.GetBasket(pinVariant) ?? holeSettings.ActiveBasket;
+            var inventory = new StringBuilder();
+            foreach (var enumValue in Enum.GetValues(typeof(BasketBehaviour.PinVariant)))
+            {
+                var variant = (BasketBehaviour.PinVariant)enumValue;
+                var pad = holeSettings.GetTeepad(variant);
+                var pin = holeSettings.GetBasket(variant);
+                inventory.Append($" {variant}: tee={(pad == null ? "-" : pad.gameObject.name)}, basket={(pin == null ? "-" : pin.gameObject.name)}");
+            }
+            var teePosition = tee != null ? tee.transform.position : Vector3.zero;
+            var basketPosition = basket != null ? basket.transform.position : Vector3.zero;
+            Plugin.LogSource?.LogInfo(
+                $"debug-variants: hole {i + 1} of '{custom.Definition.Name}' plays tee={teeVariant} " +
+                (tee == null ? "(no pad of that variant - the hole's active pad)" : $"'{tee.gameObject.name}'") +
+                $" at ({teePosition.x:F2}, {teePosition.y:F2}, {teePosition.z:F2}) and pin={pinVariant} " +
+                (basket == null ? "(no basket of that variant - the hole's active basket)" : $"'{basket.gameObject.name}'") +
+                $" at ({basketPosition.x:F2}, {basketPosition.y:F2}, {basketPosition.z:F2}).");
+            Plugin.LogSource?.LogInfo($"debug-variants: hole {i + 1} scene objects:{inventory}.");
+        }
+    }
+
     public static void Apply(CourseManager courseManager, PlayerBehaviour player, int startHoleIndex, CustomCourseRecord custom)
     {
         RestoreAll();
@@ -356,6 +394,7 @@ internal static partial class CourseScenePatcher
                 AddTeeCard(custom.Definition, holeDefinition.CardImage, tee.transform, right, forward);
         }
 
+        LogNamedVariantReadout(custom, courseManager, count);
         UnityMember.CallStatic(typeof(Physics), "SyncTransforms");
         var currentHole = GetCurrentHole(courseManager, startHoleIndex, custom.Definition.Holes.Count);
         if (currentHole != null && player != null)
@@ -928,6 +967,7 @@ internal static partial class CourseScenePatcher
 
         if (autoHoles != null)
             Plugin.Registry.RefreshAutoLayoutMetadata(custom);
+        LogNamedVariantReadout(custom, courseManager, count);
 
         // The map path never runs the offset-based Apply, so the game's own spawn (base course
         // position and facing) would leave the player looking away from the basket. Put the player

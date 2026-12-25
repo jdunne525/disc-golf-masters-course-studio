@@ -126,7 +126,8 @@ function layoutTableCell(holeNumber) {
   return {
     tee: (override && override.teeVariant) || hole.teeVariant || "Default",
     pin: (override && override.pinVariant) || hole.pinVariant || "Default",
-    overridden: !!(override && (override.teeVariant || override.pinVariant))
+    par: Number((override && override.par) || hole.par) || 3,
+    overridden: !!(override && (override.teeVariant || override.pinVariant || override.par))
   };
 }
 
@@ -265,16 +266,19 @@ function renderLayoutTable() {
 
 function layoutTableCsvFileName() {
   const layout = editingLayout();
-  return slug(state.draft.id) + "-" + (layout ? slug(layout.id || layout.name) : "base") + "-hole-tee.csv";
+  return slug(state.draft.id) + "-" + (layout ? slug(layout.id || layout.name) : "base") + "-hole-plan.csv";
 }
 
-// The table as CSV: one hole,tee,pin row per hole, in the course's hole order, with the values the
-// current target plays - the layout's choice where it overrides, the base hole otherwise.
+// The table as the repo's hole-plan CSV - the same file Tools/CourseLayouts.cjs writes and the Course
+// Studio Manager reads: pos,hole,pad,pin,par. This panel knows the game hole, not the GlideLine
+// document's hole, so the hole column stays blank, which means "plays the Studio hole of this number".
+// The values are the ones the current target plays - the layout's choice where it overrides, the base
+// hole otherwise - and par travels with the row, because the plan's par is the hole's par.
 function layoutTableCsvText() {
-  const lines = ["hole,tee,pin"];
+  const lines = ["pos,hole,pad,pin,par"];
   state.draft.holes.forEach(function (hole, index) {
     const cell = layoutTableCell(index + 1);
-    lines.push((index + 1) + "," + teeCsvWord(cell.tee) + "," + pinCsvLetter(cell.pin));
+    lines.push([index + 1, "", teeCsvWord(cell.tee), pinCsvLetter(cell.pin), cell.par].join(","));
   });
   return lines.join("\n") + "\n";
 }
@@ -287,44 +291,129 @@ function exportLayoutTableCsv() {
   toast("Wrote " + fileName + " with " + state.draft.holes.length + " rows for " + (layout ? "the '" + layout.name + "' layout" : "the base holes") + ".");
 }
 
-// Reads a hole,tee,pin table. An optional leading layout column names the layout the rows belong
-// to; rows naming a different layout are reported and skipped rather than written into this one.
+// Reads a hole-plan CSV. The header says which form the rows below it are in:
+//   layout,pos,hole,pad,pin,par  or  pos,hole,pad,pin,par   - the plan's columns, what this panel writes
+//   hole,tee,pin                                            - the older three-column form, where the
+//                                                           hole number is also the position
+// A row with no header above it is read as the plan's columns. Blank and # lines are ignored, a row may
+// be partial, and a row this panel cannot play is reported rather than guessed. The hole column names a
+// GlideLine Studio hole; this panel plays game holes, so it keeps that mapping as a note, never a move.
 function parseLayoutTableCsv(text) {
   const rows = [];
   const skipped = [];
+  let form = "plan";
+  let hasLayout = false;
   String(text || "").split(/\r?\n/).forEach(function (rawLine, lineIndex) {
     const line = rawLine.trim();
     if (!line || line.startsWith("#")) return;
     const cells = line.split(",").map(function (cell) { return cell.trim(); });
-    if (cells.length >= 2 && cells[0].toLowerCase() === "hole") return;
+    const head = cells[0].toLowerCase();
+    if (head === "layout") {
+      // The layout column can sit on either form: layout,pos,hole,pad,pin,par or the older
+      // layout,hole,tee,pin. The second column says which one follows.
+      hasLayout = true;
+      form = String(cells[1] || "").toLowerCase() === "hole" ? "legacy" : "plan";
+      return;
+    }
+    if (head === "pos") { form = "plan"; hasLayout = false; return; }
+    if (head === "hole") { form = "legacy"; hasLayout = false; return; }
+
     let layoutLabel = "";
     let body = cells;
-    if (!/^\d+$/.test(cells[0])) {
+    if (hasLayout) {
+      if (cells.length < 2) {
+        skipped.push({ line: lineIndex + 1, reason: "needs a layout name then a hole number" });
+        return;
+      }
+      layoutLabel = cells[0];
+      body = cells.slice(1);
+    } else if (form === "legacy" && !/^\d+$/.test(cells[0])) {
+      // A layout name before the first number, the way older exports wrote it without a header.
       if (cells.length < 4) {
-        skipped.push({ line: lineIndex + 1, reason: "needs a hole number in the first column" });
+        skipped.push({ line: lineIndex + 1, reason: "needs a layout name then a hole number" });
         return;
       }
       layoutLabel = cells[0];
       body = cells.slice(1);
     }
-    const holeNumber = Math.round(Number(body[0]));
-    if (!Number.isInteger(holeNumber) || holeNumber < 1 || holeNumber > 18) {
-      skipped.push({ line: lineIndex + 1, reason: "hole number must be a whole number from 1 to 18" });
+    const pos = Math.round(Number(body[0]));
+    if (!Number.isInteger(pos) || pos < 1 || pos > 18) {
+      skipped.push({ line: lineIndex + 1, reason: "the position must be a whole number from 1 to 18" });
       return;
     }
-    const tee = body.length > 1 ? normalizeTeeVariant(body[1]) : "";
-    const pin = body.length > 2 ? normalizePinVariant(body[2]) : "";
-    if (body.length > 1 && String(body[1]).trim() && !tee) {
-      skipped.push({ line: lineIndex + 1, reason: "'" + body[1] + "' is not a tee colour" });
+
+    let source = pos;
+    let padText = "";
+    let pinText = "";
+    let parText = "";
+    if (form === "legacy") {
+      padText = body[1] || "";
+      pinText = body[2] || "";
+      if (body.length > 3) {
+        skipped.push({ line: lineIndex + 1, reason: "too many columns for hole,tee,pin" });
+        return;
+      }
+    } else {
+      // A blank hole means this game hole plays the Studio hole of the same number.
+      if (body[1]) {
+        const parsedSource = Math.round(Number(body[1]));
+        if (!Number.isInteger(parsedSource) || parsedSource < 1 || parsedSource > 99) {
+          skipped.push({ line: lineIndex + 1, reason: "the Studio hole must be a whole number from 1 to 99" });
+          return;
+        }
+        source = parsedSource;
+      }
+      padText = body[2] || "";
+      pinText = body[3] || "";
+      parText = body[4] || "";
+      if (body.length > 5) {
+        skipped.push({ line: lineIndex + 1, reason: "too many columns for pos,hole,pad,pin,par" });
+        return;
+      }
+    }
+
+    const tee = padText ? normalizeTeeVariant(padText) : "";
+    const pin = pinText ? normalizePinVariant(pinText) : "";
+    if (padText && !tee) {
+      skipped.push({ line: lineIndex + 1, reason: "'" + padText + "' is not a tee pad this course can play" });
       return;
     }
-    if (body.length > 2 && String(body[2]).trim() && !pin) {
-      skipped.push({ line: lineIndex + 1, reason: "'" + body[2] + "' is not a basket pin" });
+    if (pinText && !pin) {
+      skipped.push({ line: lineIndex + 1, reason: "'" + pinText + "' is not a basket pin" });
       return;
     }
-    rows.push({ hole: holeNumber, tee: tee, pin: pin, layoutLabel: layoutLabel });
+    let par = null;
+    if (parText) {
+      const parsedPar = Math.round(Number(parText));
+      if (!Number.isInteger(parsedPar) || parsedPar < 1 || parsedPar > 8) {
+        skipped.push({ line: lineIndex + 1, reason: "par must be a whole number from 1 to 8" });
+        return;
+      }
+      par = parsedPar;
+    }
+    rows.push({ hole: pos, source: source, tee: tee, pin: pin, par: par, layoutLabel: layoutLabel });
   });
   return { rows: rows, skipped: skipped };
+}
+
+// Writes one par the way the table writes a tee: under a layout it lands on that layout's override,
+// and a par matching the base hole clears the override field instead of storing it.
+function applyLayoutTablePar(holeNumber, parValue) {
+  const hole = state.draft && state.draft.holes[holeNumber - 1];
+  if (!hole) return false;
+  const par = Math.max(1, Math.min(8, Math.round(Number(parValue))));
+  const layout = editingLayout();
+  if (!layout) { hole.par = par; return true; }
+  if (par === (Number(hole.par) || 3)) {
+    const override = layoutOverrideFor(holeNumber);
+    if (!override) return true;
+    delete override.par;
+    const rest = Object.keys(override).filter(function (key) { return key !== "hole"; });
+    if (!rest.length) clearLayoutOverride(holeNumber);
+    return true;
+  }
+  ensureLayoutOverride(holeNumber).par = par;
+  return true;
 }
 
 function layoutLabelMatches(label, layout) {
@@ -349,20 +438,24 @@ function importLayoutTableCsv(file) {
     if (!applicable.length) {
       toast(parsed.rows.length
         ? "That CSV's rows name " + (layout ? "a different layout; choose the layout it fills, then import." : "layouts; choose a layout to edit, then import.")
-        : "That CSV has no hole,tee,pin rows to import.");
+        : "That CSV has no hole-plan rows to import.");
       return;
     }
     const highestHole = Math.max.apply(null, applicable.map(function (row) { return row.hole; }));
     const previousCount = highestHole > state.draft.holes.length ? changeCourseHoleCount(highestHole) : state.draft.holes.length;
     let filled = 0;
+    let mapped = 0;
     applicable.forEach(function (row) {
       if (row.tee && applyLayoutTableSelection(row.hole, "teeVariant", row.tee)) filled++;
       if (row.pin && applyLayoutTableSelection(row.hole, "pinVariant", row.pin)) filled++;
+      if (row.par && applyLayoutTablePar(row.hole, row.par)) filled++;
+      if (row.source && row.source !== row.hole) mapped++;
     });
     renderEditor();
     const notes = [];
     if (highestHole > previousCount) notes.push("the course grew to " + highestHole + " holes");
     if (foreignLayouts) notes.push(foreignLayouts + " row(s) for other layouts were skipped");
+    if (mapped) notes.push(mapped + " row(s) name a Studio hole, which the import maps, not this table");
     if (parsed.skipped.length) notes.push(parsed.skipped.length + " bad row(s): " + parsed.skipped[0].reason);
     toast("Imported " + file.name + ": " + filled + " choice(s) into " +
       (layout ? "the '" + layout.name + "' layout" : "the base holes") + (notes.length ? " \u00b7 " + notes.join(" \u00b7 ") : ""));

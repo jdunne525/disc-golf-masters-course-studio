@@ -11,13 +11,14 @@ Course Studio separates course layout data from imported terrain. A layout conve
 | `Tools/ConvertGlideLineCourse.ps1` | GlideLine Studio course document (`.dgcourse.json`) plus the Course Editor catalog or `-BaseLengths` | Interchange layout JSON (`courseOffsets`, or `unityWorld` with `-CoordinateSpace unityWorld`, `-ScenePath`, `-BundlePath`) | Reads the plan in feet, the terrain height grid, tees, baskets, doglegs and out-of-bounds areas and lines; converts to metres in each hole's own frame, or to imported-scene world coordinates when a scene bundle is named. Writes no course JSON, card, or bundles. |
 | `Tools/ConvertCourseLayoutJson.ps1` | Normalized course-layout interchange JSON | DGM `Courses/<id>.json` and generated card | Converts hole settings and either DGM local offsets or imported-scene world coordinates. Can update a starter definition after explicit `-Overwrite`; it does not parse source-game files or copy bundles. |
 | Course Studio **Open JSON…** | DGM course JSON v1/v2 | Editable draft | Opens an existing DGM course definition. Game-specific adapters can translate a game's exported layout to this format. |
+| Course Studio **Manager window** (`Tools/CourseStudioManager`) | A Course Studio course package ZIP, a GlideLine `.dgcourse.json`, or a BONELAB pallet ZIP or folder | The same outputs, installed into the course library | A front end over the tools above: lists the library, reads the input, offers the scene/layout/hole choices, runs the script and streams its output. It implements no conversion of its own. |
 
 The BONELAB pallet converter packages the scene; it does not extract a BONELAB course layout. The official [MarrowSDK level documentation](https://github.com/StressLevelZero/MarrowSDK/blob/main/Docs/Levels.md) describes levels as one or more Unity scenes with environment and gameplay components; it does not document a DGM-style export for tee/basket positions, OB, par, or shot limits. Combine the pallet converter with `ConvertCourseLayoutJson.ps1` when you have a layout export or have mapped the source coordinates into the interchange format. The layout converter supports multiple source games through this common format, but does not parse their native files. Native proprietary exports still need a game-specific adapter that produces interchange JSON. The generic bundle tool only works when a compatible scene AssetBundle is available.
 
 ## Convert a BONELAB PC map
 
 1. [Install Course Studio](PLAYER_GUIDE.md#1-install-or-update-course-studio) and close Disc Golf Masters. Download the source map's **PC** pallet ZIP, or locate its installed packed pallet folder. A mod.io page is a source reference: the tool does not download it. Quest-only bundles have not been verified.
-2. Download the Course Studio **release ZIP** from [GitHub Releases](https://github.com/josesantosdigital/disc-golf-masters-course-studio/releases), extract it outside the game folder, and open PowerShell in the extracted folder that contains `Tools`. The one-click setup installs the editor and loader, but the separate ZIP provides these converter scripts.
+2. Download the Course Studio **release ZIP** from [GitHub Releases](https://github.com/josesantosdigital/disc-golf-masters-course-studio/releases), extract it outside the game folder, and open PowerShell in the extracted folder that contains `Tools`. The one-click setup installs the editor and loader, but the separate ZIP provides these converter scripts. The **Course Studio Manager** window offers the same conversion as its **Import → BONELAB pallet** page: it reads the pallet's catalog, lists the scenes that actually carry a Unity bundle, and records the mod page you named as attribution — a recorded URL is not a legal determination.
 3. Run the command below. Replace all example paths with your own. `-ArchivePath` accepts the downloaded ZIP **or** the packed pallet folder. `-PluginDirectory` must point to the `CustomCourseLoader` folder inside the same game installation, not to the game root. Use a new, unique ID made of letters, numbers, hyphens or underscores (up to 48 characters).
 4. Set `-SceneName` to the scene's name without `.unity`. For Hood Corner, `Gm_HoodCorner Day` is an example; other maps need their own scene name. If the name is wrong, the tool lists available scenes. Select the appropriate scene and run the command again.
 
@@ -77,6 +78,8 @@ GlideLine Studio saves a course as one JSON document, commonly named `<course>.d
 
 `-CatalogPath` is the generated `CourseEditor/catalog.js` inside the plugin folder; it supplies the base course's per-hole distances and tee/pin variants. If you have no catalog, pass one base distance per hole with `-BaseLengths`. With no `-BaseCourse` or `-BaseLayout`, the adapter takes the built-in layout with the same hole count whose per-hole distances sit closest to the ported course — that choice decides which ground each hole plays on, because each ported hole writes `basketAnchor: "tee"` and its basket lands on its own tee-to-basket vector from the base tee. Name a course and layout when you want a particular ground or want to avoid a base course whose hazards fall in your fairways.
 
+`-LayoutFile <plan>` ports a hole plan (`Tools/CourseLayouts.cjs`, schema version 2) rather than the document's own layout list: the plan says how many holes the course plays, which Studio hole each game hole plays, and each hole's tee, pin, par and game pad. `-PlanLayout <id>` chooses which layout of the plan to port. The **Course Studio Manager** window writes that plan from its own hole table and passes it here, or to `Tools/ImportStudioCourse.ps1` when the map is built.
+
 The ported holes play on the base course's terrain and scenery: GlideLine's own ground shape, trees, structures, paths, mandos and drop zones are not carried over, and elevation only affects par. Out-of-bounds areas and lines become OB polygons for the holes they serve, on top of the base course's own OB, so check the played fairways in game. Review the layout in Course Studio, export, restart the game, and play every hole before sharing the course.
 
 ### The visual route: a Unity scene for the GlideLine ground
@@ -120,6 +123,10 @@ Procedural foliage from a standalone editor is a placeholder, not the source gam
 There is no universal native course format across golf games. The interchange converter is the common target; a separate adapter is required for each game that exposes a documented or otherwise legally usable export format. Provide the next target game and a sample export to scope a native adapter.
 
 If you are implementing an adapter, follow [the converter adapter guide](CONVERTER_ADAPTERS.md) for the coordinate contract, shared package writer, fixture rules, and release documentation updates.
+
+Where a source game has holes the game replays in its own order, record that mapping as a hole plan
+(`Tools/CourseLayouts.cjs`, and its `pos,hole,pad,pin,par` CSV) rather than as course JSON fields: the
+plan is import metadata, and the course JSON the loader reads keeps only holes, pads, pins and pars.
 
 ## Rights and attribution
 

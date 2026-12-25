@@ -10,6 +10,8 @@
 // Hole pairing reads the active layout's tee level and pin position, falls back to document order
 // when holes carry no `number`, and honours each hole's `clearTrees` flag by dropping tree items
 // inside its fairway corridor (data-side; the builder and the runtime manifest follow trees.json).
+// With --layout-file the hole plan says which holes the world carries and which Studio hole each one
+// is, so a trimmed course builds a trimmed world.
 //   Assets/Data/background.jpg - the document's embedded site photo, decoded (Studio drapes it on
 //                                the terrain; the Unity bake samples it as the ground albedo)
 // Coordinate mapping: GlideLine x (east, ft) -> Unity x (m); GlideLine y (south, ft) -> Unity z (m).
@@ -125,13 +127,71 @@ console.log(`terrain.json: ${N}x${N}, ${terrain.widthMeters} x ${terrain.lengthM
 // otherwise (Dellwood's holes carry no `number`; Studio plays them in placement order, and stage
 // 1b has always fallen back to it). The pairing filters to the active layout's tee level and pin
 // position; the scene-side coordinates mirror about x like every other scene input.
+//
+// With --layout-file the hole plan decides which holes the world carries at all: a course trimmed to
+// nine holes gets nine tee pads and nine fairway corridors, each on the Studio hole the plan names,
+// with the tee and pin that row plays. The document's own numbers survive - the plan maps game holes
+// onto them, it does not renumber the document.
 const docHoles = doc.holes || [];
 const holesNumbered = docHoles.length > 0 && docHoles.every((h) => Number.isFinite(h.number));
 const holesSorted = holesNumbered ? [...docHoles].sort((a, b) => a.number - b.number) : docHoles;
+const holesByNumber = new Map(holesSorted.map((h, i) => [Number.isFinite(h.number) ? h.number : i + 1, h]));
 const activeLayout = (doc.layouts || []).find(l => l.id === doc.activeLayout) || (doc.layouts || [])[0];
-const teeItems = (doc.items || []).filter(i => i.type === 'tee' && (!activeLayout || !i.level || i.level === activeLayout.tee));
-const basketItems = (doc.items || []).filter(i => i.type === 'basket' && (!activeLayout || !i.position || i.position === activeLayout.pin));
+const slugKey = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 
+const layoutFileArg = process.argv.indexOf('--layout-file');
+const holePlanPath = layoutFileArg >= 0 ? process.argv[layoutFileArg + 1] : null;
+function readHolePlan(file) {
+    let parsed;
+    try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { console.error(`hole plan ${file} could not be read: ${e.message}`); process.exit(2); }
+    const schema = Number(parsed.schemaVersion) || 1;
+    const entries = (parsed.layouts || []).map(entry => ({
+        id: entry.id,
+        name: entry.name || entry.id,
+        tee: entry.tee || '',
+        pin: entry.pin || '',
+        holeCount: Number.isInteger(entry.holeCount) ? entry.holeCount : null,
+        rows: Object.entries(entry.holes || {}).map(([key, sel]) => ({
+            pos: Number(key),
+            source: Number.isFinite(sel.source) ? Math.round(sel.source) : Number(key),
+            tee: sel.tee || '',
+            pin: sel.pin || '',
+        })).filter(row => Number.isInteger(row.pos) && row.pos >= 1),
+    }));
+    // The scene carries the layout the course opens on: the file's default, else the document's.
+    const chosen = entries.find(e => e.id === parsed.defaultLayout)
+        || entries.find(e => activeLayout && (e.id === activeLayout.id || e.name === activeLayout.name
+            || slugKey(e.id) === slugKey(activeLayout.id) || slugKey(e.name) === slugKey(activeLayout.name)))
+        || entries[0];
+    return { schema, entry: chosen };
+}
+const holePlan = holePlanPath ? readHolePlan(holePlanPath) : null;
+
+// The holes the world plays, in the order the game plays them: position, Studio hole, tee level and
+// pin. Without a plan this is the document's holes under the active layout, exactly as before.
+const played = [];
+if (holePlan && holePlan.schema >= 2 && holePlan.entry && Number.isInteger(holePlan.entry.holeCount)) {
+    for (let pos = 1; pos <= holePlan.entry.holeCount; pos++) {
+        const row = holePlan.entry.rows.find(r => r.pos === pos) || { pos, source: pos, tee: '', pin: '' };
+        const hole = holesByNumber.get(row.source);
+        if (!hole) { console.error(`hole plan: game hole ${pos} names Studio hole ${row.source}, which the document does not carry`); process.exit(1); }
+        played.push({ pos, hole, tee: row.tee || holePlan.entry.tee || (activeLayout && activeLayout.tee) || '', pin: row.pin || holePlan.entry.pin || (activeLayout && activeLayout.pin) || '' });
+    }
+    console.log(`hole plan: ${played.length} holes played from ${path.basename(holePlanPath)} (${holePlan.entry.name || holePlan.entry.id})`);
+} else {
+    holesSorted.forEach((hole, index) => {
+        played.push({ pos: Number.isFinite(hole.number) ? hole.number : index + 1, hole, tee: (activeLayout && activeLayout.tee) || '', pin: (activeLayout && activeLayout.pin) || '' });
+    });
+}
+
+function teeItemFor(hole, level) {
+    const want = String(level || '').toLowerCase();
+    return (doc.items || []).find(i => i.type === 'tee' && i.holeId === hole.id && (!want || !i.level || String(i.level).toLowerCase() === want));
+}
+function basketItemFor(hole, pin) {
+    const want = String(pin || '').toLowerCase();
+    return (doc.items || []).find(i => i.type === 'basket' && i.holeId === hole.id && (!want || !i.position || String(i.position).toLowerCase() === want));
+}
 function pointSegmentDistanceFt(px, py, ax, ay, bx, by) {
   const dx = bx - ax, dy = by - ay;
   const len2 = dx * dx + dy * dy;
@@ -143,19 +203,20 @@ function pointSegmentDistanceFt(px, py, ax, ay, bx, by) {
 // The corridor a hole's clearTrees flag covers: its throw line (tee, dogleg turns, basket) in
 // document feet widened by half the fairway width - the same definition the builder's grass
 // override uses. null when the hole does not clear trees.
-function clearCorridorFt(hole) {
+function clearCorridorFt(entry) {
+  const hole = entry.hole;
   if (!hole || !hole.clearTrees || hole.fairway === false) return null;
   const width = Number(hole.fairwayWidth);
   if (!Number.isFinite(width) || width <= 0) return null;
-  const t = teeItems.find(i => i.holeId === hole.id);
-  const b = basketItems.find(i => i.holeId === hole.id);
+  const t = teeItemFor(hole, entry.tee);
+  const b = basketItemFor(hole, entry.pin);
   if (!t || !b) return null;
   const line = [t, ...(Array.isArray(hole.doglegs) ? hole.doglegs : []), b];
   return { line, halfWidthFt: width / 2 };
 }
 function insideClearCorridor(item) {
-  for (const hole of holesSorted) {
-    const corridor = clearCorridorFt(hole);
+  for (const entry of played) {
+    const corridor = clearCorridorFt(entry);
     if (!corridor) continue;
     for (let i = 0; i + 1 < corridor.line.length; i++) {
       const a = corridor.line[i], b = corridor.line[i + 1];
@@ -443,11 +504,12 @@ console.log(`scenery.json: ${structures.length} structures, ${amenities.length} 
 // and the validator use), and the document order otherwise - never the order tee items happen to
 // appear in items[], which put every pad on the wrong hole.
 const teeHoles = [];
-holesSorted.forEach((h, holeIndex) => {
-  const holeNumber = Number.isFinite(h.number) ? h.number : holeIndex + 1;
-  const t = teeItems.find(i => i.holeId === h.id);
-  const b = basketItems.find(i => i.holeId === h.id);
-  if (!t || !b) { console.warn(`holes.json: hole ${holeNumber} has no tee/basket pair`); return; }
+played.forEach((entry) => {
+  const h = entry.hole;
+  const holeNumber = entry.pos;
+  const t = teeItemFor(h, entry.tee);
+  const b = basketItemFor(h, entry.pin);
+  if (!t || !b) { console.warn(`holes.json: hole ${holeNumber} has no ${entry.tee}/${entry.pin} tee/basket pair`); return; }
   const dx = (b.x - t.x) * FT, dz = (b.y - t.y) * FT;
   const tee = {
     holeNumber,
@@ -477,6 +539,8 @@ holesSorted.forEach((h, holeIndex) => {
 });
 fs.writeFileSync(path.join(OUT, 'holes.json'), JSON.stringify({
   layout: activeLayout ? { id: activeLayout.id, name: activeLayout.name, tee: activeLayout.tee, pin: activeLayout.pin } : null,
+  // The plan this world was built from, when one was given: the scene carries only these holes.
+  holePlan: holePlanPath ? path.basename(holePlanPath) : null,
   holes: teeHoles,
 }));
 console.log(`holes.json: ${teeHoles.length} tees${activeLayout ? ` (layout ${activeLayout.name || activeLayout.id})` : ''}`);

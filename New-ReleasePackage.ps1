@@ -62,6 +62,10 @@ try {
     $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
     & $dotnetCommand build (Join-Path $projectRoot 'CustomCourseLoader.csproj') --configuration Release "-p:GameRoot=$gameRootFull" '-p:CheckEolTargetFramework=false'
     if ($LASTEXITCODE -ne 0) { throw "Release build failed with exit code $LASTEXITCODE." }
+    # The Course Studio Manager ships with the package, so it is built here rather than left to a
+    # separate step: a person who installs Course Studio gets the window with it.
+    & $dotnetCommand build (Join-Path $projectRoot 'Tools\CourseStudioManager\CourseStudioManager.csproj') --configuration Release
+    if ($LASTEXITCODE -ne 0) { throw "Course Studio Manager build failed with exit code $LASTEXITCODE." }
 }
 finally {
     $env:DOTNET_CLI_HOME = $previousDotnetCliHome
@@ -102,6 +106,15 @@ try {
     [IO.File]::WriteAllText((Join-Path $stagingRoot 'BepInEx\plugins\CustomCourseLoader\CourseEditor\catalog.js'), $catalogPlaceholder, [Text.UTF8Encoding]::new($false))
     Copy-FileIntoPackage (Join-Path $projectRoot 'Tools\Samples\SampleMeadowNine.json') 'BepInEx\plugins\CustomCourseLoader\Courses\SampleMeadowNine.json'
 
+    # The manager at the package root, beside Setup-CourseStudio.ps1: the exe, its dll and the two
+    # runtime files the exe needs. Only these four, never the build folder around them.
+    $managerOut = Join-Path $projectRoot 'Tools\CourseStudioManager\bin\Release\net8.0-windows'
+    foreach ($need in @('CourseStudioManager.exe', 'CourseStudioManager.dll', 'CourseStudioManager.runtimeconfig.json', 'CourseStudioManager.deps.json')) {
+        $path = Join-Path $managerOut $need
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "The Course Studio Manager build wrote no $need under $managerOut." }
+        Copy-FileIntoPackage $path $need
+    }
+
     foreach ($item in @('.gitignore', '.gitattributes', 'README.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md', 'RENDERING.md', 'AGENTS.md', 'CustomCourseLoader.csproj', 'Install-CourseStudio.ps1', 'Setup-CourseStudio.ps1', 'Setup-CourseStudio.cmd', 'build.ps1', 'InstallUpdateAfterExit.ps1', 'New-ReleasePackage.ps1')) {
         $sourcePath = Join-Path $projectRoot $item
         if (Test-Path -LiteralPath $sourcePath -PathType Leaf) {
@@ -123,14 +136,14 @@ try {
         $relative = Get-RelativeFilePath $projectRoot $file.FullName
         # _sandbox is scratch: a copied Inno Setup with its own example sources, staged installer
         # payloads that carry their own copies of these same files. None of it belongs in a release.
-        if ($relative -match '(^|[\\/])(bin|obj|\.tools|_sandbox)[\\/]' -or $relative -match '^Tools[\\/]AimClampPolicyChecks[\\/]') { continue }
+        if ($relative -match '(^|[\\/])(bin|obj|\.tools|_sandbox)[\\/]' -or $relative -match '^Tools[\\/]AimClampPolicyChecks[\\/]' -or $relative -match '^Tools[\\/]ExportStudioTrees[\\/]crosscheck[\\/]') { continue }
         Copy-FileIntoPackage $file.FullName ('Source\CustomCourseLoader\' + $relative)
     }
     foreach ($directory in @('docs', 'Tools')) {
         $sourceDirectory = Join-Path $projectRoot $directory
         foreach ($file in Get-ChildItem -LiteralPath $sourceDirectory -File -Recurse) {
             $relative = Get-RelativeFilePath $projectRoot $file.FullName
-            if ($relative -match '(^|[\\/])(bin|obj|_sandbox)[\\/]' -or $relative -match '^Tools[\\/]AimClampPolicyChecks[\\/]') { continue }
+            if ($relative -match '(^|[\\/])(bin|obj|_sandbox)[\\/]' -or $relative -match '^Tools[\\/]AimClampPolicyChecks[\\/]' -or $relative -match '^Tools[\\/]ExportStudioTrees[\\/]crosscheck[\\/]') { continue }
             Copy-FileIntoPackage $file.FullName ('Source\CustomCourseLoader\' + $relative)
             Copy-FileIntoPackage $file.FullName $relative
         }

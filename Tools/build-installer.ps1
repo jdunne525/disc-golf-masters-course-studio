@@ -195,6 +195,22 @@ Copy-Into (Join-Path $RepoDir 'installer\README-installed.txt') 'README-installe
 # first. [Icons] and the finish page both point at it, so it must be in the payload.
 Copy-Into (Join-Path $RepoDir 'installer\CourseStudioEditor.cmd') 'CourseStudioEditor.cmd'
 
+# The Course Studio Manager window: the exe and its runtime dll at the payload root, and the scripts
+# it runs - listed one by one, because the payload must not collect a player's maps or the creator
+# chain (Unity builder, tree export, asset vendoring), which stays in the source tree.
+$managerOut = Join-Path $RepoDir 'Tools\CourseStudioManager\bin\Release\net8.0-windows'
+foreach ($need in @('CourseStudioManager.exe', 'CourseStudioManager.dll', 'CourseStudioManager.runtimeconfig.json', 'CourseStudioManager.deps.json')) {
+  $path = Join-Path $managerOut $need
+  if (Test-Path -LiteralPath $path -PathType Leaf) { Copy-Into $path $need }
+}
+foreach ($tool in @('Tools\ConvertGlideLineCourse.ps1', 'Tools\ConvertCourseLayoutJson.ps1',
+                    'Tools\ConvertBonelabPallet.ps1', 'Tools\New-CourseModPackage.ps1',
+                    'Tools\ValidateCoursePackage.ps1', 'Tools\CourseLayouts.cjs',
+                    'Tools\RenderGlideLineTopDown.cjs', 'Tools\Resolve-LoaderRoot.ps1')) {
+  $path = Join-Path $RepoDir $tool
+  if (Test-Path -LiteralPath $path -PathType Leaf) { Copy-Into $path $tool }
+}
+
 foreach ($tool in @('Tools\Loader.ps1', 'Tools\Loader.cmd', 'Tools\FileHashShim.ps1', 'Tools\Resolve-LoaderRoot.ps1',
                     'Tools\TestInteropCompatibility.ps1', 'Tools\Install-CourseModPackage.ps1',
                     'Tools\Modules\CoursePackage.psm1', 'Tools\Modules\ReleaseArchivePolicy.psm1')) {

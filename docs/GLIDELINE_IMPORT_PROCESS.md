@@ -19,7 +19,9 @@ A Studio course becomes an in-game map through six stages:
    sky plates and ez models from a local GlideLine Studio checkout into the Unity project
    (`Tools/ImportGlideLineAssets.cjs`).
 1b. **Document → data files.** A Node script reads the Studio `.dgcourse` document and emits the
-   geometry/colour data the Unity builder consumes (`Tools/UnitySceneBuild/gen-unity-data.cjs`).
+   geometry/colour data the Unity builder consumes (`Tools/UnitySceneBuild/gen-unity-data.cjs`). With
+   `--layout-file <plan>` the hole plan decides which holes the world carries and which Studio hole
+   each one plays, so `holes.json` describes the holes actually played.
 1c. **Document → Studio's exact tree meshes.** A headless browser grows every course tree through
    Studio's own `create3dTree` code path and exports the near-detail meshes, textures and a
    per-tree manifest (`Tools/ExportStudioTrees`).
@@ -204,13 +206,16 @@ validators pass), so the second-course path is the same code path, not a fork.
 ## Stage 3 — Assemble and install the map package
 
 **One command runs the creator chain.** `Tools/ImportStudioCourse.ps1 -DocumentPath <course.dgcourse>
--BaseCourse <game course> [-CourseId <id>] [-Id <course id>]` runs the document probe, the Studio
+-BaseCourse <game course> [-CourseId <id>] [-Id <course id>] [-LayoutFile <hole plan>]` runs the document probe, the Studio
 tree export (stage 2, with its dev servers started and stopped by the script), the Studio asset
 store (see `Tools/VendorStudioAssets.ps1`) and the asset import and data regeneration, the Unity
 scene build, `Tools/UnitySceneBuild/gen-course-json.cjs` (one loader-format
 record per document; a multi-layout document merges into a single course whose `layouts` array
 carries the variants - see `docs/COURSE_FORMAT.md#course-layouts` - with provenance) and both
-validators, reporting each stage. When the tree
+validators, reporting each stage. `-LayoutFile` is the `Tools/CourseLayouts.cjs` hole plan (schema
+version 2): it goes to `gen-unity-data.cjs` as well, because `holes.json` drives the builder's fairway
+grass and tee furniture, so the built scene carries furniture for the holes actually played rather than
+the document's full list. When the tree
 harness or Unity is missing it prints the hand-off command instead of failing silently. Creators set
 up the layer once with `Tools/Setup-CourseStudioCreator.ps1 -PluginRoot <plugin folder>`.
 `--split-layouts` keeps the older one-record-per-layout emission, and `-Id` writes the loader
@@ -466,5 +471,8 @@ When the Studio document changes and the course already carries a layout setup, 
 travels as a layout file: `Tools/CourseLayouts.cjs export` records which tee and pin each in-game
 hole plays (with optional per-hole splits), and `ImportStudioCourse.ps1 -LayoutFile <file>` applies
 it to the freshly generated course. Positions still come from the document, so new tee pads and
-moved items flow in. The full procedure, the file format and the hole-numbering rules are in
-`docs/COURSE_LAYOUT_WORKFLOW.md`.
+moved items flow in. The file is schema version 2: each hole also names the Studio hole behind it,
+which is what keeps a plan pointed at the right hole when a newer document renumbers. Its spreadsheet
+form, `pos,hole,pad,pin,par`, is read and written by `csv-in`/`csv-out`, by the web editor's Hole &
+tee table, and by the **Course Studio Manager** window. The full procedure, the file format and the
+hole-numbering rules are in `docs/COURSE_LAYOUT_WORKFLOW.md`.

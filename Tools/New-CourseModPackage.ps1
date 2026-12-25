@@ -52,7 +52,7 @@ if ($course.holes -isnot [array] -or $course.holes.Count -lt 1 -or $course.holes
 $courseEntries = @([pscustomobject]@{ Path = $courseFullPath; Course = $course })
 $seenIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 [void]$seenIds.Add([string]$course.id)
-foreach ($additionalPath in @($AdditionalCoursePaths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })) {
+foreach ($additionalPath in @($AdditionalCoursePaths | ForEach-Object { $_ -split ',' } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })) {
     $full = Resolve-CourseJsonPath $additionalPath
     try { $extra = Get-Content -LiteralPath $full -Raw | ConvertFrom-Json }
     catch { throw "Could not parse course JSON: $($_.Exception.Message)" }
@@ -223,6 +223,12 @@ try {
     }
     [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
     Copy-Item -LiteralPath $installerSource -Destination (Join-Path $temporaryRoot 'Install-CourseModPackage.ps1')
+    # Windows PowerShell 5.1 has no Get-FileHash of its own, and the installer reads a shim beside
+    # itself: without this copy a package cannot be verified on a machine that lacks the cmdlet.
+    $packageShim = Join-Path $PSScriptRoot 'FileHashShim.ps1'
+    if (Test-Path -LiteralPath $packageShim -PathType Leaf) {
+        Copy-Item -LiteralPath $packageShim -Destination (Join-Path $temporaryRoot 'FileHashShim.ps1')
+    }
     $readme = @"
 # $($course.name)
 
@@ -248,8 +254,25 @@ Imported map bundles are included only when the package author has recorded a re
 "@
     [IO.File]::WriteAllText((Join-Path $temporaryRoot 'README.md'), $readme, [Text.UTF8Encoding]::new($false))
 
+    Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [IO.Compression.ZipFile]::CreateFromDirectory($temporaryRoot, $stagedArchive, [IO.Compression.CompressionLevel]::Optimal, $false)
+    # Entry names must use '/', the shape every ZIP reader expects: ZipFile.CreateFromDirectory writes
+    # Windows separators on .NET Framework, which Tools/Install-CourseModPackage.ps1 and the Course
+    # Editor's Install page read as one long name under Payload/. Compress-Archive would also leave
+    # Windows PowerShell 5.1 unable to expand the archive later in the same session.
+    $zipRoot = [IO.Path]::GetFullPath($temporaryRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    $archive = [IO.Compression.ZipFile]::Open($stagedArchive, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($packageFile in Get-ChildItem -LiteralPath $temporaryRoot -File -Recurse) {
+            $entryName = $packageFile.FullName.Substring($zipRoot.Length).Replace('\', '/')
+            $entry = $archive.CreateEntry($entryName, [IO.Compression.CompressionLevel]::Optimal)
+            $entryStream = $entry.Open()
+            try {
+                $sourceStream = $packageFile.OpenRead()
+                try { $sourceStream.CopyTo($entryStream) } finally { $sourceStream.Dispose() }
+            } finally { $entryStream.Dispose() }
+        }
+    } finally { $archive.Dispose() }
     $hash = (Get-FileHash -LiteralPath $stagedArchive -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText($stagedSidecar, "$hash  $([IO.Path]::GetFileName($outputFull))`n", [Text.UTF8Encoding]::new($false))
     if ((Test-Path -LiteralPath $outputFull) -and -not $Force) { throw "Output appeared while the package was being built: $outputFull (pass -Force to replace it)." }

@@ -21,7 +21,11 @@ const { spawnSync } = require('child_process');
 const repo = path.resolve(__dirname, '..');
 const argv = process.argv.slice(2);
 const storeIdx = argv.indexOf('--store');
-const positional = argv.filter((a, i) => !a.startsWith('--') && !(storeIdx >= 0 && i === storeIdx + 1));
+const layoutIdx = argv.indexOf('--layout-file');
+const layoutFile = layoutIdx >= 0 ? argv[layoutIdx + 1] : null;
+const positional = argv.filter((a, i) => !a.startsWith('--')
+    && !(storeIdx >= 0 && i === storeIdx + 1)
+    && !(layoutIdx >= 0 && i === layoutIdx + 1));
 const storeRoot = path.resolve((storeIdx >= 0 && argv[storeIdx + 1]) || process.env.DGM_STUDIO_ASSET_STORE || path.join(repo, '_sandbox/studio-assets'));
 const studio = path.resolve(positional[0] || 'G:/work/git/GlideLine');
 const assets = path.resolve(positional[1] || path.join(repo, '_sandbox/thunder-unity/Assets'));
@@ -118,6 +122,9 @@ for (const [folder, dst] of [['rocks', 'Data/rocks'], ['ez', 'Data/ez']]) {
 
 const genArgs = [path.join(repo, 'Tools/UnitySceneBuild/gen-unity-data.cjs'), doc, path.join(assets, 'Data')];
 if (courseId) genArgs.push('--course-id', courseId);
+// The hole plan decides which holes the world carries: a trimmed course builds the pads, tee signs,
+// fairway corridors and clearTrees lines of the holes it plays, not the document's whole set.
+if (layoutFile) genArgs.push('--layout-file', layoutFile);
 const gen = spawnSync(process.execPath, genArgs, { stdio: 'inherit' });
 if (gen.status !== 0) process.exit(gen.status || 1);
 console.log(`import: ${copied} Studio files copied, ${missing} missing; data regenerated into ${path.join(assets, 'Data')}`);

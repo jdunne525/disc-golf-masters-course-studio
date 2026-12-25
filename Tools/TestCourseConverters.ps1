@@ -94,6 +94,16 @@ function New-SyntheticGlideLineCatalog([string]$Path) {
                         [ordered]@{ number = 2; lengthMeters = 180; teeVariant = 'Blue'; pinVariant = 'A' },
                         [ordered]@{ number = 3; lengthMeters = 240; teeVariant = 'Blue'; pinVariant = 'A' }
                     )
+                },
+                [ordered]@{
+                    # A two-hole layout: a hole plan that trims the round needs a base layout of the
+                    # same hole count, so this is the one the plan-driven port is checked against.
+                    id = 'Maple_Pair'
+                    name = 'Pair'
+                    holes = @(
+                        [ordered]@{ number = 1; lengthMeters = 150; teeVariant = 'Blue'; pinVariant = 'A' },
+                        [ordered]@{ number = 2; lengthMeters = 66; teeVariant = 'Gold'; pinVariant = 'B' }
+                    )
                 }
             )
         }, [ordered]@{
@@ -241,6 +251,18 @@ try {
     Assert-True ($zipBundleHeader.StartsWith('UnityFS 6.0 2021.3.16f1', [StringComparison]::Ordinal)) 'BONELAB ZIP adapter did not preserve the source Unity version header'
     $script:passed++
 
+    # The Course Studio Manager hands its dependency list through a command line, where a comma-joined
+    # list arrives as one string rather than an array. Both bundles must still be carried, once each.
+    $commaPlugin = Join-Path $tempRootFull 'bonelab-comma-plugin'
+    $commaList = 'Synthetic.Author.DemoMarsh_monoscripts.bundle,Synthetic.Author.DemoMarsh_unitybuiltinshaders.bundle'
+    & $bonelabConverter -ArchivePath $palletZip -SceneName 'Demo Marsh' -Id 'bonelab-comma-list' -CourseName 'BONELAB Comma Dependency Fixture' -DependencyBundlePaths $commaList -PluginDirectory $commaPlugin
+    $commaCourse = Validate-ConvertedCourse $commaPlugin 'bonelab-comma-list'
+    Assert-True ($commaCourse.mapScene.dependencyBundlePaths.Count -eq 2) 'a comma-joined dependency list did not carry both dependency bundles'
+    foreach ($dependencyPath in $commaCourse.mapScene.dependencyBundlePaths) {
+        Assert-True (Test-Path -LiteralPath (Join-Path $commaPlugin ($dependencyPath.Replace('/', '\'))) -PathType Leaf) "comma-joined dependency '$dependencyPath' was not copied"
+    }
+    $script:passed++
+
     $glidelineSample = Join-Path $sampleDirectory 'glideline-course.example.dgcourse.json'
     $glidelineCatalog = Join-Path $tempRootFull 'glideline-catalog.js'
     New-SyntheticGlideLineCatalog $glidelineCatalog
@@ -282,6 +304,59 @@ try {
     Assert-True ((@($glidelineGold.holes | ForEach-Object { $_.par }) -join ',') -eq '3,3,4') 'tee colour override did not change the par thresholds'
     Assert-True ((@($glidelineGold.holes | ForEach-Object { $_.lengthMeters }) -join ',') -eq '68,131,159') 'pin override did not move the baskets'
     Assert-True ((@($glidelineGold.holes | ForEach-Object { @($_.obZones).Count }) | Measure-Object -Sum).Sum -eq 0) 'ObZones switch was ignored'
+
+    # A hole plan (Tools/CourseLayouts.cjs layout file, schemaVersion 2) is the course: game hole 1
+    # plays Studio hole 3, game hole 2 plays Studio hole 1 on the gold tee with pin B and a par of 5,
+    # and the plan's hole count trims the round to two holes rather than the document's three.
+    $glidelinePlanPath = Join-Path $tempRootFull 'glideline-pair.plan.json'
+    Write-JsonFile $glidelinePlanPath ([ordered]@{
+        schemaVersion = 2
+        courseId = 'glideline-pair'
+        defaultLayout = 'layout-blue'
+        layouts = @([ordered]@{
+            id = 'layout-blue'
+            name = 'Blue pair'
+            tee = 'blue'
+            pin = 'A'
+            holeCount = 2
+            holes = [ordered]@{
+                '1' = [ordered]@{ source = 3 }
+                '2' = [ordered]@{ source = 1; tee = 'gold'; pin = 'B'; par = 5 }
+            }
+        })
+    })
+    $glidelinePlanLayout = Join-Path $tempRootFull 'glideline-pair.layout.json'
+    & $glidelineConverter -ProjectPath $glidelineSample -LayoutPath $glidelinePlanLayout -CatalogPath $glidelineCatalog -LayoutFile $glidelinePlanPath -CourseId 'glideline-pair' | Out-Null
+    $glidelinePair = Get-Content -LiteralPath $glidelinePlanLayout -Raw | ConvertFrom-Json
+    Assert-True (@($glidelinePair.holes).Count -eq 2) 'the hole plan did not trim the port to its own hole count'
+    Assert-True ($glidelinePair.baseCourse -eq 'MapleHill' -and $glidelinePair.baseLayout -eq 'Maple_Pair') 'the trimmed port did not take the base layout of the same hole count'
+    Assert-True ((@($glidelinePair.holes | ForEach-Object { $_.lengthMeters }) -join ',') -eq '152,68') 'the hole plan did not play the Studio holes it names'
+    Assert-True ((@($glidelinePair.holes | ForEach-Object { $_.par }) -join ',') -eq '4,5') 'the hole plan did not carry its par override'
+    Assert-True ((@($glidelinePair.holes | ForEach-Object { $_.teeVariant }) -join ',') -eq 'Blue,Yellow') 'the hole plan did not name the game tee pad each hole plays'
+    Assert-True ((@($glidelinePair.holes | ForEach-Object { $_.pinVariant }) -join ',') -eq 'Default,Blue') 'the hole plan did not name the basket pin'
+
+    # A plan that names a tee the document does not carry is refused, not rounded to a nearby colour.
+    $glidelineImpossiblePlanPath = Join-Path $tempRootFull 'glideline-impossible.plan.json'
+    Write-JsonFile $glidelineImpossiblePlanPath ([ordered]@{
+        schemaVersion = 2
+        defaultLayout = 'layout-blue'
+        layouts = @([ordered]@{
+            id = 'layout-blue'
+            name = 'Blue'
+            tee = 'blue'
+            pin = 'A'
+            holeCount = 1
+            holes = [ordered]@{ '1' = [ordered]@{ source = 1; tee = 'white'; pin = 'A' } }
+        })
+    })
+    $glidelineImpossibleLayoutPath = Join-Path $tempRootFull 'glideline-impossible.layout.json'
+    $glidelineImpossibleFailed = $false
+    try {
+        & $glidelineConverter -ProjectPath $glidelineSample -LayoutPath $glidelineImpossibleLayoutPath -CatalogPath $glidelineCatalog -LayoutFile $glidelineImpossiblePlanPath -CourseId 'glideline-impossible' *>&1 | Out-Null
+    }
+    catch { $glidelineImpossibleFailed = $true }
+    Assert-True $glidelineImpossibleFailed 'the hole plan accepted a tee the document does not carry'
+    Assert-True (-not (Test-Path -LiteralPath $glidelineImpossibleLayoutPath)) 'a refused hole plan wrote a layout file'
 
     $glidelineLayoutHash = (Get-FileHash -LiteralPath $glidelineLayout -Algorithm SHA256).Hash
     $glidelineOverwriteRefused = $false

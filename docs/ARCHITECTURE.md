@@ -50,6 +50,8 @@ Custom-course best scores are kept separately from DGM's built-in course progres
 | `CourseEditor/` | Browser course studio split into model/state, library, inspector, map canvas, file import/export, settings, event, and utility scripts. `app.js` is the final bootstrap; `index.html` loads classic scripts in dependency order. The folder also contains the local Node server and installed-map explorer; the source server can target another plugin data root and block direct API writes for review. |
 | `CourseEditor/map-catalog.js` | Read-only discovery of installed imported course definitions, their scene bundles, dependency health, map-bounds status, and authored tee/basket counts. |
 | `Tools/` | BONELAB and generic Unity scene import, cross-game layout interchange, and validation scripts. |
+| `Tools/CourseLayouts.cjs` | The hole plan: which Studio hole, tee, pin, par and game pad each in-game hole plays, in JSON (`export`/`check`) and in the repo's CSV (`csv-out`/`csv-in`). Import metadata, not a loader schema field. |
+| `Tools/CourseStudioManager/` | The player's **Course Studio Manager** window: a WinForms front end (`net8.0-windows`) over the `Tools/` scripts. It reads the library, the base-course catalog and the import ledger, lays out the Courses and Import pages, runs one script at a time off the UI thread with streaming output and Cancel, converts the renderer's BMP preview to a card PNG, and records each install. It implements no conversion or scene logic of its own, never talks to Unity or IL2CPP, and writes nothing while the game runs. `SelfTest.cs` runs its offline checks with no window and no player data. |
 
 The source tree follows domain, runtime, service, and diagnostic responsibilities. Large responsibilities are kept in focused files; `CourseRegistry.Selection.cs` is a partial of `CourseRegistry`, and `CourseScenePatcher` is split between lifecycle/placement and imported-map rendering files. Its snapshots and temporary Unity objects remain shared so restore and cleanup stay centralized in `CourseScenePatch.cs`. Card image decoding and fallback rendering live in `CourseCardFactory`. All C# files use the `DgmCustomCourses` namespace; the SDK project compiles source recursively.
 
@@ -79,6 +81,7 @@ flowchart LR
 
 - Runtime compatibility is tied to DGM's game version, Unity version, BepInEx IL2CPP and generated interop assemblies.
 - The editor binds its Node server to loopback. The server reads and writes only within its plugin package root.
+- The manager window is a front end over `Tools/`, not a second implementation: one behaviour per action, the script owns it, and the window only reads the library, the ledger and the script's output. Its build is excluded from the plugin project (`CustomCourseLoader.csproj` compiles none of its files).
 - Imported map files are opaque Unity bundles. The loader does not translate source-game object types or rebuild assets.
 - Game-generated `CourseEditor/catalog.js` and `CourseEditor/assets/maps` are local runtime outputs. Preserve them on install and omit them from public packages.
 - Custom courses are applied in the rounds that name them, including the game's solo rounds; a round that names no custom course is left untouched.

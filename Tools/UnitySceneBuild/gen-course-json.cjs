@@ -82,6 +82,14 @@ const layouts = Array.isArray(doc.layouts) ? doc.layouts : [];
 requireField(layouts.length > 0, 'the document has no layouts');
 
 const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'course';
+// Layout matching is a slug of the name without the 'course' fallback, so an empty name never
+// claims a layout it was not given.
+const slugKey = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+// The document's tee levels and the game's tee pad variants; a level with no game equivalent is
+// named and asked for, never rounded to a nearby colour.
+const LEVEL_TO_PAD = { white: 'Default', blue: 'Blue', red: 'Red', gold: 'Yellow', black: 'Black' };
+const variantForPad = (pad) => LEVEL_TO_PAD[String(pad || '').toLowerCase()] || '';
+const variantForPin = (pin) => ({ a: 'Default', b: 'Blue', c: 'Red', d: 'Yellow', e: 'Black' })[String(pin || '').toLowerCase()] || '';
 // The document's own name carries whatever its author typed ("Dellwood Disc Golf Disc Golf
 // Course"), so --name overrides what the game shows without touching the document.
 const courseName = argValue('--name') || doc.name || 'course';
@@ -174,39 +182,81 @@ const holes = (holesNumbered ? [...docHoles].sort((a, b) => a.number - b.number)
 const round2 = (v) => Math.round(v * 100) / 100;
 
 // A layout file's per-hole selections, keyed by layout id and name then by in-game hole number.
+// Version 2 adds `source` (which Studio hole a game hole comes from), `par` (an override) and `pad`
+// (the game tee pad a document level with no equivalent plays), and `holeCount` (how many holes the
+// course plays), so one file carries the hole mapping alongside the tee/pin setup.
 const layoutFilePath = argValue('--layout-file');
 const layoutFileSelections = new Map();
+let layoutFileSchema = 1;
 if (layoutFilePath) {
     const file = JSON.parse(fs.readFileSync(layoutFilePath, 'utf8'));
-    const slugKey = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+    layoutFileSchema = Number(file.schemaVersion) || 1;
     for (const entry of file.layouts || []) {
+        const rows = new Map();
+        for (const [holeNumber, sel] of Object.entries(entry.holes || {})) {
+            const pos = Number(holeNumber);
+            if (!Number.isInteger(pos) || pos < 1) continue;
+            rows.set(pos, {
+                pos,
+                source: Number.isFinite(sel.source) ? Math.round(sel.source) : pos,
+                tee: sel.tee || '',
+                pin: sel.pin || '',
+                pad: String(sel.pad || '').toLowerCase(),
+                par: Number.isFinite(sel.par) ? Math.round(sel.par) : null,
+            });
+        }
+        const record = {
+            id: entry.id,
+            name: entry.name || entry.id,
+            tee: entry.tee || '',
+            pin: entry.pin || '',
+            holeCount: Number.isInteger(entry.holeCount) ? entry.holeCount : null,
+            rows,
+        };
         // The file's ids are the human-facing course layout ids; the document's are its own, so
         // register every spelling a layout may answer to.
         for (const key of [entry.id, entry.name, slugKey(entry.id), slugKey(entry.name)]) {
             if (!key || layoutFileSelections.has(key)) continue;
-            const perHole = new Map();
-            for (const [holeNumber, sel] of Object.entries(entry.holes || {})) perHole.set(String(holeNumber), sel);
-            layoutFileSelections.set(key, perHole);
+            layoutFileSelections.set(key, record);
         }
     }
 }
-function holeSelection(layout, inGameHole) {
-    const perHole = layoutFileSelections.get(layout.id) || layoutFileSelections.get(layout.name);
-    const sel = perHole && inGameHole ? perHole.get(String(inGameHole)) : null;
+const docByNumber = new Map(holes.map((h) => [h.number, h]));
+
+function fileEntry(layout) {
+    return layoutFileSelections.get(layout.id) || layoutFileSelections.get(layout.name)
+        || layoutFileSelections.get(slugKey(layout.id)) || layoutFileSelections.get(slugKey(layout.name)) || null;
+}
+// The tee, pin, par, game pad and Studio hole one layout gives a game hole: the file's row for that
+// position when it carries one, the layout's uniform selection otherwise.
+function holeSelection(layout, pos) {
+    const entry = fileEntry(layout);
+    const sel = entry && pos ? entry.rows.get(pos) : null;
     return {
-        tee: (sel && sel.tee) || layout.tee || '',
-        pin: (sel && sel.pin) || layout.pin || '',
+        tee: (sel && sel.tee) || (entry && entry.tee) || layout.tee || '',
+        pin: (sel && sel.pin) || (entry && entry.pin) || layout.pin || '',
+        pad: (sel && sel.pad) || '',
+        par: sel && sel.par !== null ? sel.par : null,
+        source: sel && Number.isFinite(sel.source) ? sel.source : null,
     };
 }
+// A version 2 entry that says how many holes this layout plays makes the course's hole list the
+// file's, not the document's; a version 1 file keeps the behaviour every course had before.
+function mappingEntry(layout) {
+    const entry = fileEntry(layout);
+    return layoutFileSchema >= 2 && entry && Number.isInteger(entry.holeCount) ? entry : null;
+}
 
-// The tee/basket pairing and playing distance one layout gives a hole, or null when the document
-// carries no tee (or no pin basket) for it - the merged course then leaves that hole on its base
-// (white) hole instead of dropping it. inGameHole is the course's 1-based hole number when the
-// layout file carries per-hole selections for this layout.
-function layoutPairing(layout, hole, inGameHole) {
-    const sel = holeSelection(layout, inGameHole);
-    const teeItems = (doc.items || []).filter((i) => i.type === 'tee' && (!sel.tee || !i.level || i.level === sel.tee));
-    const basketItems = (doc.items || []).filter((i) => i.type === 'basket' && (!sel.pin || !i.position || i.position === sel.pin));
+// The tee/basket pairing and playing distance one selection gives a Studio hole, or null when the
+// document carries no tee (or no pin basket) for it - the merged course then leaves that hole on its
+// base (white) hole instead of dropping it.
+function layoutPairing(layout, hole, sel) {
+    // Studio writes tee levels lower case and basket pins upper case; a layout file or CSV may write
+    // either spelling, so both sides are folded rather than trusting one.
+    const wantLevel = String(sel.tee || '').toLowerCase();
+    const wantPin = String(sel.pin || '').toLowerCase();
+    const teeItems = (doc.items || []).filter((i) => i.type === 'tee' && (!wantLevel || !i.level || String(i.level).toLowerCase() === wantLevel));
+    const basketItems = (doc.items || []).filter((i) => i.type === 'basket' && (!wantPin || !i.position || String(i.position).toLowerCase() === wantPin));
     const tee = teeItems.find((i) => i.holeId === hole.id);
     const basket = basketItems.find((i) => i.holeId === hole.id);
     if (!tee || !basket) return null;
@@ -216,12 +266,14 @@ function layoutPairing(layout, hole, inGameHole) {
     for (let i = 0; i + 1 < line.length; i++) {
         playingM += Math.hypot(line[i + 1].x - line[i].x, line[i + 1].y - line[i].y) * FT;
     }
-    const par = Number.isFinite(hole.par) && hole.par >= 1 && hole.par <= 8 ? Math.round(hole.par) : 3;
+    const docPar = Number.isFinite(hole.par) && hole.par >= 1 && hole.par <= 8 ? Math.round(hole.par) : 3;
     return {
-        par,
+        par: sel.par !== null ? Math.min(Math.max(sel.par, 1), 8) : docPar,
         lengthMeters: Math.min(Math.max(Math.round(playingM), 1), 2000),
         mapTeePosition: { x: round2(tee.x * FT), y: round2(heightAt(tee.x, tee.y)), z: round2(tee.y * FT) },
         mapBasketPosition: { x: round2(basket.x * FT), y: round2(heightAt(basket.x, basket.y)), z: round2(basket.y * FT) },
+        teeVariant: variantForPad(sel.pad || sel.tee),
+        pinVariant: variantForPin(sel.pin),
     };
 }
 
@@ -239,19 +291,67 @@ function baseHoleFields() {
     };
 }
 
-function buildCourseHoles(layout) {
-    const courseHoles = [];
+// The holes a layout plays, in the order the game plays them. A version 2 layout file is the course:
+// each game hole names the Studio hole it comes from, its tee, pin, par and game tee pad. Without one
+// the document's hole order is the course, and holes the layout cannot pair are skipped - the
+// behaviour every course had before.
+function playedHoles(layout, mapped) {
+    const out = [];
+    if (mapped) {
+        for (let pos = 1; pos <= mapped.holeCount; pos++) {
+            const sel = holeSelection(layout, pos);
+            const source = sel.source ?? pos;
+            const hole = docByNumber.get(source);
+            if (!hole) {
+                console.error(`layout ${layout.name || layout.id}: game hole ${pos} names Studio hole ${source}, which the document does not carry`);
+                process.exit(1);
+            }
+            const pairing = layoutPairing(layout, hole, sel);
+            if (!pairing) {
+                // A row that asks for a tee or pin the document does not carry for that hole is a
+                // mistake in the plan, not a fallback: say so and build nothing.
+                const row = mapped.rows.get(pos);
+                if (row && (row.tee || row.pin)) {
+                    console.error(`layout ${layout.name || layout.id}: game hole ${pos} (Studio hole ${source}) has no ${sel.tee}/${sel.pin} tee and basket in the document`);
+                    process.exit(1);
+                }
+                console.warn(`layout ${layout.name || layout.id}: game hole ${pos} (Studio hole ${source}) has no ${sel.tee}/${sel.pin} tee/basket pair; skipped`);
+                continue;
+            }
+            out.push({ pos, hole, sel, pairing });
+        }
+        return out;
+    }
     for (const hole of holes) {
-        const pairing = layoutPairing(layout, hole, courseHoles.length + 1);
+        const sel = holeSelection(layout, out.length + 1);
+        const pairing = layoutPairing(layout, hole, sel);
         if (!pairing) {
-            console.warn(`layout ${layout.name || layout.id}: hole ${hole.number} has no ${layout.tee}/${layout.pin} tee/basket pair; skipped`);
+            console.warn(`layout ${layout.name || layout.id}: hole ${hole.number} has no ${sel.tee}/${sel.pin} tee/basket pair; skipped`);
             continue;
         }
-        courseHoles.push(Object.assign({ par: pairing.par, lengthMeters: pairing.lengthMeters }, baseHoleFields(), {
+        out.push({ pos: out.length + 1, hole, sel, pairing });
+    }
+    return out;
+}
+
+function holeFields(pairing, mapped) {
+    return Object.assign(
+        { par: pairing.par, lengthMeters: pairing.lengthMeters },
+        baseHoleFields(),
+        {
             mapTeePosition: pairing.mapTeePosition,
             mapBasketPosition: pairing.mapBasketPosition,
-        }));
-    }
+            // A hole plan names the pad and pin the game plays, so the variant the loader picks up is
+            // the plan's; without a plan every hole plays the base course's Default pad.
+            teeVariant: mapped ? (pairing.teeVariant || 'Default') : 'Default',
+            pinVariant: mapped ? (pairing.pinVariant || 'Default') : 'Default',
+        },
+    );
+}
+
+function buildCourseHoles(layout) {
+    const mapped = mappingEntry(layout);
+    const courseHoles = playedHoles(layout, mapped).map(({ pairing }) => holeFields(pairing, mapped));
     if (courseHoles.length < 1 || courseHoles.length > 18) {
         console.error(`layout ${layout.name || layout.id}: ${courseHoles.length} paired holes; a course needs 1-18`);
         process.exit(1);
@@ -301,20 +401,9 @@ function buildSingleLayoutCourse(layout) {
 // tee of its colour - keep the base (white) tee.
 function buildMergedCourse() {
     const active = selected.find((l) => l.id === doc.activeLayout) || selected[0];
-    const baseHoles = [];
-    const baseIndexByHoleId = new Map();
-    holes.forEach((hole) => {
-        const pairing = layoutPairing(active, hole, baseHoles.length + 1);
-        if (!pairing) {
-            console.warn(`layout ${active.name || active.id}: hole ${hole.number} has no ${active.tee}/${active.pin} tee/basket pair; skipped`);
-            return;
-        }
-        baseIndexByHoleId.set(hole.id, baseHoles.length);
-        baseHoles.push(Object.assign({ par: pairing.par, lengthMeters: pairing.lengthMeters }, baseHoleFields(), {
-            mapTeePosition: pairing.mapTeePosition,
-            mapBasketPosition: pairing.mapBasketPosition,
-        }));
-    });
+    const mapped = mappingEntry(active);
+    const base = playedHoles(active, mapped);
+    const baseHoles = base.map(({ pairing }) => holeFields(pairing, mapped));
     if (baseHoles.length < 1 || baseHoles.length > 18) {
         console.error(`layout ${active.name || active.id}: ${baseHoles.length} paired holes; a course needs 1-18`);
         process.exit(1);
@@ -322,6 +411,8 @@ function buildMergedCourse() {
     const course = courseShell(baseId, courseName.slice(0, 64), argValue('--description')
         || `Generated from GlideLine Studio document '${doc.name || doc.id}' v${doc.version}; layouts ${selected.map((l) => `${l.name || l.id} (tee ${l.tee}, pin ${l.pin})`).join(', ')}; holes without a layout tee play the ${active.name || active.id} (default) tees.`);
     course.holes = baseHoles;
+    // Which game hole a Studio hole plays: the document hole behind each position the base plays.
+    const baseIndexByHoleId = new Map(base.map(({ hole }, i) => [hole.id, i]));
     const layoutEntries = [];
     for (const layout of selected) {
         const isBase = layout === active;
@@ -331,18 +422,43 @@ function buildMergedCourse() {
             layoutEntries.push(entry);
             continue;
         }
+        const variantMapped = mappingEntry(layout);
+        if (variantMapped && variantMapped.holeCount !== baseHoles.length) {
+            console.error(`layout ${layout.name || layout.id}: the hole plan says ${variantMapped.holeCount} holes, the course plays ${baseHoles.length}`);
+            process.exit(1);
+        }
         const overrides = [];
-        for (const hole of holes) {
-            const baseIndex = baseIndexByHoleId.get(hole.id);
-            if (baseIndex === undefined) continue;
-            const pairing = layoutPairing(layout, hole, baseIndex + 1);
-            if (!pairing) continue; // no tee of this colour: the hole keeps its base (white) tee
-            const base = baseHoles[baseIndex];
-            const override = { hole: baseIndex + 1, lengthMeters: pairing.lengthMeters, mapTeePosition: pairing.mapTeePosition };
+        // A hole plan gives each game hole its own Studio hole, tee, pin and par for this layout;
+        // without one, the layout's uniform tee is tried on every Studio hole the base plays.
+        const frames = variantMapped
+            ? base
+            : holes.filter((hole) => baseIndexByHoleId.has(hole.id)).map((hole) => ({ pos: baseIndexByHoleId.get(hole.id) + 1, hole }));
+        for (const frame of frames) {
+            const sel = holeSelection(layout, frame.pos);
+            const pairing = layoutPairing(layout, frame.hole, sel);
+            if (!pairing) {
+                const row = variantMapped && variantMapped.rows.get(frame.pos);
+                if (row && (row.tee || row.pin)) {
+                    console.error(`layout ${layout.name || layout.id}: game hole ${frame.pos} (Studio hole ${frame.hole.number}) has no ${sel.tee}/${sel.pin} tee and basket in the document`);
+                    process.exit(1);
+                }
+                continue; // no tee of this colour: the hole keeps its base (white) tee
+            }
+            const base = baseHoles[frame.pos - 1];
+            const override = { hole: frame.pos, lengthMeters: pairing.lengthMeters, mapTeePosition: pairing.mapTeePosition };
             const sameBasket = Math.abs(pairing.mapBasketPosition.x - base.mapBasketPosition.x) < 0.005
                 && Math.abs(pairing.mapBasketPosition.y - base.mapBasketPosition.y) < 0.005
                 && Math.abs(pairing.mapBasketPosition.z - base.mapBasketPosition.z) < 0.005;
             if (!sameBasket) override.mapBasketPosition = pairing.mapBasketPosition;
+            if (variantMapped) {
+                // A layout may move a hole's par as well as its tee, and name the pad and pin the
+                // game plays for it; the loader's override fields already carry all of these.
+                if (pairing.par !== base.par) override.par = pairing.par;
+                const teeVariant = pairing.teeVariant || 'Default';
+                if (teeVariant !== base.teeVariant) override.teeVariant = teeVariant;
+                const pinVariant = pairing.pinVariant || 'Default';
+                if (pinVariant !== base.pinVariant) override.pinVariant = pinVariant;
+            }
             overrides.push(override);
         }
         if (!overrides.length) {
@@ -374,7 +490,9 @@ if (!split && selected.length > 1) {
             const paired = layout === (selected.find((l) => l.id === doc.activeLayout) || selected[0])
                 ? course.holes.length
                 : (entry.holes || []).length;
-            return { id: entry.id, name: entry.name, tee: layout.tee, pin: layout.pin, default: entry.default === true, holes: paired, overrides: (entry.holes || []).length };
+            const plan = mappingEntry(layout);
+            const remapped = plan ? [...plan.rows.values()].filter((sel) => sel.source !== null && sel.source !== sel.pos).length : 0;
+            return { id: entry.id, name: entry.name, tee: layout.tee, pin: layout.pin, default: entry.default === true, holes: paired, overrides: (entry.holes || []).length, remapped };
         }),
     });
     console.log(`${course.id}.json: ${course.holes.length} holes, ${course.layouts.length} layouts (${course.layouts.map((l) => `${l.name}${l.default ? ' (default)' : ''}`).join(', ')})`);
@@ -393,7 +511,10 @@ const provenance = Object.assign({
     sourceStudioDocument: { name: doc.name || doc.id, id: doc.id || '', version: doc.version, sourceFile: path.basename(docPath) },
     generatedBy: 'Tools/UnitySceneBuild/gen-course-json.cjs',
     holeOrder: holesNumbered ? 'document-number' : 'document-order',
-    layouts: selected.map((l) => ({ id: l.id, name: l.name || '', tee: l.tee, pin: l.pin })),
+    // The hole plan, when one was given: which Studio hole each game hole plays, so a re-import of
+    // the same document lands on the same holes even when the document's own numbers differ.
+    holePlan: layoutFilePath ? path.basename(layoutFilePath) : null,
+    layouts: selected.map((l) => ({ id: l.id, name: l.name || '', tee: l.tee, pin: l.pin, holeCount: mappingEntry(l) ? mappingEntry(l).holeCount : null })),
     activeLayout: doc.activeLayout || '',
     files: emitted,
 }, (() => { try { return JSON.parse(argValue('--provenance') || '{}'); } catch (e) { console.error('--provenance is not valid JSON'); process.exit(2); } })());

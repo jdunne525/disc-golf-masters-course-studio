@@ -1,0 +1,19 @@
+# The repo's hole-plan CSV: the same file CourseEditor/app-layouts.js, Tools/CourseLayouts.cjs
+# csv-out/csv-in, and the Course Studio Manager write and read. Synthetic, over
+# Tools/Samples/glideline-course.example.dgcourse.json - no shipped course content.
+#
+# Columns: layout,pos,hole,pad,pin,par
+#   pos    the hole's position in the round, 1-18
+#   hole   the GlideLine Studio hole it plays; blank means the Studio hole of the same number
+#   pad    the DGM tee pad (white=Default, blue, red, gold=Yellow, black); blank keeps the hole's pad
+#   pin    the basket pin, A-E, or its variant name; blank keeps the hole's pin
+#   par    an integer 1-8; blank keeps the hole's par
+# A leading layout column is optional. A row may be partial; a row that cannot play is reported, not
+# guessed. The older three-column form (hole,tee,pin) still reads.
+layout,pos,hole,pad,pin,par
+layout-blue,1,,blue,A,3
+layout-blue,2,3,,A,4
+layout-blue,3,,blue,B,3
+layout-gold,1,,gold,A,4
+layout-gold,2,,gold,B,4
+layout-gold,3,,gold,C,3

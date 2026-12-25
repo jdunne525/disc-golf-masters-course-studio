@@ -8,7 +8,7 @@ Course Studio adds a **custom course loader** and a browser-based **course edito
 2. Open [GitHub Releases](https://github.com/josesantosdigital/disc-golf-masters-course-studio/releases) and download the newest `DiscGolfMasters-CourseStudio-Setup-…-BETA.exe` asset. Run it. The installer is unsigned.
 3. Setup looks for the Steam installation. If asked, select the **game's folder**: the folder containing `Disc Golf Masters.exe`, not the `steamapps` folder. To find it in Steam, right-click Disc Golf Masters in your library, choose **Manage → Browse local files**, and copy the folder location.
 4. When setup finishes, start the game and open the **offline course selector** once. This lets the loader prepare built-in course information and previews. The first launch after a fresh BepInEx installation may take longer.
-5. Use the **Disc Golf Course Studio** shortcut on your desktop to open the editor.
+5. Use the **Course Studio** shortcut on your desktop. It opens the **Course Studio Manager** window, which lists your courses and does the importing; the browser editor opens from a button inside it.
 
 Setup installs the loader and editor, uses an existing BepInEx installation where possible, and downloads the pinned BepInEx 6 IL2CPP and Node.js from their official sources when needed; downloads are checksum-verified. Internet is needed if a dependency is missing. If it finds an incomplete BepInEx installation or conflicting files, it stops and reports the problem. Existing courses, maps, generated previews and personal-best data are preserved on update. Close the game before updating.
 
@@ -24,7 +24,38 @@ Course Studio keeps player content - the course JSON and card images under `Cour
 - With no `course-library.txt` present, content stays in the plugin folder beside the dll, exactly as older installs behave.
 - Course files found in the plugin folder (an older install, or a package installed by an older package script) are moved into the library by the next Setup run. Byte-identical duplicates are cleaned up; a conflicting file is left in place and reported. Uninstall never deletes library content.
 
-## 2. Install a separate course or map package
+## 2. Open the Course Studio window
+
+The window has two tabs and needs no command line.
+
+**Courses** lists every course in your library with where it came from (**GLIDELINE** or **BONELAB**, or
+nothing for a course you made in Course Studio or the shipped sample), how many holes and layouts it
+plays, its tee pads and map bundle, and whether it plays. Each row has **Validate**, **Open folder**,
+**Export as map file** and **Remove**; **Install map file…** at the top installs a course ZIP someone
+built. A BONELAB row has no export button, because its bundle is someone else's packed pallet content.
+A course whose map bundle is missing says which file is missing.
+
+**Import** takes one of three things:
+
+- **GlideLine course file** — a `.dgcourse.json` a GlideLine Studio export produced. The page reads it,
+  shows its holes, layouts, tee pads and pins, lets you set the hole plan, draws a card preview, then
+  installs. Choose **port the layout onto a game course** (needs nothing but Course Studio) or **build
+  the map** (needs Unity, a GlideLine Studio checkout and Node; the page names what is missing and where
+  to get it).
+- **BONELAB pallet** — a packed pallet ZIP or folder. Pick the scene, give the course an ID, name and
+  base course, and install. A pallet carries the **scene only**: holes, tees, baskets, par and
+  out-of-bounds come from the base course, so review the holes afterwards in the editor. The mod page URL
+  you import from is recorded as attribution, not as permission.
+- **Map file** — a Course Studio course package ZIP, the same one the **Export as map file** button
+  writes. Its own installer rules apply.
+
+Nothing is written while the game is running; the window says so and waits. Every action runs the same
+script the command line runs, and its output streams into the window's log pane, with **Cancel**
+killable mid-run. Installs are recorded in `import-ledger.json` beside the library, and anything the
+window replaces is backed up in the library's `backups` folder first. The finer work — dragging tees,
+drawing OB, card art, lighting — stays in the browser editor.
+
+## 3. Install a separate course or map package
 
 First install Course Studio as above. A Course Studio course package is a ZIP containing `Install-CourseModPackage.ps1`, `manifest.json`, `Payload` and a README. It is different from a raw BONELAB map ZIP; use the [conversion guide](PORTING_GUIDE.md#convert-a-bonelab-pc-map) for that.
 
@@ -41,17 +72,27 @@ First install Course Studio as above. A Course Studio course package is a ZIP co
 
 The package installer verifies the package, paths and hashes. It refuses existing files by default; `-Overwrite` explicitly permits replacement, subject to shared-file checks. Back up your courses and maps first if replacing anything. Read the package README for its required loader version and any additional instructions. A layout-only package may require the recipient to obtain and convert the source map separately; follow its README and ensure the bundle paths match.
 
+The manager window does the same thing without PowerShell: **Install map file…** on the Courses tab reads
+the archive's header and manifest, refuses a course the library already answers, backs up what it replaces,
+and runs the installer that travels **inside** the ZIP, so a package built by any Course Studio version is
+installed by that package's own rules. Packages carry `FileHashShim.ps1` beside their installer because
+Windows PowerShell 5.1 has no `Get-FileHash` of its own; a package built before that, which carries none,
+gets the shim placed beside its installer by the manager and says so in its log.
+
 To install files manually, put them in the course library's `Courses` and `Maps` folders (or the plugin folder's, when no library is configured): the course JSON and referenced card/preview images directly in `Courses`, and scene and dependency bundles at the exact relative paths given in the JSON's `mapScene`, normally under `Maps`. Preserve all folder names; merely placing the original source ZIP in `Maps` does not convert it. Restart the game.
 
-## 3. Open the editor and make a course
+## 4. Open the editor and make a course
 
-Open the **Disc Golf Course Studio** desktop shortcut. It starts a local server on `127.0.0.1` using an available port and opens a browser. Use the URL opened by the shortcut: the port can change each time. The server reads and writes your selected local game installation; it does not publish courses online. If you installed manually, run `CourseEditor\Launch-Course-Editor.ps1` from the plugin folder.
+Press **Open Course Studio (web)** in the manager window, or run `CourseEditor\Launch-Course-Editor.ps1`
+from the plugin folder if you installed manually. The editor starts a local server on `127.0.0.1` using an
+available port and opens a browser. Use the URL opened by it: the port can change each time. The server
+reads and writes your selected local game installation; it does not publish courses online. If you installed manually, run `CourseEditor\Launch-Course-Editor.ps1` from the plugin folder.
 
 1. Choose **Original courses** to make a layout on a built-in map, or **Installed maps** to use a converted or installed map. If a map was added while the editor was open, use **Scan maps**.
 2. Select **Edit course** to modify an installed layout or **New layout** to make a separate variation. Give it a distinctive course name and ID. Reusing an ID on export replaces that course's JSON and generated cards.
 3. Select each hole and drag its tee and basket markers. Set their positions and height in the inspector, along with par, distance, and shot limit. A shot limit of `0` means no limit. Review every hole, particularly automatically planned holes.
 4. To give one course several tee choices - red, white, blue - instead of separate course records, open **Course layouts** and choose **＋ Add layout**. Select **Edit** on a layout, then move the tees (or change pars and lengths) of the holes that layout should play differently; holes you do not touch keep the base (white) tees. Mark the layout the course should open on with **Make default**, and export. In game the course is one card whose layout list offers each layout, and each layout keeps its own personal best. See the [course format's Course layouts section](COURSE_FORMAT.md#course-layouts) for the JSON shape.
-5. Open **Hole & tee table** to fill a course or a layout from a table instead of one hole at a time: set the number of holes, then choose a tee colour and a basket pin for every hole. **Export CSV** saves the rows (`hole,tee,pin`) and **Import CSV** fills them back, so a spreadsheet can hold the setup. See the [course format's hole & tee table section](COURSE_FORMAT.md#the-hole--tee-table-and-its-csv).
+5. Open **Hole & tee table** to fill a course or a layout from a table instead of one hole at a time: set the number of holes, then choose a tee pad, a basket pin and a par for every hole. **Export CSV** saves the rows (`pos,hole,pad,pin,par`) and **Import CSV** fills them back, so a spreadsheet can hold the setup. The same file is what the manager's hole plan writes and reads; an older `hole,tee,pin` file still imports. See the [course format's hole plan CSV section](COURSE_FORMAT.md#the-hole-plan-csv).
 6. To draw OB, open **OB limits**, choose **Draw OB zone**, click at least three boundary points on the map and choose **Finish zone**. In version 0.5.117, generated imported-map overviews account for the capture's world bounds. For older drawings, if **Align earlier OB zones to preview** appears, use it only if the zones should remain where you originally drew them; it adjusts zones on all holes. Review the results and export again. Custom screenshots without known world bounds may still need calibration. Test OB in game.
 7. The tee and hole card can be turned on per hole in their inspector panels; they default to off. Hiding basket art retains the scoring trigger. For imported maps, **Map settings** includes bounds and optional rendering/lighting controls.
 8. Select **Export to game** and look for the success message. Restart the game, open the offline course selector and select your custom card. A browser-local draft is not a substitute for exporting to the game; export or back up your course before changing browsers or clearing browser data.
@@ -62,15 +103,15 @@ Open the **Disc Golf Course Studio** desktop shortcut. It starts a local server 
 
 The local editor normally installs directly. If it instead opens a folder picker, choose `<game folder>\BepInEx\plugins\CustomCourseLoader`, not the game root. The editor creates `Courses` and needed `Maps` paths beneath it. If it downloads individual files instead, place them as described in section 2. Check for the final success message and restart the game.
 
-## 4. Convert a map
+## 5. Convert a map
 
-The included tools can package a compatible **BONELAB PC pallet ZIP or folder**, or an already-extracted compatible Unity scene bundle. Follow the [step-by-step BONELAB conversion guide](PORTING_GUIDE.md#convert-a-bonelab-pc-map). Conversion requires PowerShell and the tools in the extracted Course Studio release ZIP or a source checkout; it is not a one-click conversion in the editor.
+The included tools can package a compatible **BONELAB PC pallet ZIP or folder**, or an already-extracted compatible Unity scene bundle. Follow the [step-by-step BONELAB conversion guide](PORTING_GUIDE.md#convert-a-bonelab-pc-map). The manager's **Import** tab runs the same converter with a scene dropdown. Conversion requires PowerShell and the tools in the extracted Course Studio release ZIP or a source checkout; it is not a one-click conversion in the editor.
 
 The converter copies selected scene/dependency bundles and creates a **starter** course. It does not extract BONELAB hole layouts or rebuild shaders, scripts, lighting or physics. Review and position the holes, tee/basket heights, bounds and OB in Course Studio, then test them in an offline round. Not every Unity map is compatible.
 
 If you already have a compatible Unity scene bundle and know its internal `.unity` scene path, **Installed maps → Add map package…** opens a draft where you can select the scene bundle, enter its scene path and add dependency bundles under **Map settings**. Set a unique ID, preview and world bounds, review each hole, then export. This editor action does not unpack or convert a BONELAB ZIP.
 
-## 5. Share a course
+## 6. Share a course
 
 Built-in-course layouts need their JSON and referenced images; recipients need the loader and corresponding built-in course. Imported courses additionally reference map bundles. Share imported assets only when the creator and applicable terms permit it; otherwise share the source page and instructions so recipients can obtain and convert the map themselves. A source link is not the map itself.
 

@@ -14,6 +14,7 @@ const crypto = require("node:crypto");
 const { Readable } = require("node:stream");
 const test = require("node:test");
 const vm = require("node:vm");
+const { execFileSync } = require("node:child_process");
 
 const projectRoot = path.resolve(__dirname, "..");
 const editorSource = path.join(projectRoot, "CourseEditor");
@@ -286,3 +287,46 @@ test("the library pointer folder receives map files, not the plugin folder", () 
   assert.ok(fs.existsSync(path.join(libraryRoot, "Courses", "import-fixture.json")));
   assert.ok(!fs.existsSync(path.join(pluginRoot, "Courses", "import-fixture.json")));
 }));
+
+// The packaging tool is the shape a real map file arrives in, so its archive is checked against the
+// importer's rules rather than only against fixtures this file writes: entry names with Windows
+// separators read as one long name under Payload/, and the installer and hash shim have to travel
+// inside the archive for a person to install it at all.
+test("a map file written by Tools/New-CourseModPackage.ps1 reads through the importer's rules", { skip: process.platform !== "win32" ? "the packaging tool runs under Windows PowerShell" : false }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "dgm-package-shape-"));
+  try {
+    const pluginRoot = path.join(root, "plugin");
+    fs.mkdirSync(path.join(pluginRoot, "Courses"), { recursive: true });
+    const coursePath = path.join(pluginRoot, "Courses", "packaged-fixture.json");
+    fs.writeFileSync(coursePath, JSON.stringify({
+      schemaVersion: 2, id: "packaged-fixture", name: "Packaged Fixture", baseCourse: "CanonPark",
+      holes: [{ par: 3, lengthMeters: 70 }, { par: 4, lengthMeters: 120 }],
+    }, null, 2));
+    execFileSync("powershell.exe", [
+      "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(projectRoot, "Tools", "New-CourseModPackage.ps1"),
+      "-CoursePath", coursePath, "-PluginDirectory", pluginRoot,
+      "-OutputPath", path.join(root, "packaged-fixture.zip"), "-Author", "Fixture Author",
+    ], { encoding: "utf8" });
+
+    const zip = fs.readFileSync(path.join(root, "packaged-fixture.zip"));
+    const names = packageImport.readZipEntries(zip).map((entry) => entry.name);
+    assert.ok(names.every((name) => !name.includes("\\")), `ZIP entry names must use '/': ${names.join(", ")}`);
+    assert.ok(names.includes("Payload/Courses/packaged-fixture.json"), "the course JSON is not under Payload/ as the manifest lists it");
+    assert.ok(names.includes("Install-CourseModPackage.ps1"), "the package must carry the installer it is installed with");
+    assert.ok(names.includes("FileHashShim.ps1"), "the package must carry the hash shim, so its installer runs on PowerShell 5.1");
+
+    const libraryRoot = path.join(root, "library");
+    fs.mkdirSync(path.join(libraryRoot, "Courses"), { recursive: true });
+    const installed = packageImport.installMapPackage({
+      zipPath: path.join(root, "packaged-fixture.zip"),
+      contentRoot: libraryRoot,
+      courseFiles: path.join(libraryRoot, "Courses"),
+      overwrite: false,
+      currentVersion: "0.5.118",
+    });
+    assert.equal(installed.id, "packaged-fixture");
+    assert.ok(fs.existsSync(path.join(libraryRoot, "Courses", "packaged-fixture.json")));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

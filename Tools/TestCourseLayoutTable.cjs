@@ -162,18 +162,20 @@ test("the CSV round-trips the table the panel shows", function () {
   run(context, 'applyLayoutTableSelection(1, "teeVariant", "Red")');
   run(context, 'applyLayoutTableSelection(1, "pinVariant", "Yellow")');
 
+  // The repo's hole-plan format. The hole column stays blank: this panel plays game holes, and a
+  // blank means "plays the Studio hole of this number".
   const csv = run(context, 'layoutTableCsvText()');
-  assert.equal(csv, "hole,tee,pin\n1,red,D\n2,white,A\n");
+  assert.equal(csv, "pos,hole,pad,pin,par\n1,,red,D,3\n2,,white,A,4\n");
 
   const parsed = run(context, 'parseLayoutTableCsv(' + JSON.stringify(csv) + ')');
   assert.equal(JSON.stringify(parsed.rows), JSON.stringify([
-    { hole: 1, tee: "Red", pin: "Yellow", layoutLabel: "" },
-    { hole: 2, tee: "Default", pin: "Default", layoutLabel: "" }
+    { hole: 1, source: 1, tee: "Red", pin: "Yellow", par: 3, layoutLabel: "" },
+    { hole: 2, source: 2, tee: "Default", pin: "Default", par: 4, layoutLabel: "" }
   ]));
   assert.equal(JSON.stringify(parsed.skipped), "[]");
 });
 
-test("CSV rows outside the table are reported instead of guessed", function () {
+test("the older hole,tee,pin file still reads", function () {
   const context = makeEditorContext();
   seedCourse(context);
   const csv = [
@@ -184,14 +186,40 @@ test("CSV rows outside the table are reported instead of guessed", function () {
     "4,mauve,A",
     "5,white,F",
     "twenty,white,A",
-    "white-a,6,blue,B"
+    "white-a,6,blue,B",
+    "7,blue,A,extra"
   ].join("\n");
   const parsed = run(context, 'parseLayoutTableCsv(' + JSON.stringify(csv) + ')');
   assert.equal(JSON.stringify(parsed.rows), JSON.stringify([
-    { hole: 3, tee: "Yellow", pin: "Red", layoutLabel: "" },
-    { hole: 6, tee: "Blue", pin: "Blue", layoutLabel: "white-a" }
+    { hole: 3, source: 3, tee: "Yellow", pin: "Red", par: null, layoutLabel: "" },
+    { hole: 6, source: 6, tee: "Blue", pin: "Blue", par: null, layoutLabel: "white-a" }
   ]));
-  assert.equal(JSON.stringify(parsed.skipped.map(function (item) { return item.line; })), "[5,6,7]");
+  assert.equal(JSON.stringify(parsed.skipped.map(function (item) { return item.line; })), "[5,6,7,9]");
+});
+
+test("plan rows are read partial, and a row that cannot play is reported", function () {
+  const context = makeEditorContext();
+  seedCourse(context);
+  const csv = [
+    "layout,pos,hole,pad,pin,par",
+    "layout-0,1,,red,,",           // tee only, par blank
+    "layout-0,2,7,,C,4",           // plays Studio hole 7, pin and par only
+    "layout-0,3,,green,A,3",       // a Studio level with no DGM pad
+    "layout-0,4,,blue,A,9",        // par outside the game's range
+    "layout-0,5,,blue,A,3,extra",  // too many columns
+    "layout-0,,blue,A,3"           // no position at all
+  ].join("\n");
+  const parsed = run(context, 'parseLayoutTableCsv(' + JSON.stringify(csv) + ')');
+  assert.equal(JSON.stringify(parsed.rows), JSON.stringify([
+    { hole: 1, source: 1, tee: "Red", pin: "", par: null, layoutLabel: "layout-0" },
+    { hole: 2, source: 7, tee: "", pin: "Red", par: 4, layoutLabel: "layout-0" }
+  ]));
+  assert.equal(JSON.stringify(parsed.skipped.map(function (item) { return item.reason; })), JSON.stringify([
+    "'green' is not a tee pad this course can play",
+    "par must be a whole number from 1 to 8",
+    "too many columns for pos,hole,pad,pin,par",
+    "the position must be a whole number from 1 to 18"
+  ]));
 });
 
 test("importing a CSV fills holes, grows the course, and skips other layouts", function () {
@@ -200,8 +228,8 @@ test("importing a CSV fills holes, grows the course, and skips other layouts", f
   run(context, 'state.editingLayoutIndex = 1');
 
   const file = {
-    name: "table-fixture-layout-1-hole-tee.csv",
-    text: "hole,tee,pin\n1,blue,A\n2,red,C\n4,gold,B\n"
+    name: "table-fixture-layout-1-hole-plan.csv",
+    text: "pos,hole,pad,pin,par\n1,,blue,A,3\n2,,red,C,4\n4,,gold,B,2\n"
   };
   run(context, 'importLayoutTableCsv(' + JSON.stringify(file) + ')');
 
@@ -209,13 +237,20 @@ test("importing a CSV fills holes, grows the course, and skips other layouts", f
   assert.equal(run(context, 'state.draft.layouts[1].holes[0].teeVariant'), "Blue");
   assert.equal(run(context, 'state.draft.layouts[1].holes[1].teeVariant'), "Red");
   assert.equal(run(context, 'state.draft.layouts[1].holes[1].pinVariant'), "Red");
-  assert.equal(run(context, 'state.draft.layouts[1].holes[2].teeVariant'), "Yellow", "the CSV's gold tee became the Yellow variant");
+  assert.equal(run(context, 'state.draft.layouts[1].holes.find(function (item) { return item.hole === 4; }).teeVariant'), "Yellow", "the CSV's gold tee became the Yellow variant");
   assert.equal(run(context, 'state.draft.layouts[1].holes.find(function (item) { return item.hole === 4; }).pinVariant'), "Blue");
+  assert.equal(run(context, 'state.draft.layouts[1].holes.find(function (item) { return item.hole === 4; }).par'), 2, "the plan's par lands on this layout's override");
   assert.equal(run(context, 'state.draft.holes[0].teeVariant'), "Default", "the base holes stay white");
+  assert.equal(run(context, 'state.draft.holes[0].par'), 3, "a par matching the base hole is not stored");
   assert.match(context.toasts.at(-1), /grew to 4 holes/);
 
+  // The older three-column file still fills the same table.
+  const legacy = { name: "older.csv", text: "hole,tee,pin\n3,black,A\n" };
+  run(context, 'importLayoutTableCsv(' + JSON.stringify(legacy) + ')');
+  assert.equal(run(context, 'state.draft.layouts[1].holes.find(function (item) { return item.hole === 3; }).teeVariant'), "Black");
+
   // Rows naming another layout are left alone rather than written into this one.
-  const foreign = { name: "other.csv", text: "layout,hole,tee,pin\nlayout-0,1,black,A\nlayout-1,3,red,A\n" };
+  const foreign = { name: "other.csv", text: "layout,pos,hole,pad,pin,par\nlayout-0,1,,black,A,3\nlayout-1,3,,red,A,3\n" };
   run(context, 'importLayoutTableCsv(' + JSON.stringify(foreign) + ')');
   assert.equal(run(context, 'state.draft.layouts[0].holes.length'), 0, "the other layout keeps its own rows out");
   assert.equal(run(context, 'state.draft.layouts[1].holes.find(function (item) { return item.hole === 3; }).teeVariant'), "Red");
@@ -223,7 +258,7 @@ test("importing a CSV fills holes, grows the course, and skips other layouts", f
 
   const empty = { name: "empty.csv", text: "# nothing here\n" };
   run(context, 'importLayoutTableCsv(' + JSON.stringify(empty) + ')');
-  assert.match(context.toasts.at(-1), /no hole,tee,pin rows/);
+  assert.match(context.toasts.at(-1), /no hole-plan rows/);
 });
 
 test("exporting the table writes a file named for the layout it fills", function () {
@@ -233,11 +268,11 @@ test("exporting the table writes a file named for the layout it fills", function
   run(context, 'applyLayoutTableSelection(1, "teeVariant", "Black")');
   run(context, 'exportLayoutTableCsv()');
   assert.equal(context.downloads.length, 1);
-  assert.equal(context.downloads[0].fileName, "table-fixture-layout-0-hole-tee.csv");
-  assert.equal(context.downloads[0].text, "hole,tee,pin\n1,black,A\n2,white,A\n");
+  assert.equal(context.downloads[0].fileName, "table-fixture-layout-0-hole-plan.csv");
+  assert.equal(context.downloads[0].text, "pos,hole,pad,pin,par\n1,,black,A,3\n2,,white,A,4\n");
 
   context.downloads.length = 0;
   run(context, 'state.editingLayoutIndex = -1');
   run(context, 'exportLayoutTableCsv()');
-  assert.equal(context.downloads[0].fileName, "table-fixture-base-hole-tee.csv");
+  assert.equal(context.downloads[0].fileName, "table-fixture-base-hole-plan.csv");
 });

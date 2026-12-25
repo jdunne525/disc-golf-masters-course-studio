@@ -78,33 +78,51 @@ In game the course appears as one card whose layout list offers every entry (the
 
 The example [course-v2-multi-layout.example.json](../Tools/Samples/course-v2-multi-layout.example.json) shows a three-hole course with a red and a blue layout over white base tees. Course Studio's **Course layouts** panel creates and edits the same structure: select a layout, then move tees on the map or change pars and lengths; only the holes you move gain overrides.
 
-## The hole & tee table and its CSV
+## The hole plan CSV
 
-Course Studio's **Hole & tee table** fills one row per hole - the course's hole number (the GlideLine document's hole order for an imported course), the tee colour, and the basket pin - for the layout being edited, or for the base holes when no layout is selected. A row writes only the difference from the base hole: choosing the base colour or pin again clears that hole's override field. The panel's **Number of holes** sets the course's hole list (1-18), adding ordinary holes or trimming the last ones and dropping any layout override that pointed past them.
-
-**Export CSV** writes the table the panel shows, **Import CSV** reads one back:
+The repo's hole-plan CSV is one file, written by three tools and read by all three: Course Studio's
+**Hole & tee table**, `Tools/CourseLayouts.cjs csv-out`/`csv-in`, and the **Course Studio Manager**
+window (`Tools/CourseStudioManager`). A row is one game hole:
 
 ~~~csv
-hole,tee,pin
-1,white,A
-2,red,B
-3,red,D
+pos,hole,pad,pin,par
+1,,white,A,3
+2,,red,B,4
+3,,red,C,3
 ~~~
 
-- Columns are `hole`, `tee`, `pin`, in that order; the header line is optional.
-- Blank lines and lines starting with `#` are ignored.
-- `tee` accepts the game's variant names case-insensitively, with the friendly spellings `white` for
-  `Default` and `gold` for `Yellow`. Export writes the colour words (`white`, `blue`, `red`,
-  `yellow`, `black`).
+- Columns are `pos`, `hole`, `pad`, `pin`, `par`, in that order. `pos` is the hole's position in the
+  round (1-18); `hole` is the GlideLine Studio hole it plays, and a blank `hole` means the Studio hole
+  of the same number. The editor's table knows game holes only, so its own exports leave `hole` blank;
+  a port writes the mapping it read from the document.
+- Blank lines and lines starting with `#` are ignored. A row may be partial - a blank `pad`, `pin` or
+  `par` keeps that field as it stands.
+- `pad` accepts the game's tee variant names case-insensitively, with the friendly spellings `white`
+  for `Default` and `gold` for `Yellow`. Export writes the colour words (`white`, `blue`, `red`,
+  `yellow`, `black`). A Studio level the game has no pad for (`green`, `purple`) is reported, not
+  rounded onto a pad.
 - `pin` accepts the same variant names, and the pin letters `A`-`E` for `Default`, `Blue`, `Red`,
   `Yellow`, `Black` in that order. Export writes the letters.
-- An extra leading column naming a layout is allowed; rows for a layout other than the one being
-  edited are reported and skipped rather than applied.
-- Rows past hole 18 are reported and skipped. A CSV with more holes than the course currently has
+- `par` is an integer 1-8. A blank leaves the hole's par alone.
+- The header line says which form the rows below it are in. Rows with no header above them are read as
+  the plan's columns.
+- The older three-column form is still read: `hole,tee,pin`, where the hole number is also the
+  position, optionally with a leading layout name (`layout,hole,tee,pin`, or a layout word before the
+  first number).
+- An extra leading column naming a layout is allowed on either form; rows for a layout other than the
+  one being edited are reported and skipped rather than applied.
+- Rows past position 18 are reported and skipped. A CSV with more holes than the course currently has
   grows the course first, so a spreadsheet can define a whole course in one pass.
 
-The CSV is the editor's table format only; it is not a course package, and the editor's
-**Export to game** still writes the course JSON that the loader reads.
+Course Studio's **Hole & tee table** fills one row per hole - the game hole's tee pad, basket pin and
+par - for the layout being edited, or for the base holes when no layout is selected. A row writes only
+the difference from the base hole: choosing the base pad, pin or par again clears that hole's override
+field. The panel's **Number of holes** sets the course's hole list (1-18), adding ordinary holes or
+trimming the last ones and dropping any layout override that pointed past them.
+
+The CSV is a hole plan, not a course package: the editor's **Export to game** and the manager's Install
+still write the course JSON that the loader reads, and the Studio-hole mapping travels as import
+metadata beside it, never as a loader schema field.
 
 ## Hole fields
 

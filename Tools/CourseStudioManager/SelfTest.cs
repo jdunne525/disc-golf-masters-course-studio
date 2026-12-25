@@ -1,0 +1,707 @@
+using System.IO.Compression;
+
+namespace DgmCourseStudioManager;
+
+/// <summary>
+/// The offline checks, run with no window and no game data: the plan parse and hole-order rules, the
+/// ZIP-header rule, the named tee and pin variants, the Studio document and pallet readers, and the
+/// library list against a disposable folder in %TEMP%. A check that would write to a person's library
+/// asserts the file list instead of writing.
+/// </summary>
+public static class SelfTest
+{
+    static readonly List<string> Failures = new();
+    static int _checks;
+
+    public static int Run(string appDirectory)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "dgm-course-studio-selftest-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            ZipHeaderRules(root);
+            PlanRoundTrip(root);
+            HoleOrderRules(root);
+            NamedVariants();
+            StudioDocumentReader(root);
+            CsvPlanRules(root);
+            LibraryList(root);
+            MapFileRules(root);
+            LedgerRoundTrip(root);
+            PalletReader(root);
+            CardConversion(root);
+            DraftPlanShapes(root);
+            UpdateRules(root);
+            ScriptResolution(appDirectory);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+        foreach (var failure in Failures) Console.Error.WriteLine("FAIL " + failure);
+        Console.WriteLine($"{_checks - Failures.Count}/{_checks} self-test checks passed.");
+        return Failures.Count;
+    }
+
+    static void Check(bool condition, string what, string detail = "")
+    {
+        _checks++;
+        if (!condition) Failures.Add(what + (detail.Length == 0 ? "" : " -- " + detail));
+        else Console.WriteLine("ok   " + what);
+    }
+
+    static void ZipHeaderRules(string root)
+    {
+        var src = Path.Combine(root, "zip-src");
+        Directory.CreateDirectory(src);
+        var notZip = Path.Combine(src, "notes.txt");
+        File.WriteAllText(notZip, "This is a plain text file, not a map file.");
+        var headerFailed = false;
+        try { ImportRunner.ReadZipHeader(notZip); } catch (Exception error) { headerFailed = error.Message.Contains("notes.txt"); }
+        Check(headerFailed, "a file without a ZIP header is refused and named");
+
+        var zip = Path.Combine(root, "map-file.zip");
+        ZipFile.CreateFromDirectory(src, zip);
+        var accepted = false;
+        try { ImportRunner.ReadZipHeader(zip); accepted = true; } catch { accepted = false; }
+        Check(accepted, "a ZIP archive is accepted by its header, not its file name");
+
+        var folder = Path.Combine(root, "a-folder");
+        Directory.CreateDirectory(folder);
+        var folderRefused = false;
+        try { ImportRunner.ReadZipHeader(folder); } catch (Exception error) { folderRefused = error.Message.Contains("folder"); }
+        Check(folderRefused, "a folder chosen through the Open dialog is refused as not a ZIP");
+    }
+
+    static StudioDocument WriteDocument(string root, string fileName, int holeCount, string[] teeLevels, string[] pins)
+    {
+        var layouts = new List<string>
+        {
+            """{"id":"layout-a","name":"A","tee":"white","pin":"a"}""",
+            """{"id":"layout-b","name":"B","tee":"blue","pin":"b"}""",
+        };
+        var holes = new List<string>();
+        var items = new List<string>();
+        for (int number = 1; number <= holeCount; number++)
+        {
+            holes.Add($$"""{"id":"hole-{{number}}","number":{{number}},"par":{{(number % 2) + 3}},"fairwayWidth":42}""");
+            foreach (var level in teeLevels)
+                items.Add($$"""{"type":"tee","holeId":"hole-{{number}}","level":"{{level}}","x":{{100 + number * 10}},"y":100}""");
+            foreach (var pin in pins)
+                items.Add($$"""{"type":"basket","holeId":"hole-{{number}}","position":"{{pin}}","x":{{200 + number * 10}},"y":100}""");
+        }
+        items.Add("""{"type":"area","holeId":"hole-1","kind":"water","ob":false,"points":[]}""");
+        items.Add("""{"type":"area","holeId":"hole-2","kind":"water","ob":false,"points":[]}""");
+        items.Add("""{"type":"area","holeId":"hole-3","kind":"water","ob":false,"points":[]}""");
+        items.Add("""{"type":"area","holeId":"hole-1","ob":true,"points":[]}""");
+        items.Add("""{"type":"area","holeId":"hole-2","ob":true,"points":[]}""");
+        items.Add("""{"type":"area","holeId":"hole-3","ob":true,"points":[]}""");
+        items.Add("""{"type":"line","holeId":"hole-1","kind":"ob","points":[]}""");
+        items.Add("""{"type":"mando","holeId":"hole-1"}""");
+        for (int tree = 0; tree < 5; tree++) items.Add("{\"type\":\"tree\",\"holeId\":\"hole-" + ((tree % holeCount) + 1) + "\"}");
+        items.Add("""{"type":"structure","holeId":"hole-1"}""");
+        var json = $$"""
+        {
+          "version": 1,
+          "id": "selftest-course",
+          "name": "Self Test Course",
+          "activeLayout": "layout-a",
+          "canvas": { "width": 1200, "height": 900 },
+          "gridSize": 20,
+          "terrainHeights": { "0,0": 1.0, "20,0": 2.0 },
+          "layouts": [{{string.Join(",", layouts)}}],
+          "holes": [{{string.Join(",", holes)}}],
+          "items": [{{string.Join(",", items)}}]
+        }
+        """;
+        var path = Path.Combine(root, fileName);
+        File.WriteAllText(path, json);
+        return StudioDocument.Read(path);
+    }
+
+    static void PlanRoundTrip(string root)
+    {
+        var document = WriteDocument(root, "round-trip.dgcourse.json", 12, new[] { "white", "blue", "green" }, new[] { "a", "b" });
+        var plan = HolePlan.FromDocument(document, "layout-a", 9);
+        Check(plan.HoleCount == 9, "a plan from a twelve-hole document plays nine holes");
+        Check(plan.HoleAt(9).SourceHole == 9, "the ninth game hole plays Studio hole 9");
+        Check(plan.HoleAt(1).Par == document.Holes[0].DocumentPar, "the plan carries the document's par");
+        Check(plan.HoleAt(1).DistanceFeet > 0, "the plan carries a playing distance read from the document");
+
+        var text = plan.WriteJson();
+        Check(text.Contains("\"schemaVersion\": 2") && text.Contains("\"defaultLayout\""), "the plan file is written as layout schema version 2");
+        Check(text.Contains("\"layouts\"") && text.Contains("\"holeCount\""), "the plan file names its layouts and the holes played");
+        var back = HolePlan.ParseJson(text);
+        Check(back.HoleCount == plan.HoleCount && back.HoleAt(4).SourceHole == plan.HoleAt(4).SourceHole, "the plan survives being read back");
+        Check(back.HoleAt(1).TeeLevel == plan.HoleAt(1).TeeLevel, "the tee level survives being read back");
+    }
+
+    static void HoleOrderRules(string root)
+    {
+        var document = WriteDocument(root, "order.dgcourse.json", 18, new[] { "white", "blue" }, new[] { "a", "b" });
+        var plan = HolePlan.FromDocument(document, "layout-a", 18);
+        plan.SetHoleCount(9);
+        Check(plan.HoleCount == 9 && !plan.Holes.ContainsKey(10), "trimming to nine drops the rows past the ninth hole");
+        plan.SetHoleCount(40);
+        Check(plan.HoleCount == HolePlan.MaxHoles, "the plan never plays more than eighteen holes");
+
+        plan.HoleAt(3).SourceHole = 30;
+        var problems = plan.ValidateAgainst(document);
+        Check(problems.Any(line => line.Contains("Studio hole 30")), "a game hole naming a Studio hole the document lacks is refused by name");
+
+        // A document whose holes carry no number still gets an order, the way the converters number them.
+        var path = Path.Combine(root, "unnumbered.dgcourse.json");
+        File.WriteAllText(path, """
+        {"version":1,"id":"unnumbered","name":"Unnumbered","layouts":[{"id":"l","name":"L","tee":"blue","pin":"a"}],
+         "holes":[{"id":"h1"},{"id":"h2"},{"id":"h3"}],
+         "items":[{"type":"tee","holeId":"h1","level":"blue","x":0,"y":0},{"type":"basket","holeId":"h1","position":"a","x":40,"y":0},
+                  {"type":"tee","holeId":"h2","level":"blue","x":0,"y":10},{"type":"basket","holeId":"h2","position":"a","x":40,"y":10},
+                  {"type":"tee","holeId":"h3","level":"blue","x":0,"y":20},{"type":"basket","holeId":"h3","position":"a","x":40,"y":20}]}
+        """);
+        var unnumbered = StudioDocument.Read(path);
+        Check(unnumbered.Holes.Select(hole => hole.Number).SequenceEqual(new[] { 1, 2, 3 }), "holes with no number are numbered in order");
+    }
+
+    static void NamedVariants()
+    {
+        Check(HolePlan.PadForLevel("white") == "Default" && HolePlan.PadForLevel("gold") == "Yellow", "the Studio levels that have a game pad name it");
+        Check(HolePlan.PadForLevel("green") == "" && HolePlan.PadForLevel("purple") == "", "green and purple are kept as names, not rounded onto a nearby pad");
+        Check(HolePlan.StudioLevels.Any(entry => entry.Level == "green") && HolePlan.StudioLevels.Any(entry => entry.Level == "purple"),
+            "green and purple appear in the list the window shows");
+        Check(HolePlan.StudioWordForPad("Blue") == "blue", "a pad reads back to the Studio level it came from");
+        Check(HolePlan.PinForWord("d") == "Yellow" && HolePlan.WordForPin("Red") == "c", "pin labels and the game's pin variants agree");
+
+        var root = Path.Combine(Path.GetTempPath(), "dgm-course-studio-variants-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var document = WriteDocument(root, "levels.dgcourse.json", 4, new[] { "white", "blue", "green", "purple" }, new[] { "a", "b", "c" });
+        var levels = HolePlan.LevelsToShow(document);
+        Check(levels.Contains("green") && levels.Contains("purple"), "the tee dropdown names every level the document holds");
+        Check(HolePlan.PinsToShow(document).Contains("c"), "the pin dropdown carries the labels the document carries");
+        Directory.Delete(root, true);
+    }
+
+    static void StudioDocumentReader(string root)
+    {
+        var document = WriteDocument(root, "read.dgcourse.json", 5, new[] { "white", "blue", "gold" }, new[] { "a", "b" });
+        Check(document.IsStudioDocument, "a version 1 document with holes reads as a Studio course file");
+        Check(document.Layouts.Count == 2 && document.ActiveLayout == "layout-a", "the document's layouts and its default are read");
+        Check(document.TeeLevelsPresent.Contains("gold"), "the tee levels the document carries are listed");
+        Check(document.TreeCount == 5 && document.WaterOutlineCount == 3 && document.ObAreaCount == 3 && document.ObLineCount == 1,
+            "trees, water and out-of-bounds are counted",
+            $"trees {document.TreeCount}, water {document.WaterOutlineCount}, ob areas {document.ObAreaCount}, ob lines {document.ObLineCount}");
+        var probe = document.ProbeLine;
+        Check(probe.Contains("Self Test Course") && probe.Contains("5 holes") && probe.Contains("layouts"), "the probe line says the file in one plain line");
+
+        var notDocument = Path.Combine(root, "layout-only.json");
+        File.WriteAllText(notDocument, """{"id":"something","holes":[]}""");
+        var refused = StudioDocument.Read(notDocument);
+        Check(!refused.IsStudioDocument && refused.ProbeLine.Contains("not a GlideLine Studio course document"), "a file that is not a Studio document is refused, with a use named");
+    }
+
+    static void CsvPlanRules(string root)
+    {
+        var document = WriteDocument(root, "csv.dgcourse.json", 10, new[] { "white", "blue", "green" }, new[] { "a", "b" });
+        var plan = HolePlan.FromDocument(document, "layout-a", 9);
+        plan.HoleAt(2).SourceHole = 5;
+        plan.HoleAt(2).TeeLevel = "green";
+        plan.HoleAt(2).PinWord = "b";
+        plan.HoleAt(2).Par = 4;
+        plan.HoleAt(3).PinWord = "a";
+        plan.HoleAt(3).Par = null;
+
+        var csv = plan.ToCsv();
+        Check(csv.StartsWith("pos,hole,pad,pin,par"), "the table exports the repo hole-plan CSV");
+        Check(csv.Contains("2,5,green,B,4"), "a remapped hole writes its Studio hole, its named level, its pin and its par");
+        var row3 = csv.Split('\n')[3].Split(',');
+        Check(row3[1] == "" && row3[4] == "",
+            "a row that plays its own hole leaves the hole column blank, and a blank par means leave it to the document",
+            "row 3 reads: " + csv.Split('\n')[3]);
+        var read = HolePlan.ParseCsv(csv, "layout-a");
+        Check(read.HoleCount == 9, "the last row is the last hole the course plays");
+        Check(read.HoleAt(2).SourceHole == 5 && read.HoleAt(2).TeeLevel == "green", "a row's Studio hole and its tee level read back");
+        Check(read.HoleAt(2).Par == 4, "a row's par reads back");
+        Check(read.HoleAt(2).PadChoice.Length == 0, "green keeps no pad until the person picks one");
+        Check(read.HoleAt(3).Par == null, "a blank par stays blank");
+        Check(!read.Holes.ContainsKey(10), "rows past the last hole are not read");
+        Check(read.Problems.Count == 0, "a plan-shaped file reads with nothing reported");
+
+        // The game pad column names a pad; the document's own level stays in the row behind it.
+        var padCsv = "pos,hole,pad,pin,par\n1,,blue,A,3\n2,6,yellow,B,4\n";
+        var pads = HolePlan.ParseCsv(padCsv, "layout-a");
+        Check(pads.HoleAt(1).Pad == "Blue" && pads.HoleAt(1).TeeLevel == "blue", "a pad word reads as the pad and its document level");
+        Check(pads.HoleAt(2).Pad == "Yellow" && pads.HoleAt(2).SourceHole == 6, "gold and yellow are the same pad");
+
+        // The older three-column form the editor used to write still reads.
+        var legacy = "hole,tee,pin\n1,white,A\n4,red,B\n";
+        var old = HolePlan.ParseCsv(legacy, "layout-a");
+        Check(old.HoleCount == 4 && old.HoleAt(1).Pad == "Default" && old.HoleAt(4).PinWord == "b",
+            "the older hole,tee,pin file still reads, with position and hole the same number",
+            $"count {old.HoleCount}, hole 1 pad '{old.HoleAt(1).Pad}', hole 4 pin '{old.HoleAt(4).PinWord}', problems {string.Join("; ", old.Problems)}");
+
+        var broken = "pos,hole,pad,pin,par\n1,,mauve,A,3\n2,,blue,A,11\n3,,blue,Z\n";
+        var refused = HolePlan.ParseCsv(broken, "layout-a");
+        Check(refused.Problems.Count == 3, "a row that cannot be used is reported, not guessed");
+        Check(refused.Problems.Any(line => line.Contains("mauve")), "the report names the tee pad that is not one");
+
+        var foreign = "layout,pos,hole,pad,pin,par\nB,3,4,blue,b,3\n";
+        var skipped = HolePlan.ParseCsv(foreign, "layout-a");
+        Check(skipped.Holes.Count == 0 && skipped.Layouts.Count == 1, "rows naming another layout are read and kept beside the plan, not applied");
+        Check(skipped.Layouts[0].LayoutId == "B" && skipped.Layouts[0].HoleAt(3).Pad == "Blue", "the other layout's rows are kept as its own plan");
+    }
+
+    static void LibraryList(string root)
+    {
+        var library = Path.Combine(root, "library");
+        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        Directory.CreateDirectory(Path.Combine(library, "Maps"));
+
+        var imported = Path.Combine(library, "Courses", "needs-map.json");
+        File.WriteAllText(imported, """
+        {"schemaVersion":2,"id":"needs-map","name":"Needs Map","baseCourse":"MinokaSprings",
+         "courseCardImage":"needs-map-card.png",
+         "mapScene":{"scenePath":"Assets/Scenes/needs-map.unity","bundlePath":"Maps/needs-map-map/scene.bundle","dependencyBundlePaths":[]},
+         "holes":[{"par":3,"lengthMeters":100,"teeVariant":"Blue","pinVariant":"Default","mapTeePosition":{"x":0,"y":0,"z":0},"mapBasketPosition":{"x":30,"y":0,"z":0}}]}
+        """);
+        File.WriteAllText(Path.Combine(library, "Courses", "needs-map-card.png"), "not a real png, a stand-in");
+        Directory.CreateDirectory(Path.Combine(library, "Maps", "needs-map-map"));
+        File.WriteAllText(Path.Combine(library, "Maps", "needs-map-map", "scene.bundle"), "PK\x03\x04 not a real bundle, a stand-in");
+        File.WriteAllText(Path.Combine(library, "Courses", "shares-card.json"), """
+        {"schemaVersion":2,"id":"shares-card","name":"Shares Card","baseCourse":"CanonPark",
+         "courseCardImage":"needs-map-card.png",
+         "holes":[{"par":3,"lengthMeters":60,"teeVariant":"Default","pinVariant":"Default"}]}
+        """);
+        File.WriteAllText(Path.Combine(library, "Courses", "shares-map.json"), """
+        {"schemaVersion":2,"id":"shares-map","name":"Shares Map","baseCourse":"CanonPark",
+         "mapScene":{"scenePath":"Assets/Scenes/needs-map.unity","bundlePath":"Maps/needs-map-map/scene.bundle","dependencyBundlePaths":[]},
+         "holes":[{"par":4,"lengthMeters":120,"teeVariant":"Blue","pinVariant":"Default","mapTeePosition":{"x":0,"y":0,"z":0},"mapBasketPosition":{"x":36,"y":0,"z":0}}]}
+        """);
+
+        var playable = Path.Combine(library, "Courses", "original-nine.json");
+        File.WriteAllText(playable, """
+        {"schemaVersion":2,"id":"original-nine","name":"Original Nine","baseCourse":"CanonPark","holes":[
+          {"par":3,"lengthMeters":60,"teeVariant":"Default","pinVariant":"Default"},
+          {"par":5,"lengthMeters":150,"teeVariant":"Blue","pinVariant":"Blue"}]}
+        """);
+
+        var broken = Path.Combine(library, "Courses", "broken.json");
+        File.WriteAllText(broken, "{ this is not json");
+
+        var state = LibraryState.Detect(root);
+        state.ContentRoot = library;
+        var entries = state.ListCourses();
+        Check(entries.Count == 5, "every course file is listed, including one that cannot be read",
+            "listed: " + string.Join(", ", entries.Select(entry => entry.Id)));
+
+        var needsMap = entries.First(entry => entry.Id == "needs-map");
+        Check(needsMap.MapBadge == "map file", "the bundle beside the library is found");
+        Check(needsMap.Problem == "plays fine", "a course with its map and its positions says it plays fine");
+        Check(needsMap.HasCard, "the card beside the course JSON is found");
+        // The badge is where the course came from, never how its map is stored; a course this app did
+        // not install carries no badge at all.
+        Check(needsMap.Badge.Length == 0, "a course with no record here carries no badge");
+        var original = entries.First(entry => entry.Id == "original-nine");
+        Check(original.MapBadge == "original map" && original.Problem == "plays fine", "a playable course carries no complaint");
+        Check(original.SummaryLine(true).Contains("tees Default/Blue"), "the courses line names the tee pads the game loads");
+        Check(entries.First(entry => entry.Id == "broken").Problem.Length > 0, "a course JSON that cannot be read is shown with its error");
+
+        // A bundle that is not there says which file, relative to the library, not a paraphrase.
+        File.Delete(Path.Combine(library, "Maps", "needs-map-map", "scene.bundle"));
+        var missing = state.ListCourses().First(entry => entry.Id == "needs-map");
+        Check(missing.Problem == "missing: Maps/needs-map-map/scene.bundle", "a missing bundle is named from the library root",
+            $"'{missing.Problem}' with library {library}");
+        Check(missing.MapBadge == "map missing", "the row says the map is missing");
+        Directory.CreateDirectory(Path.Combine(library, "Maps", "needs-map-map"));
+        File.WriteAllText(Path.Combine(library, "Maps", "needs-map-map", "scene.bundle"), "PK\x03\x04 stand-in");
+
+        Check(needsMap.FilesToRemove.Count == 2, "a course's own files are the JSON and its card, nothing else");
+        Check(original.FilesToRemove.Count == 1, "a course with no card removes only its JSON");
+
+        var runner = new ImportRunner { State = state, Log = _ => { } };
+        if (!state.GameRunning)
+        {
+            runner.RemoveCourse(original);
+            Check(!File.Exists(playable), "removing a course takes its JSON out of the library");
+            Check(File.Exists(imported), "removing a course leaves every other course alone");
+            Check(Directory.Exists(Path.Combine(library, "backups")), "what a removal took out was backed up first");
+            runner.RemoveCourse(needsMap);
+            Check(!File.Exists(imported), "removing a course takes its own JSON out");
+            Check(File.Exists(Path.Combine(library, "Courses", "needs-map-card.png")),
+                "a card another course still names is kept");
+            Check(Directory.Exists(Path.Combine(library, "Maps", "needs-map-map")),
+                "the map folder is kept while another course's bundle still lives there");
+            runner.RemoveCourse(state.ListCourses().First(course => course.Id == "shares-map"));
+            Check(!Directory.Exists(Path.Combine(library, "Maps", "needs-map-map")),
+                "once no course points into the map folder, the removal takes it");
+            Check(ImportLedger.Find(state, "needs-map") == null,
+                "the ledger no longer claims a removed course is installed");
+        }
+    }
+
+    /// <summary>
+    /// The map-file rules against a synthetic package and a disposable library: the manifest's own
+    /// fields, the id collision, the overwrite refusal, and the fact that the installer inside the
+    /// archive is the one that runs. The package's installer is a stub here, so no packaging script
+    /// runs and nothing real is hashed.
+    /// </summary>
+    static void MapFileRules(string root)
+    {
+        var state = LibraryState.Detect(root);
+        if (state.GameRunning)
+        {
+            Check(false, "the map-file checks need Disc Golf Masters closed", "the game is running, so every install refuses");
+            return;
+        }
+
+        var tools = Path.Combine(root, "mapfile-tools");
+        Directory.CreateDirectory(tools);
+        File.WriteAllText(Path.Combine(tools, "FileHashShim.ps1"), "# a stand-in for the repo's hash shim\n");
+        File.WriteAllText(Path.Combine(tools, "ValidateCoursePackage.ps1"),
+            "param([string]$CoursePath, [string]$PluginDirectory)\nWrite-Host 'Course package validation passed.'\nexit 0\n");
+
+        var courseJson = """
+        {"schemaVersion":2,"id":"zip-course","name":"Zip Course","baseCourse":"CanonPark",
+         "holes":[{"par":3,"lengthMeters":60,"teeVariant":"Default","pinVariant":"Default"}]}
+        """;
+        var package = Path.Combine(root, "mapfile-package");
+        Directory.CreateDirectory(Path.Combine(package, "Payload", "Courses"));
+        File.WriteAllText(Path.Combine(package, "Payload", "Courses", "zip-course.json"), courseJson);
+        File.WriteAllText(Path.Combine(package, "manifest.json"), """
+        {"schemaVersion":1,"packageType":"DiscGolfMastersCourse","id":"zip-course","name":"Zip Course",
+         "version":"1.0.0","minimumCourseStudioVersion":"0.5.118","importedMap":false,
+         "assetPermissionReference":"","mapFileFormat":1,"courseIds":["zip-course"],
+         "sourceStudioDocument":"selftest.dgcourse.json",
+         "files":[{"path":"Courses/zip-course.json","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}]}
+        """);
+        File.WriteAllText(Path.Combine(package, "Install-CourseModPackage.ps1"), """
+        param([string]$PluginRoot, [switch]$Overwrite)
+        $courses = Join-Path $PluginRoot 'Courses'
+        New-Item -ItemType Directory -Force -Path $courses | Out-Null
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Payload/Courses/zip-course.json') -Destination (Join-Path $courses 'zip-course.json') -Force
+        Write-Host "Installed 'Zip Course' (zip-course 1.0.0) into $PluginRoot."
+        """);
+        var zip = Path.Combine(root, "zip-course.zip");
+        ZipFile.CreateFromDirectory(package, zip);
+
+        var log = new List<string>();
+        var library = Path.Combine(root, "mapfile-library");
+        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        var fresh = LibraryState.Detect(root);
+        fresh.ContentRoot = library;
+        fresh.PluginFolder = library;
+        fresh.ScriptFolder = tools;
+        var runner = new ImportRunner { State = fresh, Log = line => log.Add(line) };
+
+        var installed = runner.InstallMapFile(zip, false);
+        Check(installed.Count == 1 && File.Exists(Path.Combine(library, "Courses", "zip-course.json")),
+            "a map file installs through the installer carried inside the archive");
+        Check(log.Any(line => line.Contains("FileHashShim.ps1")),
+            "a package that carries no hash shim says this program placed its own copy beside the installer");
+        Check(log.Any(line => line.Contains("selftest.dgcourse.json")), "the manifest's own provenance line is printed");
+        var record = ImportLedger.Find(fresh, "zip-course");
+        Check(record != null && record.Kind == "glideline-map-file" && record.PackageVersion == "1.0.0",
+            "the ledger records the map file, its kind and its manifest version");
+        Check(ImportLedger.BadgeFor(fresh, "zip-course") == "GLIDELINE",
+            "a course that arrived as a map file built from a document badges GLIDELINE from the manifest");
+
+        var again = false;
+        try { runner.InstallMapFile(zip, false); } catch (Exception error) { again = error.Message.Contains("Confirm the overwrite"); }
+        Check(again, "the file the library already holds is refused without the overwrite confirm");
+        var replaced = runner.InstallMapFile(zip, true);
+        Check(replaced.Count == 1 && Directory.Exists(Path.Combine(library, "backups")),
+            "the confirmed overwrite backs up the file it replaces");
+
+        // A library that answers the package's course id with a differently named file is the installer's
+        // collision refusal: writing a second JSON with that id would leave the loader with two courses.
+        var held = Path.Combine(root, "mapfile-held");
+        Directory.CreateDirectory(Path.Combine(held, "Courses"));
+        File.WriteAllText(Path.Combine(held, "Courses", "spelled-differently.json"), courseJson);
+        var heldState = LibraryState.Detect(root);
+        heldState.ContentRoot = held;
+        heldState.PluginFolder = held;
+        heldState.ScriptFolder = tools;
+        var heldRunner = new ImportRunner { State = heldState, Log = _ => { } };
+        var collision = false;
+        try { heldRunner.InstallMapFile(zip, false); } catch (Exception error) { collision = error.Message.Contains("spelled-differently.json"); }
+        Check(collision, "the course id another file already answers is refused by that file's name");
+        Check(!File.Exists(Path.Combine(held, "Courses", "zip-course.json")), "the collision refusal wrote nothing into the library");
+
+        var foreign = Path.Combine(root, "mapfile-foreign");
+        Directory.CreateDirectory(Path.Combine(foreign, "Payload", "Courses"));
+        File.WriteAllText(Path.Combine(foreign, "Payload", "Courses", "other.json"), courseJson);
+        File.WriteAllText(Path.Combine(foreign, "manifest.json"), """
+        {"schemaVersion":2,"packageType":"SomeOtherTool","id":"other","version":"1.0.0","files":[]}
+        """);
+        File.WriteAllText(Path.Combine(foreign, "Install-CourseModPackage.ps1"), "exit 1\n");
+        var foreignZip = Path.Combine(root, "foreign.zip");
+        ZipFile.CreateFromDirectory(foreign, foreignZip);
+        var refusedForeign = false;
+        try { runner.InstallMapFile(foreignZip, false); } catch (Exception error) { refusedForeign = error.Message.Contains("packageType"); }
+        Check(refusedForeign, "a manifest this Course Studio does not read is refused by its own fields");
+
+        var bare = Path.Combine(root, "mapfile-bare");
+        Directory.CreateDirectory(Path.Combine(bare, "Payload", "Courses"));
+        File.WriteAllText(Path.Combine(bare, "Payload", "Courses", "bare-course.json"),
+            courseJson.Replace("zip-course", "bare-course"));
+        File.WriteAllText(Path.Combine(bare, "manifest.json"), """
+        {"schemaVersion":1,"packageType":"DiscGolfMastersCourse","id":"bare-course","version":"1.0.0",
+         "files":[{"path":"Courses/bare-course.json","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}]}
+        """);
+        var bareZip = Path.Combine(root, "bare.zip");
+        ZipFile.CreateFromDirectory(bare, bareZip);
+        var noInstaller = false;
+        try { runner.InstallMapFile(bareZip, false); } catch (Exception error) { noInstaller = error.Message.Contains("Install-CourseModPackage.ps1"); }
+        Check(noInstaller, "an archive with no installer of its own is refused as not a Course Studio map file");
+    }
+
+    static void LedgerRoundTrip(string root)
+    {
+        var library = Path.Combine(root, "ledger");
+        Directory.CreateDirectory(library);
+        var state = LibraryState.Detect(root);
+        state.ContentRoot = library;
+        ImportLedger.Record(state, new LedgerEntry
+        {
+            CourseId = "ledger-course",
+            InstalledUtc = "2026-02-14T09:00:00Z",
+            Action = "layout-only port",
+            StudioDocument = "C:/example/selftest.dgcourse.json",
+            StudioVersion = "1.4.2",
+            HoleCount = 9,
+            LayoutCount = 2,
+            TeeLevels = "white, blue",
+            PinLabels = "a, b",
+            AssetPermissionReference = "https://example.test/selftest",
+        });
+        var read = ImportLedger.Load(state);
+        var entry = ImportLedger.Find(state, "ledger-course");
+        Check(entry != null && entry.StudioDocument.Contains("selftest.dgcourse.json"), "the ledger names the document a course came from");
+        Check(entry!.HoleCount == 9 && entry.LayoutCount == 2, "the ledger carries the holes and layouts installed");
+        Check(entry.Action == "layout-only port", "the ledger says which path installed it");
+        Check(read.Entries.Count == 1, "the ledger holds one record per install");
+
+        // The badge is the import source: a record with no kind still says the source through its
+        // action, a pallet says BONELAB, and a course installed from neither carries no badge.
+        Check(ImportLedger.BadgeFor(state, "ledger-course") == "GLIDELINE", "an older record still badges the course it installed");
+        ImportLedger.Record(state, new LedgerEntry
+        {
+            CourseId = "pallet-course", InstalledUtc = "2026-02-14T09:30:00Z", Kind = "bonelab-pallet",
+            Action = "BONELAB pallet scene installed", PalletPage = "https://mod.io/g/bonelab/m/self-test-isle",
+        });
+        ImportLedger.Record(state, new LedgerEntry
+        {
+            CourseId = "built-course", InstalledUtc = "2026-02-14T09:40:00Z", Kind = "glideline-built",
+            Action = "built map installed", AssetStoreVersion = "1.4.2",
+        });
+        ImportLedger.Record(state, new LedgerEntry
+        {
+            CourseId = "sample-course", InstalledUtc = "2026-02-14T09:50:00Z", Kind = "sample",
+            Action = "bundled sample course installed",
+        });
+        Check(ImportLedger.BadgeFor(state, "pallet-course") == "BONELAB", "a pallet record badges BONELAB");
+        Check(ImportLedger.BadgeFor(state, "built-course") == "GLIDELINE", "a built map badges GLIDELINE");
+        Check(ImportLedger.BadgeFor(state, "sample-course").Length == 0, "the shipped sample carries no badge");
+        Check(ImportLedger.BadgeFor(state, "never-installed").Length == 0, "a course with no record carries no badge");
+        Check(ImportLedger.Find(state, "pallet-course")!.PalletPage.Contains("self-test-isle"),
+            "the pallet's mod page is kept as attribution");
+        Check(ImportLedger.Find(state, "built-course")!.AssetStoreVersion == "1.4.2",
+            "the asset-store version a built map was built against is kept");
+    }
+
+    static void PalletReader(string root)
+    {
+        // A Marrow PC pallet: one catalog_<name>.json whose m_InternalIds bundle index names every
+        // shipped bundle as `PALLET_BARCODE:<package>:<relative path>`, one *.pallet.json descriptor,
+        // and the scene assets the catalog references. Synthetic - no shipped pallet content.
+        var staged = Path.Combine(root, "pallet-stage");
+        Directory.CreateDirectory(Path.Combine(staged, "isle_levels_scenes_level"));
+        Directory.CreateDirectory(Path.Combine(staged, "scenes"));
+        File.WriteAllText(Path.Combine(staged, "catalog_isle.json"), """
+        {"label":"Self Test Isle","version":"1.2.0","thumbnailFile":"t.png","m_InternalIds":[
+          "PALLET_BARCODE:pkg:isle_levels_scenes_level/island.bundle",
+          "PALLET_BARCODE:pkg:scenes/island.unity",
+          "PALLET_BARCODE:pkg:scenes/hollow.unity",
+          "PALLET_BARCODE:pkg:isle_monoscripts.bundle",
+          "PALLET_BARCODE:pkg:isle_unitybuiltinshaders.bundle"]}
+        """);
+        File.WriteAllText(Path.Combine(staged, "self_test_isle.pallet.json"), """
+        {"name":"Self Test Isle","version":"1.2.0","thumbnailFile":"t.png"}
+        """);
+        File.WriteAllText(Path.Combine(staged, "isle_levels_scenes_level", "island.bundle"), "unity bundle stub");
+        File.WriteAllText(Path.Combine(staged, "isle_monoscripts.bundle"), "monoscript stub");
+        // The built-in shader bundle is deliberately absent: the read must report what is missing.
+        var zip = Path.Combine(root, "pallet.zip");
+        ZipFile.CreateFromDirectory(staged, zip);
+
+        var source = PalletSource.Read(zip, "https://mod.io/g/bonelab/m/self-test-isle#description");
+        Check(source.IsArchive, "a pallet archive is read by its header");
+        Check(source.Pallets.Count == 1 && source.Pallets[0].Name == "Self Test Isle", "the pallet's name and version are read from its catalog");
+        Check(source.Pallets[0].BundleCount == 3, "the catalog's bundle index is counted as the adapter counts it");
+
+        var scenes = source.Scenes(source.Pallets[0]);
+        Check(scenes.Count == 2, "every scene the catalog names is read");
+        var island = scenes.Single(scene => scene.Name == "island");
+        var hollow = scenes.Single(scene => scene.Name == "hollow");
+        Check(island.HasUnityScene && island.Bundle == "isle_levels_scenes_level/island.bundle",
+            "a scene is offered with the bundle the catalog pairs with it");
+        Check(!hollow.HasUnityScene && hollow.Summary.Contains("no Unity scene"),
+            "a scene with no bundle says it has no Unity scene");
+        Check(island.Dependencies.Count == 2, "the monoscripts and shader bundles are carried with the scene");
+        Check(island.Missing.Count == 1 && island.Missing[0] == "isle_unitybuiltinshaders.bundle",
+            "a dependency the pallet does not carry is reported, not guessed");
+        Check(source.ScenesWithUnityContent(source.Pallets[0]).Count == 1, "only scenes with Unity content are offered");
+
+        var folderSource = PalletSource.Read(staged, "");
+        Check(folderSource.Pallets.Count == 1, "a pallet folder is read as well as an archive");
+
+        var notPallet = Path.Combine(root, "plain.zip");
+        ZipFile.CreateFromDirectory(Path.Combine(root, "library"), notPallet);
+        var refused = PalletSource.Read(notPallet, "");
+        Check(refused.Problems.Count > 0, "an archive with no pallet catalog is refused with a reason");
+    }
+
+    static void CardConversion(string root)
+    {
+        // A 2x2 24-bit BMP: 14-byte file header, 40-byte BITMAPINFOHEADER, then bottom-up rows padded
+        // to a multiple of 4 - exactly what Tools/RenderGlideLineTopDown.cjs writes.
+        var bmp = Path.Combine(root, "preview.bmp");
+        var stream = File.Create(bmp);
+        void WriteU32(uint value) => stream.Write(BitConverter.GetBytes(value));
+        void WriteU16(ushort value) => stream.Write(BitConverter.GetBytes(value));
+        stream.Write(new byte[] { (byte)'B', (byte)'M' });
+        WriteU32(54 + 8 * 2);
+        WriteU32(0);
+        WriteU32(54);
+        WriteU32(40);
+        WriteU32(2);
+        WriteU32(2);
+        WriteU16(1);
+        WriteU16(24);
+        WriteU32(0);
+        WriteU32(0);
+        WriteU32(0);
+        WriteU32(0);
+        WriteU32(0);
+        WriteU32(0);
+        for (int row = 0; row < 2; row++)
+        {
+            // BMP rows are B,G,R: red then green, padded to four bytes.
+            stream.Write(new byte[] { 0, 0, 255, 0, 255, 0, 0, 0 });
+        }
+        stream.Dispose();
+
+        var png = Path.Combine(root, "preview.png");
+        CardImage.BmpToPng(bmp, png);
+        var bytes = File.ReadAllBytes(png);
+        Check(bytes.Length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4e && bytes[3] == 0x47,
+            "the preview is written as a PNG");
+        Check(BigEndianInt(bytes, 16) is 2 && BigEndianInt(bytes, 20) is 2,
+            "the PNG carries the BMP's own width and height",
+            "IHDR is " + string.Join(" ", bytes.Skip(16).Take(13).Select(b => b.ToString("x2"))));
+
+        using (var decoded = new System.Drawing.Bitmap(png))
+        {
+            Check(decoded.Width == 2 && decoded.Height == 2, "the PNG decodes as an image the window can show");
+            Check(decoded.GetPixel(0, 0).R == 255 && decoded.GetPixel(1, 1).G == 255, "the pixels survive the flip and the channel swap");
+        }
+
+        var broken = Path.Combine(root, "broken.bmp");
+        File.WriteAllText(broken, "not a bmp");
+        var refused = false;
+        try { CardImage.BmpToPng(broken, Path.Combine(root, "broken.png")); } catch (Exception error) { refused = error.Message.Contains("BMP"); }
+        Check(refused, "a file that is not a BMP is refused rather than converted");
+    }
+
+    static void DraftPlanShapes(string root)
+    {
+        var document = WriteDocument(root, "draft.dgcourse.json", 12, new[] { "white", "blue", "green" }, new[] { "a", "b" });
+
+        var merged = new ConversionDraft
+        {
+            DocumentPath = Path.Combine(root, "draft.dgcourse.json"),
+            CourseId = "draft-course",
+            BaseCourse = "MinokaSprings",
+            ConvertAllLayouts = true,
+            MergeIntoOneCourse = true,
+            EditedLayoutId = "layout-a",
+        };
+        merged.PlanFor("layout-a").Holes = HolePlan.FromDocument(document, "layout-a", 9).Holes;
+        merged.PlanFor("layout-a").HoleCount = 9;
+        merged.PlanFor("layout-b").Holes = HolePlan.FromDocument(document, "layout-b", 9).Holes;
+        merged.PlanFor("layout-b").HoleCount = 9;
+        var mergedPlan = merged.BuildPlanFile(document);
+        Check(mergedPlan.Layouts.Count == 2, "converting every layout writes one plan entry per layout");
+        Check(mergedPlan.Layouts.Any(entry => entry.LayoutId == "layout-b" && entry.Tee == "blue"), "a layout's own tee level is what its entry carries");
+        Check(mergedPlan.Layouts.All(entry => entry.HoleCount == 9), "every layout plays the same number of holes the table set");
+
+        var perHole = new ConversionDraft
+        {
+            DocumentPath = Path.Combine(root, "draft.dgcourse.json"),
+            CourseId = "draft-per-hole",
+            BaseCourse = "MinokaSprings",
+            MergeIntoOneCourse = true,
+            OneLayoutPerGameHole = true,
+            EditedLayoutId = "layout-a",
+        };
+        perHole.PlanFor("layout-a").Holes = HolePlan.FromDocument(document, "layout-a", 2).Holes;
+        perHole.PlanFor("layout-a").HoleCount = 2;
+        perHole.PlanFor("layout-b").Holes = HolePlan.FromDocument(document, "layout-b", 2).Holes;
+        perHole.PlanFor("layout-b").HoleCount = 2;
+        var perHolePlan = perHole.BuildPlanFile(document);
+        Check(perHolePlan.Layouts.Count == 0 && perHolePlan.HoleCount == 2, "one layout per game hole writes one course layout");
+        Check(perHolePlan.HoleAt(1).TeeLevel == "white" && perHolePlan.HoleAt(2).TeeLevel == "blue", "each game hole plays a different layout's tee");
+
+        var staging = Path.Combine(root, "staging");
+        var written = perHole.WritePlanFile(staging);
+        Check(File.Exists(written) && File.ReadAllText(written).Contains("\"schemaVersion\": 2"), "the plan file the converters read is written into the staging folder");
+    }
+
+    /// <summary>
+    /// The Update path's rules: a layout read back from an installed course re-lands on the new
+    /// document, and anything the new document does not hold is reported rather than guessed.
+    /// </summary>
+    static void UpdateRules(string root)
+    {
+        var document = WriteDocument(root, "new-doc.dgcourse.json", 10, new[] { "white", "blue" }, new[] { "a", "b" });
+        var plan = HolePlan.FromDocument(document, "layout-a", 9);
+        plan.HoleAt(3).SourceHole = 30;
+        plan.HoleAt(4).TeeLevel = "purple";
+        plan.HoleAt(5).PinWord = "e";
+        var notes = new List<string>();
+        plan.RemapOnto(document, notes);
+        Check(plan.HoleAt(3).SourceHole == 3, "a kept layout lands on the document's own hole when the Studio hole it named is gone");
+        Check(notes.Any(line => line.Contains("Studio hole 30")), "the hole that moved is named, not changed quietly");
+        Check(notes.Any(line => line.Contains("purple")), "a tee level the new document lacks is reported");
+        Check(notes.Any(line => line.Contains("'e'")), "a pin the new document lacks is reported");
+        Check(plan.HoleAt(4).TeeLevel == plan.Tee, "the hole plays the layout's own tee instead of a level the document lacks");
+        Check(plan.HoleAt(1).Par == document.Holes[0].DocumentPar, "a kept layout keeps the par it read back");
+        Check(plan.HoleAt(1).DistanceFeet > 0, "a kept layout takes its distance from the new document");
+
+        var whole = HolePlan.FromDocument(document, "layout-a", 9);
+        whole.Layouts.Add(whole.Clone("layout-a", "A"));
+        whole.Layouts.Add(whole.Clone("layout-b", "B"));
+        var back = HolePlan.ParseJson(whole.WriteJson());
+        Check(back.Layouts.Count == 2, "a plan file with several layouts reads back with all of them");
+        Check(back.DefaultLayout().LayoutId == "layout-a", "the layout the window shows is the file's default");
+        Check(back.DefaultLayout().HoleAt(2).PinWord == whole.HoleAt(2).PinWord, "a layout's pins survive the round trip");
+    }
+
+    static void ScriptResolution(string appDirectory)
+    {
+        var state = LibraryState.Detect(appDirectory);
+        var script = state.FindScript("ConvertGlideLineCourse.ps1");
+        Check(File.Exists(script), $"the port script is found from {state.ScriptFolder}");
+        var validator = state.FindScript("ValidateCoursePackage.ps1");
+        Check(File.Exists(validator), "the package validator is found");
+        Check(File.Exists(state.FindScript("ConvertBonelabPallet.ps1")), "the BONELAB adapter is found");
+        Check(File.Exists(state.FindScript("Install-CourseModPackage.ps1")), "the map file installer is found");
+        Check(File.Exists(state.FindScript("ImportStudioCourse.ps1")), "the Studio import is found");
+        Check(File.Exists(state.FindScript("RenderGlideLineTopDown.cjs")), "the preview renderer is found");
+        Check(File.Exists(state.FindScript("CourseLayouts.cjs")), "the layout script an Update reads the installed layout back with is found");
+        Check(File.Exists(state.PowerShellExe), "Windows PowerShell, which these scripts are written for, is found",
+            $"looked for '{state.PowerShellExe}' (SystemRoot={(Environment.GetEnvironmentVariable("SystemRoot") ?? "unset")})");
+    }
+
+    /// <summary>A big-endian 4-byte integer, the way PNG stores its chunk sizes and IHDR fields.</summary>
+    static int BigEndianInt(byte[] bytes, int offset) =>
+        (bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3];
+}
