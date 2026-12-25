@@ -584,11 +584,16 @@ window.__exportForestPlan = () => {
       const keepOut = (p, r) => keepClearing(p, r, cl) || cutAt(p) || near.some((t) => Math.hypot(t[0] - p.x, t[1] - p.y) < t[3] * 0.8 + 4);
       const own = standShares(a, shares);
       const woods = createWoods(areaPath(a), groundAt, color, conifersOf(st), mix, keepOut, 22 / Math.sqrt(Math.max(0.2, a.density ?? 1)), { pines: a.pines, bushes: a.bushes, heights: a.heights }, own);
-      for (const s of woods.group.userData.spots) {
+      // Studio hands back the woods group itself now (three/woods returns forest.group); the older
+      // build handed back the Forest wrapper, whose group this read. Take whichever shape answers.
+      const spots = (woods && woods.userData && woods.userData.spots) ||
+        (woods && woods.group && woods.group.userData && woods.group.userData.spots) ||
+        [];
+      for (const s of spots) {
         forest.records.push(forestRecord(forestItem(`woods-${a.id}-${forest.woods}`, s.x, s.y, s.shape, s.height, s.width, s.variant, "#" + s.tint.getHexString(), s.turn, s.lean), "woods"));
         forest.woods++;
       }
-      if (woods.group.userData.spots.length) log(`forest: woods ${a.id} grew ${woods.group.userData.spots.length}`);
+      if (spots.length) log(`forest: woods ${a.id} grew ${spots.length}`);
     }
 
     forest.ready = true;

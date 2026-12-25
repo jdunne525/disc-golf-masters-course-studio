@@ -222,6 +222,15 @@ up the layer once with `Tools/Setup-CourseStudioCreator.ps1 -PluginRoot <plugin 
 course id into the JSON and its `Maps/<id>-map` bundle folder, so one document can be built under
  a second id - a pipeline test that must not touch the installed course.
 
+The tree export page reads the woods through Studio's own library, so it follows the shape Studio
+hands back rather than an older one: `three/woods createWoods` returns the woods **group** now
+(`forest.group`, with `userData.spots` on it), where an earlier build returned the `Forest` wrapper
+and the page read `woods.group.userData.spots`. `Tools/ExportStudioTrees/export-trees.html` takes
+whichever shape answers; reading only the wrapper makes the export die with
+`forest plan: TypeError: Cannot read properties of undefined (reading 'userData')`, which loses the
+measured and woods-grown trees - the ones a forest course is mostly made of - and leaves a stale
+`studio-tree-export/manifest.json` beside the project for the next build to join.
+
 The course JSON is **generated, not hand-assembled**: `gen-course-json.cjs` writes
 `schemaVersion 2` records with document-direct positions, terrain-sampled heights, dogleg playing
 distances and the proven `mapLighting` block. Its required fields (from
