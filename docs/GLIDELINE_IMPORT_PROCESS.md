@@ -247,14 +247,23 @@ loader rebinds them to the game water and registers hazards. The drape sits at t
 would show, not at the surveyed ground: `Tools/UnitySceneBuild/waterBed.cjs` ports Studio's
 `lib/waterBed.ts` - banks within 90 ft set a flowing outline's level, a still area flattens to the
 level of the ground around its edge, and the sheet lies `LIFT_FT` over those banks. Studio lifts
-0.2 ft; the import chain lifts 0.7 ft, because read in game on Knoch Knolls hole 3 on 2026-12-23 the
-sheet lay just past the mud at the bank and the report asked for about six inches more. Water is
-still asked for only where the ground lies below the level, so the lift cannot float water over a
-bank. The bed is carved up to 9 ft under that level, shallowing from the bank - Studio's 0.5 ft per
-foot for still water, and 1 ft per foot (`CHANNEL_SHELVE_FT_PER_FT`) down a river, never shallower
-than 0.5 ft - so water lies in a channel instead of reading as wet ground. Height sampling for the
-terrain, the tee and basket heights the validator expects, and the tree positions all read the bedded
-survey.
+0.2 ft; the import chain lifts 1.5 ft. The first lift was 0.7 ft, because read in game on Knoch
+Knolls hole 3 on 2026-12-23 the sheet lay just past the mud at the bank and the report asked for
+about six inches more; read on The Canyons at Dellwood hole 2 on 2026-12-25 the sheet still lay
+under the ground beside the channel, so the lift went to a foot and a half and the sheet sits at
+the lip of the bank instead of in the trough the survey left there. Water is still asked for only
+where the ground lies below the level, so the lift cannot float water over a bank. The bed is carved
+up to 9 ft under that level, shallowing from the bank - Studio's 0.5 ft per foot for still water, and
+1 ft per foot (`CHANNEL_SHELVE_FT_PER_FT`) down a river, never shallower than 0.5 ft - so water lies
+in a channel instead of reading as wet ground. Height sampling for the terrain, the tee and basket
+heights the validator expects, and the tree positions all read the bedded survey.
+
+The banks are read `OUTER_BANK_FT` (14 ft) *past* the drawn outline, not on it. The survey cannot see
+under water, so it flattens a water body: sampling the outline itself read the channel's flattened
+bottom and called it a bank, and every spot within reach of the lowest such point inherited it.
+Dellwood's stream came out a few feet under the ground beside it at hole 2 and up to 17 ft under its
+own survey further along, so the sheet lay buried and the bed was carved into a trench; a bank is
+land, so it is read past the edge. The shore band still decides where the water stops.
 
 A river drawn as a map LINE is expanded into a ribbon before any of that, because the line's width
 is the width of the drawn stroke (6 ft), not the width of the water it stands for: the ribbon is
@@ -287,6 +296,12 @@ The bed is written at the heightmap's own resolution, not the survey grid's: `ge
 lowers every terrain texel inside an outline to its shelf, so a channel is carved continuously instead
 of at a few 13 ft nodes with the survey interpolated back over them. That is what makes the draped
 sheet cover the outline rather than only the sliver where the survey happened to dip below the level.
+
+The Unity builder reads `Assets/Data/*.json` straight from disk, not as imported `TextAsset`s. A
+batch build can be handed Unity's cached import of a data file it has not re-imported, and the build
+then drapes water and carves beds from a survey loaded before the generator carved it: the Dellwood
+bundle installed on 2026-12-25 held the surveyed ground heights over a sheet laid at the carved bed's
+level, which is why nothing showed at hole 2 whatever the level was raised to.
 
 In game the loader cuts ground collision triangles that rise above the waterline inside a water
 footprint, so a ridge in the river cannot stop a disc that entered the water, and keeps the triangles

@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using Dgm;
 using HarmonyLib;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
@@ -231,6 +235,14 @@ internal static partial class CourseScenePatcher
             }
         }
         var gameWaterMaterialCount = 0;
+        // Debug-only A/B switches beside the loader (see DebugWaterRenderDebug): hide the sheet, or
+        // keep the builder's Lit material so a run can tell a misplaced sheet from a game-water
+        // material that draws nothing.
+        var hideWaterRenderers = DebugWaterRenderDebug.IsEnabled(DebugWaterRenderDebug.HideMarkerFileName);
+        var keepWaterLitMaterial = DebugWaterRenderDebug.IsEnabled(DebugWaterRenderDebug.KeepLitMarkerFileName);
+        var hiddenWaterDebugCount = 0;
+        var keptLitWaterDebugCount = 0;
+        LogDebugWaterSheetCensus(scene, courseName);
         var gameWaterExamples = new List<string>();
         var gameWaterWarningCount = 0;
         if (useGameWater)
@@ -559,6 +571,21 @@ internal static partial class CourseScenePatcher
                     continue;
                 }
 
+                // Debug-only A/B (debug-no-water-render.txt): hide the draped water sheet objects.
+                // Named on the object, not only on the material, because the three sheets share one
+                // material and the first one migrated to the game water is no longer a water
+                // candidate for the renderers that follow it.
+                if (hideWaterRenderers && (ImportedWaterMaterials.HasWaterNameToken(renderer.name) ||
+                    materials.Any(m => m != null && ImportedWaterMaterials.IsWaterMaterial(m))))
+                {
+                    var waterRendererId = renderer.GetInstanceID();
+                    if (!RendererSnapshots.ContainsKey(waterRendererId))
+                        RendererSnapshots[waterRendererId] = new RendererSnapshot(renderer, renderer.enabled);
+                    renderer.enabled = false;
+                    hiddenWaterDebugCount++;
+                    continue;
+                }
+
                 for (var materialIndex = 0; materialIndex < materials.Length; materialIndex++)
                 {
                     var material = materials[materialIndex];
@@ -603,6 +630,13 @@ internal static partial class CourseScenePatcher
                     // custom course uses the same water as the built-in courses.
                     if (useGameWater && ImportedWaterMaterials.IsWaterMaterial(material))
                     {
+                        if (keepWaterLitMaterial)
+                        {
+                            keptLitWaterDebugCount++;
+                            if (keptLitWaterDebugCount <= 3)
+                                Plugin.LogSource.LogInfo($"Debug: kept the imported water material '{material.name}' on '{material.shader?.name ?? "<missing>"}' instead of the game water.");
+                            continue;
+                        }
                         if (ImportedWaterMaterials.TryUseGameWater(material, baseCourseWater, gameWaterFallbackShader, out var waterMigration))
                         {
                             gameWaterMaterialCount++;
@@ -953,7 +987,7 @@ internal static partial class CourseScenePatcher
         Plugin.LogSource.LogInfo(
             $"Imported map render scan for '{courseName}': {rendererCount} renderers, {materialCount} materials, " +
             $"{texturedMaterialCount} with texture maps, {unsupportedMaterialCount} unsupported shaders, " +
-            $"{repairedMaterialCount} repaired, {albedoOnlyMaterialCount} rendered albedo-only; native Lit migrations={nativeLitMaterialCount}, examples={string.Join(" || ", nativeLitExamples)}; game-water migrations={gameWaterMaterialCount}, examples={string.Join(" || ", gameWaterExamples)}; found lightmaps on {lightmappedRendererCount} renderers, cleared {clearedLightmapCount}, preserved={lighting.PreserveLightmaps}; " +
+            $"{repairedMaterialCount} repaired, {albedoOnlyMaterialCount} rendered albedo-only; native Lit migrations={nativeLitMaterialCount}, examples={string.Join(" || ", nativeLitExamples)}; game-water migrations={gameWaterMaterialCount}, examples={string.Join(" || ", gameWaterExamples)}; debug-hidden water renderers={hiddenWaterDebugCount}, debug-kept Lit water materials={keptLitWaterDebugCount}; found lightmaps on {lightmappedRendererCount} renderers, cleared {clearedLightmapCount}, preserved={lighting.PreserveLightmaps}; " +
             $"active lightmap data={activeLightmapSummary}, renderers with out-of-range baked/realtime indices={invalidLightmapRendererCount}, repaired invalid indices={repairedInvalidLightmapRendererCount}, examples={string.Join(" || ", invalidLightmapExamples)}; " +
             $"widened non-batched mesh renderer bounds={widenedRendererBoundsCount}, examples={string.Join(" || ", widenedRendererBoundsExamples)}; " +
             $"static-batch renderer bounds repairs skipped={skippedStaticBatchBoundsCount}, examples={string.Join(" || ", skippedStaticBatchBoundsExamples)}; " +
@@ -1673,6 +1707,379 @@ internal static partial class CourseScenePatcher
         {
             Plugin.LogSource.LogWarning($"Could not find the base-course water material; imported water will use the game water shader fallback: {ex.Message}");
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Debug-only census (debug-water-sheet.txt): what each imported water surface object actually is
+    /// in the loaded scene - where its mesh sits, whether it is active and enabled, what material and
+    /// shader it draws with, and what the physics surface under its centre is. A sheet can be present
+    /// in the bundle and still sit below the drawn ground, or draw with a material that produces
+    /// nothing, and this is the read that tells the two apart.
+    /// </summary>
+    private static void LogDebugWaterSheetCensus(Scene scene, string courseName)
+    {
+        if (!DebugWaterRenderDebug.IsEnabled(DebugWaterRenderDebug.SheetMarkerFileName))
+            return;
+        try
+        {
+            var roots = scene.GetRootGameObjects();
+            var found = 0;
+            var sheets = new List<(string Name, Transform Transform, Vector3[] Vertices)>();
+            foreach (var root in roots)
+            {
+                if (root == null)
+                    continue;
+                foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (renderer == null || !ImportedWaterMaterials.HasWaterNameToken(renderer.name))
+                        continue;
+                    found++;
+                    var mesh = renderer.GetComponent<MeshFilter>()?.mesh;
+                    var bounds = renderer.bounds;
+                    var material = renderer.sharedMaterial;
+                    var meshBounds = mesh == null ? default : mesh.bounds;
+                    Plugin.LogSource.LogInfo(
+                        $"debug-water-sheet: '{DescribeTransformPath(renderer.transform)}' " +
+                        $"activeSelf={renderer.gameObject.activeSelf} activeInHierarchy={renderer.gameObject.activeInHierarchy} enabled={renderer.enabled} " +
+                        $"world bounds center=({bounds.center:F1},{bounds.center:F1},{bounds.center:F1}) size=({bounds.size:F1},{bounds.size:F1},{bounds.size:F1}) " +
+                        $"local mesh bounds center=({meshBounds.center:F1},{meshBounds.center:F1},{meshBounds.center:F1}) size=({meshBounds.size:F1},{meshBounds.size:F1},{meshBounds.size:F1}) " +
+                        $"triangles={(mesh == null || mesh.triangles == null ? -1 : mesh.triangles.Length / 3)} vertices={(mesh == null ? -1 : mesh.vertexCount)} " +
+                        $"material='{material?.name ?? "<none>"}' shader='{material?.shader?.name ?? "<none>"}' queue={(material?.renderQueue ?? -1)} " +
+                        $"color={(material == null ? "<none>" : material.color.ToString())} " +
+                        $"layer={renderer.gameObject.layer} " +
+                        DebugWaterGroundProbe(bounds.center));
+                    DebugWaterSheetGridProbe(renderer, bounds);
+                    DebugWaterGroundMeshCompare(renderer, mesh);
+                    if (mesh != null && mesh.vertices != null)
+                        sheets.Add((renderer.name, renderer.transform, mesh.vertices));
+                }
+            }
+            Plugin.LogSource.LogInfo($"debug-water-sheet: {found} water-named renderer(s) under {roots.Length} scene root object(s) in '{courseName}'.");
+            DebugWaterPointProbes(sheets, courseName);
+        }
+        catch (Exception ex)
+        {
+            Plugin.LogSource.LogWarning($"debug-water-sheet census failed for '{courseName}': {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Debug-only part of the water census: reads probe coordinates from debug-water-sheet.txt itself -
+    /// lines of 'probe x z' or bare 'x z' - and reports, at each spot, the ground the physics sees and
+    /// the height of every sheet's mesh that reaches that spot. The bounds-wide probes above cannot say
+    /// what a player standing by the river actually finds; these coordinates answer that.
+    /// </summary>
+    private static void DebugWaterPointProbes(List<(string Name, Transform Transform, Vector3[] Vertices)> sheets, string courseName)
+    {
+        var points = DebugWaterProbeCoordinates();
+        if (points.Count == 0)
+            return;
+        foreach (var where in points)
+        {
+            var origin = new Vector3(where.x, 60f, where.z);
+            var hits = Physics.RaycastAll(new Ray(origin, Vector3.down), 120f, ~0);
+            var bestDistance = float.MaxValue;
+            string bestName = null;
+            foreach (var hit in hits)
+            {
+                var name = hit.collider == null ? null : hit.collider.gameObject.name;
+                if (name == null || ImportedWaterMaterials.HasWaterNameToken(name))
+                    continue;
+                // A canopy is not the ground a player walks on; the river reads under the trees.
+                if (name.IndexOf("tree", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("foliage", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("bush", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("tuft", StringComparison.OrdinalIgnoreCase) >= 0)
+                    continue;
+                if (hit.distance < bestDistance)
+                {
+                    bestDistance = hit.distance;
+                    bestName = name;
+                }
+            }
+            var groundY = bestName == null ? float.NaN : origin.y - bestDistance;
+            var line = $"debug-water-sheet: probe ({where.x:F1}, {where.z:F1}) in '{courseName}': " +
+                (bestName == null ? "nothing hit below" : $"ground y={groundY:F1} ('{bestName}')");
+            foreach (var sheet in sheets)
+            {
+                var sheetY = float.MinValue;
+                foreach (var v in sheet.Vertices)
+                {
+                    var world = sheet.Transform.TransformPoint(v);
+                    if (Math.Abs(world.x - where.x) <= 3f && Math.Abs(world.z - where.z) <= 3f)
+                        sheetY = Math.Max(sheetY, world.y);
+                }
+                if (sheetY == float.MinValue)
+                    continue;
+                line += $" | '{sheet.Name}' sheet y={sheetY:F1} " +
+                    (float.IsNaN(groundY) || sheetY > groundY ? "ABOVE the ground" : $"{groundY - sheetY:F1} m BELOW the ground");
+            }
+            Plugin.LogSource.LogInfo(line);
+        }
+    }
+
+    /// <summary>Coordinate lines in debug-water-sheet.txt: 'probe x z' or a bare 'x z'; anything else
+    /// in the file is ignored, so the marker still works as a plain on/off switch.</summary>
+    private static List<Vector3> DebugWaterProbeCoordinates()
+    {
+        var points = new List<Vector3>();
+        try
+        {
+            var path = DebugMarkerPaths.MarkerPath(DebugWaterRenderDebug.SheetMarkerFileName);
+            if (!File.Exists(path))
+                return points;
+            foreach (var rawLine in File.ReadAllText(path).Split('\n'))
+            {
+                var line = rawLine.Trim();
+                var comment = line.IndexOf('#');
+                if (comment >= 0)
+                    line = line.Substring(0, comment).Trim();
+                if (line.Length == 0)
+                    continue;
+                var tokens = line.Split(new[] { ' ', ',', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                var start = tokens.Length > 1 && tokens[0].Equals("probe", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+                if (tokens.Length < start + 2)
+                    continue;
+                if (!float.TryParse(tokens[start], NumberStyles.Float, CultureInfo.InvariantCulture, out var x) ||
+                    !float.TryParse(tokens[start + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out var z))
+                    continue;
+                points.Add(new Vector3(x, 0f, z));
+            }
+        }
+        catch (Exception ex)
+        {
+            Plugin.LogSource.LogWarning($"debug-water-sheet probe coordinates could not be read: {ex.Message}");
+        }
+        return points;
+    }
+
+    /// <summary>
+    /// Debug-only part of the water census: raycasts straight down over a grid spread across the sheet's
+    /// bounds, ignoring tree and foliage colliders, and counts how much of the sheet the drawn ground
+    /// covers. The sheet's bounds centre can sit on dry ground and its border vertices can sit under
+    /// canopy, so neither alone says what happens along the water.
+    /// </summary>
+    private static void DebugWaterSheetGridProbe(Renderer renderer, Bounds bounds)
+    {
+        const int steps = 12;
+        try
+        {
+            var originY = bounds.max.y + 40f;
+            var stepX = bounds.size.x / steps;
+            var stepZ = bounds.size.z / steps;
+            var buried = 0;
+            var open = 0;
+            var noHit = 0;
+            var lowestGround = float.MaxValue;
+            var highestGround = float.MinValue;
+            var worstDepth = 0f;
+            string worst = null;
+            for (var ix = 0; ix <= steps; ix++)
+            {
+                var x = bounds.min.x + ix * stepX;
+                for (var iz = 0; iz <= steps; iz++)
+                {
+                    var z = bounds.min.z + iz * stepZ;
+                    var originYAtPoint = originY;
+                    var origin = new Vector3(x, originYAtPoint, z);
+                    var hits = Physics.RaycastAll(new Ray(origin, Vector3.down), 120f, ~0);
+                    var bestDistance = float.MaxValue;
+                    string bestName = null;
+                    foreach (var hit in hits)
+                    {
+                        var name = hit.collider == null ? null : hit.collider.gameObject.name;
+                        if (name == null || ImportedWaterMaterials.HasWaterNameToken(name) ||
+                            name.IndexOf("tree", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            name.IndexOf("foliage", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            name.IndexOf("bush", StringComparison.OrdinalIgnoreCase) >= 0)
+                            continue;
+                        if (hit.distance < bestDistance)
+                        {
+                            bestDistance = hit.distance;
+                            bestName = name;
+                        }
+                    }
+                    if (bestName == null)
+                    {
+                        noHit++;
+                        continue;
+                    }
+                    var surfaceY = originYAtPoint - bestDistance;
+                    lowestGround = Math.Min(lowestGround, surfaceY);
+                    highestGround = Math.Max(highestGround, surfaceY);
+                    if (surfaceY > bounds.min.y)
+                    {
+                        buried++;
+                        var depth = surfaceY - bounds.min.y;
+                        if (depth > worstDepth)
+                        {
+                            worstDepth = depth;
+                            worst = $"({x:F1}, {z:F1}) covered by '{bestName}' at y={surfaceY:F1}, {depth:F1} m above the sheet's low edge";
+                        }
+                    }
+                    else
+                    {
+                        open++;
+                    }
+                }
+            }
+            Plugin.LogSource.LogInfo(
+                $"debug-water-sheet: '{renderer.name}' grid over its bounds (sheet level {bounds.min:F1}): " +
+                $"{buried} of {(steps + 1) * (steps + 1)} points covered by ground, {open} open, {noHit} with nothing under; " +
+                $"ground heights y={lowestGround:F1}..{highestGround:F1}" +
+                (worst != null ? $"; deepest burial {worst}" : ""));
+        }
+        catch (Exception ex)
+        {
+            Plugin.LogSource.LogWarning($"debug-water-sheet grid probe failed for '{renderer.name}': {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Debug-only part of the water census: compares the sheet's own vertices with the drawn ground
+    /// mesh's vertices in the same horizontal cells, so the report says whether the bundle's ground was
+    /// carved under the water or still sits at the surveyed height over it. Raycasts can only hit
+    /// colliders; this reads the drawn geometry.
+    /// </summary>
+    private static void DebugWaterGroundMeshCompare(Renderer sheet, Mesh sheetMesh)
+    {
+        if (sheetMesh == null || sheetMesh.vertexCount == 0)
+            return;
+        try
+        {
+            var cells = new Dictionary<(int, int), List<float>>();
+            var groundCount = 0;
+            foreach (var obj in sheet.gameObject.scene.GetRootGameObjects())
+            {
+                if (obj == null)
+                    continue;
+                foreach (var ground in obj.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (ground == null || ground == sheet || !ground.name.Contains("Ground", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    var groundMesh = ground.GetComponent<MeshFilter>()?.mesh;
+                    if (groundMesh == null || groundMesh.vertexCount == 0)
+                        continue;
+                    var groundBounds = ground.bounds;
+                    var localBounds = groundMesh.bounds;
+                    Plugin.LogSource.LogInfo(
+                        $"debug-water-sheet: drawn ground '{DescribeTransformPath(ground.transform)}' " +
+                        $"world center=({groundBounds.center.x:F1},{groundBounds.center.y:F1},{groundBounds.center.z:F1}) " +
+                        $"size=({groundBounds.size.x:F1},{groundBounds.size.y:F1},{groundBounds.size.z:F1}) " +
+                        $"local center=({localBounds.center.x:F1},{localBounds.center.y:F1},{localBounds.center.z:F1}) " +
+                        $"size=({localBounds.size.x:F1},{localBounds.size.y:F1},{localBounds.size.z:F1}) " +
+                        $"position=({ground.transform.position.x:F1},{ground.transform.position.y:F1},{ground.transform.position.z:F1}) " +
+                        $"scale=({ground.transform.localScale.x:F1},{ground.transform.localScale.y:F1},{ground.transform.localScale.z:F1}) vertices={groundMesh.vertexCount}");
+                    var toWorld = ground.transform;
+                    foreach (var v in groundMesh.vertices)
+                    {
+                        var world = toWorld.TransformPoint(v);
+                        var key = ((int)(world.x / 4f), (int)(world.z / 4f));
+                        if (!cells.TryGetValue(key, out var list))
+                        {
+                            list = new List<float>();
+                            cells[key] = list;
+                        }
+                        list.Add(world.y);
+                        groundCount++;
+                    }
+                }
+            }
+            if (groundCount == 0)
+            {
+                Plugin.LogSource.LogInfo($"debug-water-sheet: '{sheet.name}' has no drawn ground mesh to compare against.");
+                return;
+            }
+
+            var sheetVerts = sheetMesh.vertices;
+            var step = Math.Max(1, sheetVerts.Length / 40);
+            var buried = 0;
+            var above = 0;
+            var unmatched = 0;
+            float worstOver = 0f;
+            string worst = null;
+            for (var i = 0; i < sheetVerts.Length; i += step)
+            {
+                var world = sheet.transform.TransformPoint(sheetVerts[i]);
+                var cx = (int)(world.x / 4f);
+                var cz = (int)(world.z / 4f);
+                float highest = float.MinValue;
+                for (var dx = -1; dx <= 1; dx++)
+                {
+                    for (var dz = -1; dz <= 1; dz++)
+                    {
+                        if (cells.TryGetValue((cx + dx, cz + dz), out var list))
+                        {
+                            foreach (var y in list)
+                                highest = Math.Max(highest, y);
+                        }
+                    }
+                }
+                if (highest == float.MinValue)
+                {
+                    unmatched++;
+                    continue;
+                }
+                if (highest > world.y + 0.05f)
+                {
+                    buried++;
+                    var over = highest - world.y;
+                    if (over > worstOver)
+                    {
+                        worstOver = over;
+                        worst = $"sheet vertex ({world:F1}) under drawn ground at y={highest:F1}, {over:F1} m";
+                    }
+                }
+                else
+                {
+                    above++;
+                }
+            }
+            Plugin.LogSource.LogInfo(
+                $"debug-water-sheet: '{sheet.name}' drawn-ground compare over {groundCount} ground vertices: " +
+                $"{buried} of {Math.Max(1, (sheetVerts.Length + step - 1) / step)} sheet vertices are under the drawn ground, " +
+                $"{above} above it, {unmatched} with no ground vertex nearby" +
+                (worst != null ? $"; deepest {worst}" : ""));
+        }
+        catch (Exception ex)
+        {
+            Plugin.LogSource.LogWarning($"debug-water-sheet ground compare failed for '{sheet.name}': {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Drops a ray straight down from above a water sheet centre and reports what it hits, so the
+    /// census can say whether the drawn/collided ground sits above the sheet's level.
+    /// </summary>
+    private static string DebugWaterGroundProbe(Vector3 centre)
+    {
+        try
+        {
+            var origin = centre + new Vector3(0f, 40f, 0f);
+            var hits = Physics.RaycastAll(new Ray(origin, Vector3.down), 80f, ~0);
+            var bestDistance = float.MaxValue;
+            string bestName = null;
+            foreach (var hit in hits)
+            {
+                if (hit.collider == null || ImportedWaterMaterials.HasWaterNameToken(hit.collider.gameObject.name))
+                    continue;
+                if (hit.distance < bestDistance)
+                {
+                    bestDistance = hit.distance;
+                    bestName = hit.collider.gameObject.name;
+                }
+            }
+            if (bestName == null)
+                return "nothing hit below the sheet";
+            var surfaceY = origin.y - bestDistance;
+            return surfaceY > centre.y
+                ? $"sheet level {centre.y:F1} is BURIED under ground at y={surfaceY:F1} ('{bestName}')"
+                : $"sheet level {centre.y:F1} is above ground at y={surfaceY:F1} ('{bestName}')";
+        }
+        catch (Exception ex)
+        {
+            return $"ground probe failed ({ex.Message})";
         }
     }
 

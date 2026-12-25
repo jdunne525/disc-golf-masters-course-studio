@@ -373,18 +373,23 @@ public static class ThunderHollowBuilder
         }
     }
 
+    // The data files are read straight from disk rather than as imported TextAssets. Unity can hand
+    // back a cached import of a JSON file it has not re-imported yet, and a build then drapes water
+    // and carves beds from the survey it loaded before the generator carved it - the ground in the
+    // bundle sat at the surveyed height over a sheet laid at the carved bed's level.
     static T LoadJson<T>(string assetPath)
     {
-        var asset = AssetDatabase.LoadAssetAtPath<TextAsset>(assetPath);
-        if (asset == null) throw new InvalidOperationException($"Missing data asset {assetPath}; run AssetDatabase.Refresh first?");
-        return JsonUtility.FromJson<T>(asset.text);
+        if (!File.Exists(assetPath))
+            throw new InvalidOperationException($"Missing data file {assetPath}");
+        return JsonUtility.FromJson<T>(File.ReadAllText(assetPath));
     }
 
     // Ground and scenery data are optional so an older data folder still builds the plain scene.
     static T LoadOptionalJson<T>(string assetPath) where T : class
     {
-        var asset = AssetDatabase.LoadAssetAtPath<TextAsset>(assetPath);
-        return asset == null ? null : JsonUtility.FromJson<T>(asset.text);
+        if (!File.Exists(assetPath))
+            return null;
+        return JsonUtility.FromJson<T>(File.ReadAllText(assetPath));
     }
 
     static void EnsureFolders()

@@ -16,13 +16,23 @@
 
 // How far round a spot its banks set its level (ft), and how far over its banks' level it lies (ft).
 //
-// Studio lifts its sheet 0.2 ft over the banks it reads. The import chain lifts 0.7 ft: read in game
+// Studio lifts its sheet 0.2 ft over the banks it reads. The import chain lifts 1.5 ft: read in game
 // on Knoch Knolls hole 3 on 2026-12-23 the draped sheet lay just past the mud at the bank - the river
 // edge read as wet ground with a thin film over it - and the report asked for the level about six
-// inches higher. The lift costs nothing on the banks: water is still asked for only where the ground
-// lies below the level.
+// inches higher, which the 0.7 ft lift gave. Read on The Canyons at Dellwood hole 2 later the same
+// month the sheet still lay under the ground beside the channel, so the lift went to a foot and a
+// half: the sheet now sits at the lip of the bank rather than in the trough the survey left there.
+// The lift costs nothing on high ground: water is still asked for only where the ground lies below
+// the level.
 const REACH_FT = 90;
-const LIFT_FT = 0.7;
+const LIFT_FT = 1.5;
+// How far past the drawn outline the banks are read from (ft). The survey flattens a water body - it
+// cannot see under it - so sampling the outline itself reads the channel's flattened bottom, not a
+// bank, and every spot within reach of that lowest point inherits it. On The Canyons at Dellwood the
+// stream's level came out a few feet under the ground beside it at hole 2 and up to 17 ft under its
+// own survey further along, so the sheet lay buried and the bed was carved into a trench. A bank is
+// land, so it is read past the edge; the shore band still decides where the water stops.
+const OUTER_BANK_FT = 14;
 // Studio shelves the bed 0.4 ft under the level at the bank. The bank is where a player stands, so
 // the import chain floors it at 0.5 ft (6 in): water shallower than that reads as wet ground.
 const BED_MIN_FT = 0.5;
@@ -227,9 +237,12 @@ const stillLevel = (pts, banks, near, at) => {
 
 /** The water's level at any spot near it, from the ground as surveyed: the banks nearby, and one
  * level for still water its banks would put at more than one. `uniform` is that one level, and null
- * for a river, which keeps the level of its banks nearby so it slopes down its length. */
+ * for a river, which keeps the level of its banks nearby so it slopes down its length. The banks are
+ * read `OUTER_BANK_FT` past the drawn outline, because the survey inside an outline is the flattened
+ * water body rather than the land holding it up. */
 const waterLevel = (pts, at) => {
-  const banks = banksOf(pts, at);
+  const bankLine = offsetPolygonOutward(pts, OUTER_BANK_FT);
+  const banks = banksOf(bankLine, at);
   const lowest = banks.length ? Math.min(...banks.map((b) => b.h)) : 0;
   const near = (x, y) => {
     let m = Infinity;
@@ -284,7 +297,7 @@ const withWaterBeds = (heights, grid, extents, polys, at) => {
 };
 
 module.exports = {
-  REACH_FT, LIFT_FT, BED_MIN_FT, BED_SHELVE_FT_PER_FT, CHANNEL_SHELVE_FT_PER_FT, BED_MAX_FT, BED_FLOOR_FT, SHORE_FT, STREAM_MIN_WIDTH_FT,
+  REACH_FT, LIFT_FT, OUTER_BANK_FT, BED_MIN_FT, BED_SHELVE_FT_PER_FT, CHANNEL_SHELVE_FT_PER_FT, BED_MAX_FT, BED_FLOOR_FT, SHORE_FT, STREAM_MIN_WIDTH_FT,
   pointInPolygon, distanceToPath, outlineWidthFt, offsetPolygonOutward, bedDepthFt,
   waterPolygons, waterFlows, waterLevel, withWaterBeds,
 };
