@@ -64,11 +64,12 @@ function Listener-Pid([int] $port) {
 }
 
 function Start-Detached([string] $workDir, [string] $command, [string] $log, [string] $launcher) {
-    # Written as a .cmd file and launched with `cmd start`, so quoting cannot fall apart and a harness
-    # command that times out cannot take the server down with it.
+    # Written as a .cmd file and launched with Start-Process, so quoting cannot fall apart and a harness
+    # command that times out cannot take the server down with it. `cmd /c start` was tried first and it
+    # inherited this shell's stdin, which hung the script.
     $text = '@echo off' + "`r`n" + 'cd /d "' + $workDir + '"' + "`r`n" + $command + ' > "' + $log + '" 2>&1' + "`r`n"
     [IO.File]::WriteAllText($launcher, $text)
-    & cmd.exe /c start '' /min $launcher 2>$null
+    Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $launcher -WindowStyle Hidden
     Start-Sleep -Seconds 2
 }
 
