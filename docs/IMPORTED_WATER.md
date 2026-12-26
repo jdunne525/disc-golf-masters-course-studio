@@ -1,0 +1,132 @@
+# How water works in Disc Golf Masters, and how an imported map gets it
+
+Written from the reads made on 2026-12-26 on Knoch Knolls and The Canyons at Dellwood.
+
+## The game's own water
+
+DGM ships one water shader: `Shader Graphs/WaterShader`. It is **depth-based**, and the stock courses
+all place their water near the scene's **y 0**. Two things follow from that:
+
+1. **It compares the sheet with the opaque scene depth.** Ground standing in front of the sheet
+   discards that part of the sheet. A sheet laid *under* the ground mesh paints as nothing.
+2. **It paints a sheet near y 0, not at any height.** The graph is authored against the plane the game's
+   own water sits at. A sheet written high above that plane is discarded even when nothing stands in
+   front of it.
+
+Reads that establish this, all in game:
+
+| case | sheet height | result |
+| --- | --- | --- |
+| Knoch Knolls river, as the survey sits it | y ≈ -0.3 m | reflective water |
+| Knoch Knolls river forced up 5 ft | y ≈ +1.5 m | reflective water |
+| Dellwood channel, as the survey sits it | y ≈ 5.9 m | nothing painted, while the builder's Lit material painted the same mesh |
+| Dellwood channel forced to a flat 0.2 m | y ≈ 0.2 m | reflective water |
+
+So the cutoff is somewhere between 1.5 m and 5 m, and the safe place is **within a metre or two of
+y 0**.
+
+The loader rebinds an imported sheet onto that graph (`Runtime/ImportedWaterMaterials.cs`): it copies a
+live course water material when the loaded scene exposes one, otherwise it takes the graph on its own
+inputs. The log line says which: `game-water migrations=1`, `Rebound imported water material
+'Water Surface Mat' to the game water from <shader fallback [Shader Graphs/WaterShader]> (queue=3000)`.
+Keeping the builder's Lit sheet is the last resort, only when no game water shader exists at all.
+
+The game also has a `Water` layer. A disc that lands on it reads as wet, and the loader registers each
+surface as a hazard from the outlines in `water-manifest.json` beside the bundle.
+
+## What the map data has to supply
+
+Studio's document gives an outline, not a depth. Three separate jobs, all in the import chain:
+
+**Level.** `Tools/UnitySceneBuild/waterBed.cjs` reads the banks `OUTER_BANK_FT` (14 ft) *past* the
+outline — a bank is land, and the survey flattens anything under water — and lifts the lowest of them
+by `LIFT_FT` (1.5 ft). Still water keeps one level; a river slopes along its banks, which the scene
+builder recomputes per cell from the nearest bank within `REACH_FT`.
+
+**Bed.** The heightmap inside the outline is carved under that level so the water has real depth: the
+floor is `level - LIFT_FT - bedDepthFt(distance to the outline)`, floored at `BED_FLOOR_FT`. Texels
+within one texel step *past* the outline are pushed `BED_MIN_FT` under the level as well, because a
+heightmap texel is ~12.5 ft at Dellwood against a ~6 ft channel, and the mesh interpolating back up at
+the sheet's edge hides the sheet from a depth-based graph. The bake paints the bed as mud and silt and
+leaves it out of the hillshade, so a trough does not read as a dry ditch.
+
+**The plane.** Each surface is brought down to `WATER_ANCHOR_FT` (1 ft above y 0), and the ground
+around it comes down with it, fading out over `WATER_BLEND_FT` (80 ft) from the outline. The area's
+banks and `uniformLevelFt` are lowered by the drop its *shoreline* needs, not by the bank's own
+distance, because the builder derives a cell's level from the nearest bank. Trees, tee pads, rocks,
+signs and flowers all sample the same terrain, so they come down with the ground; the albedo bake and
+every relative height are unchanged. A course whose water already sits near y 0 (Knoch Knolls) gets no
+drop at all. This is what fixed Dellwood: hole 2's channel went from sheet 5.9 m to sheet -0.2 m,
+ground -2.0 m.
+
+## Where the sheet actually ends
+
+The scene builder drapes a ~1 m grid over the outline widened by `shoreFt` (Studio's `SHORE_FT`, 26 ft)
+and marks a cell wet when the ground under it lies below the level **and** the cell is inside the
+outline or within the shore band of it. A quad is emitted only when all four corners are wet.
+
+So:
+
+- **Inside the outline the water is always full.** The bed is carved below the level, so every cell
+  there is wet. Dellwood's lake area carries 6,397 wet cells against a drawn outline of 6,399 m².
+- **Past the outline it follows the ground.** The sheet runs up to 26 ft beyond the drawn line and
+  stops where the ground rises out of the water. That is intentional: Studio's outline is only roughly
+  where the water ends. Knoch Knolls draws a ribbon of 827 m² and drapes 7,054 wet cells, the rest being
+  floodplain the ground puts below the level.
+- **The edge stair-steps** at 1 m where the mask alternates wet and dry. It is visible looking across
+  the near bank. Ramping the bed out to the shoreline would smooth it, at the cost of laying water over
+  ground the map draws as bank, so it is left alone.
+- **The hazard is the drawn outline, not the sheet.** `water-manifest.json` writes the outline the map
+  drew (`{"surfaces":[{"name":"Water Surface 1","outline":[[x,z],...],"depthFt":[lo,hi],
+  "outlineDepthFt":[lo,hi],"outlineDepthMeanFt":mean}`), and the loader registers OB from those points.
+  Water you can see past the outline is not wet for the game. `outlineDepthFt` describes the carved bed
+  inside the outline; `depthFt` includes the shallower shore band.
+- **A disc in the water lands on the bed.** The loader cuts ground collision triangles that rise above
+  the waterline inside a water footprint, and keeps the triangles at or below it. Cutting the bed itself
+  leaves nothing under the surface and a submerged disc falls forever.
+
+## Exporting a fresh level
+
+Yes — a fresh export through the chain gets working water, because the level, bed and plane rules live
+in the committed tools, not in a fix applied to a bundle. The chain is:
+
+1. Serve the document and export trees:
+   `Tools/StudioExportServers.ps1 -Action start -DocumentPath maps/<doc>.json`, then
+   `Tools/ExportStudioTrees/run-export.cjs --doc maps/<doc>.json --unity _sandbox/thunder-unity --glideline G:/work/git/GlideLine`.
+   Servers are started and stopped **by tracked PID**; never by image name.
+2. Generate scene data: `node Tools/UnitySceneBuild/gen-unity-data.cjs <doc> Assets/Data --course-id <id>`.
+   The `water:` line names each outline, whether it flows, its level, and how many cells it carved.
+3. Build the scene: Unity batchmode `-executeMethod ThunderHollowBuilder.Run`. The log reports
+   `water surface N over X wet cell(s), depth a..b ft, mean m ft; inside the outline K cell(s) ...`.
+4. Install with backup: `Tools/InstallImportedMapFiles.ps1 -CourseId <id> -BackupDirectory ...`, plus
+   `Tools/ExportSurfacesManifest.cjs` for `surfaces-manifest.json`.
+5. Validate: `Tools/ValidateCoursePackage.ps1`, `Tools/VerifyGlideLineHoles.cjs` (fails a surface whose
+   bed never reaches 0.5 ft, or averages under it, which is a flat sheet the player reads as ground).
+
+Things that still bite:
+
+- **The tree export has to match the data you build.** `trees.json` and `studio-tree-export/manifest.json`
+  are from *one* document; the builder refuses a mismatch, and a stale manifest from the last course is
+  easy to leave behind. Check the doc server actually serves the document you think it does.
+- **Unity can hand a batch build its cached import** of a data file the generator rewrote; the builder
+  reads `Assets/Data/*.json` from disk for that reason.
+- **Water far above y 0 in the survey** becomes a local valley: the ground near it drops up to the
+  surface's own height, blending out over 80 ft. That moves tee pads near a river down with the ground.
+  It is a deliberate change to the world's height, not a cosmetic one — read a hole near the water once
+  after exporting a hilly course.
+
+## Proving it in game
+
+Exact positioning, not screenshots alone: `debug-view.txt` and `debug-teleport.txt` beside the loader,
+and `debug-water-sheet.txt` with `probe x z` lines, which answer the ground physics sees and the height
+of every sheet reaching that spot:
+
+```
+probe (634.0, 212.0) in 'The Canyons at Dellwood': ground y=-2.0 | 'Water Surface 3' sheet y=-0.2 ABOVE the ground
+probe (24.6, 176.0) in 'Knoch Knolls Park Disc Golf Course': ground y=-0.9 | 'Water Surface 1' sheet y=-0.3 ABOVE the ground
+```
+
+An A/B with `debug-no-water-render.txt` says whether the pixels are the sheet or the ground beneath it.
+`debug-water-lit.txt` forces the builder's Lit material, which separates "mesh is there" from "the graph
+paints it". Finish a debug run with `Tools/DisableDebugSettings.ps1`: it clears the markers and restores
+the TechDisc harness keys for normal play, keeping `course-library.txt`.
