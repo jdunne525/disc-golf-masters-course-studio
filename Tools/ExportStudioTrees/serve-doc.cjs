@@ -9,7 +9,7 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 
-const DOC = process.argv[2] ||
+const DOC = process.env.DGM_STUDIO_DOC || process.argv[2] ||
   "G:/work/git/DiscGolfMasters_CourseStudio/maps/thunder-hollow.dgcourse (1).json";
 const docBytes = fs.readFileSync(DOC);
 
