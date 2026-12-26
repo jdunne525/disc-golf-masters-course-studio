@@ -26,6 +26,8 @@ public static class SelfTest
             StudioDocumentReader(root);
             CsvPlanRules(root);
             LibraryList(root);
+            LibraryPointerRules(root);
+            MapListingRules(root);
             MapFileRules(root);
             LedgerRoundTrip(root);
             PalletReader(root);
@@ -337,6 +339,135 @@ public static class SelfTest
             Check(ImportLedger.Find(state, "needs-map") == null,
                 "the ledger no longer claims a removed course is installed");
         }
+    }
+
+    /// <summary>
+    /// Which folder the library is. The loader reads one pointer line beside its dll, and so do the web
+    /// editor and the package installer, so the window reads the same line - a plugin folder that holds
+    /// program files is not the person's library.
+    /// </summary>
+    static void LibraryPointerRules(string root)
+    {
+        var game = Path.Combine(root, "pointer-game");
+        var plugin = Path.Combine(game, @"BepInEx\plugins\CustomCourseLoader");
+        Directory.CreateDirectory(plugin);
+        File.WriteAllText(Path.Combine(plugin, "CustomCourseLoader.dll"), "a stand-in plugin dll");
+        File.WriteAllText(Path.Combine(root, LibraryState.LoaderRecordFileName), game);
+        var app = Path.Combine(root, "pointer-app");
+        Directory.CreateDirectory(app);
+        var library = Path.Combine(root, "pointer-library");
+        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        File.WriteAllText(Path.Combine(library, "Courses", "one.json"), """
+        {"schemaVersion":2,"id":"one","name":"One","baseCourse":"CanonPark","holes":[{"par":3,"lengthMeters":60}]}
+        """);
+
+        var pointer = Path.Combine(plugin, LibraryState.LibraryPointerFileName);
+        File.WriteAllText(pointer, library + "\n");
+        var state = LibraryState.Detect(app);
+        Check(state.LibraryPointerLine == library, "the pointer line beside the dll is read", state.LibraryPointerLine);
+        Check(state.ContentRoot == library, "the library the pointer names is the library the window lists");
+        Check(state.ContentSource.Contains("course-library.txt"), "the header says the library came from the pointer");
+        Check(state.CoursesFolder == Path.Combine(library, "Courses"), "the courses come from the pointer's library");
+        Check(state.ListCourses().Count == 1, "the pointer's library is what is counted");
+
+        var elsewhere = Path.Combine(root, "pointer-other-library");
+        Directory.CreateDirectory(Path.Combine(elsewhere, "Courses"));
+        var settings = new ManagerSettings { ContentFolder = elsewhere };
+        settings.Save(app);
+        var chosen = LibraryState.Detect(app);
+        Check(chosen.ContentRoot == elsewhere, "the folder the person chose in the panel wins over the pointer");
+        Check(chosen.ContentSource == "from settings.json", "the header says the library came from settings.json");
+
+        settings.ContentFolder = "";
+        settings.Save(app);
+        File.Delete(pointer);
+        var noPointer = LibraryState.Detect(app);
+        Check(noPointer.ContentRoot == plugin, "with no pointer the content stays beside the dll, as an older install does");
+        Check(noPointer.ContentSource == "the plugin folder", "the header says the plugin folder is the library");
+
+        File.WriteAllText(pointer, "pointer-library");
+        var relative = LibraryState.Detect(app);
+        Check(relative.ContentRoot == plugin, "a pointer line that is not an absolute path is not used");
+
+        var gone = Path.Combine(root, "pointer-gone-library");
+        File.WriteAllText(pointer, gone);
+        var missing = LibraryState.Detect(app);
+        Check(missing.ContentRoot == gone, "a pointer naming a folder that is not there is still the library, as the loader reads it");
+        Check(missing.ContentSource.Contains("not there"), "the header says the pointer names a folder that is not there");
+        Check(missing.ListCourses().Count == 0, "a library folder that is not there lists nothing, with the reason in the header");
+    }
+
+    /// <summary>
+    /// The installed map bundles, the way the web editor's Map Explorer lists them: a bundle a course
+    /// names is that course's map, a bundle in Maps/ that no course names is shown on its own, and a
+    /// dependency bundle is never a map of its own.
+    /// </summary>
+    static void MapListingRules(string root)
+    {
+        var library = Path.Combine(root, "map-list");
+        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        Directory.CreateDirectory(Path.Combine(library, "Maps"));
+        File.WriteAllText(Path.Combine(library, "Courses", "hollow.json"), """
+        {"schemaVersion":2,"id":"hollow","name":"Thunder Hollow","baseCourse":"CanonPark",
+         "mapScene":{"scenePath":"Assets/Scenes/ThunderHollow.unity","bundlePath":"Maps/hollow-map/scene.bundle",
+                     "dependencyBundlePaths":["Maps/dependencies/trees.bundle"]},
+         "holes":[{"par":3,"lengthMeters":90,"mapTeePosition":{"x":0,"y":0,"z":0},"mapBasketPosition":{"x":40,"y":0,"z":0}},
+                  {"par":4,"lengthMeters":130,"mapTeePosition":{"x":40,"y":0,"z":0},"mapBasketPosition":{"x":90,"y":0,"z":10}}]}
+        """);
+        // A course whose map is named but whose holes sit on the layout is the loader's own shape, so its
+        // map row says what is missing rather than counting holes that are not placed.
+        File.WriteAllText(Path.Combine(library, "Courses", "half-map.json"), """
+        {"schemaVersion":2,"id":"half-map","name":"Half Map","baseCourse":"CanonPark",
+         "mapScene":{"scenePath":"Assets/Scenes/HalfMap.unity","bundlePath":"Maps/hollow-map/scene.bundle","dependencyBundlePaths":[]},
+         "holes":[{"par":3,"lengthMeters":90}]}
+        """);
+        File.WriteAllText(Path.Combine(library, "Courses", "meadow.json"), """
+        {"schemaVersion":2,"id":"meadow","name":"Meadow","baseCourse":"CanonPark","holes":[{"par":3,"lengthMeters":60}]}
+        """);
+        Directory.CreateDirectory(Path.Combine(library, "Maps", "hollow-map"));
+        File.WriteAllText(Path.Combine(library, "Maps", "hollow-map", "scene.bundle"), "PK\x03\x04 stand-in bundle");
+        Directory.CreateDirectory(Path.Combine(library, "Maps", "dependencies"));
+        File.WriteAllText(Path.Combine(library, "Maps", "dependencies", "trees.bundle"), "PK\x03\x04 stand-in dependency");
+        Directory.CreateDirectory(Path.Combine(library, "Maps", "loose-pine-map"));
+        File.WriteAllText(Path.Combine(library, "Maps", "loose-pine-map", "scene.unity3d"), "PK\x03\x04 stand-in bundle");
+        File.WriteAllText(Path.Combine(library, "Maps", "loose-pine-map", "readme.txt"), "not a bundle");
+
+        var state = LibraryState.Detect(root);
+        state.ContentRoot = library;
+        var maps = state.ListMaps();
+        Check(maps.Count == 3, "two courses' maps and one loose bundle are the three maps, not four",
+            "listed: " + string.Join(", ", maps.Select(map => map.Id)));
+
+        var hollow = maps.First(map => map.Id == "hollow");
+        Check(hollow.HasCourse && hollow.CourseId == "hollow", "the bundle a course names is that course's map");
+        Check(hollow.BundlePath == "Maps/hollow-map/scene.bundle", "the map is named from the library root, with '/'");
+        Check(hollow.Exists && hollow.Bytes > 0, "the bundle on disk is found with its size");
+        Check(hollow.ScenePathValid, "the '.unity' path inside the bundle is read as valid");
+        Check(hollow.Dependencies.Count == 1 && hollow.Dependencies[0].Exists, "the dependency bundle is counted with its map");
+        Check(hollow.Problem == "plays fine", "a map whose holes are placed says it plays fine");
+        Check(hollow.PlacedHoleCount == 2, "every hole that names a spot on the map is counted");
+        var half = maps.First(map => map.Id == "half-map");
+        Check(half.HoleCount == 1 && half.PlacedHoleCount == 0, "a course whose holes sit on the layout has none placed on its map");
+        Check(half.Problem.Contains("no holes are placed"), "the map row says the holes are not on the map yet");
+        // Two courses naming one bundle: the bundle is one map, named by both rows.
+        Check(maps.Count(map => map.BundlePath == "Maps/hollow-map/scene.bundle") == 2,
+            "two courses naming the same bundle are two map rows, not one bundle listed twice");
+        Check(!maps.Any(map => map.Id == "dependencies"), "a dependencies folder is never a map of its own");
+        Check(!maps.Any(map => map.BundlePath.StartsWith("Maps/dependencies")), "a dependency bundle is not listed as an installed map");
+
+        var loose = maps.First(map => map.Id == "loose-pine-map");
+        Check(!loose.HasCourse, "a bundle no course names is listed on its own");
+        Check(loose.Name == "Loose Pine Map", "the folder's name is read as the map's name", loose.Name);
+        Check(loose.MapBadge == "bundle only", "the row says it is a bundle with no course yet");
+        Check(loose.Problem.Contains("no course plays it yet"), "the row says what is missing in words a person acts on");
+        Check(!maps.Any(map => map.BundlePath.EndsWith("readme.txt")), "a file that is not a bundle is not a map");
+
+        File.Delete(Path.Combine(library, "Maps", "hollow-map", "scene.bundle"));
+        var missing = state.ListMaps().First(map => map.Id == "hollow");
+        Check(missing.MapBadge == "map missing", "the map's badge changes when its bundle is gone");
+        Check(missing.Problem.StartsWith("missing:"), "the missing bundle is named, not paraphrased");
+
+        Check(state.MapCount == maps.Count, "the header's map count is the same list");
     }
 
     /// <summary>

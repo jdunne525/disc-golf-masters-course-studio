@@ -13,13 +13,15 @@ update it when the document changes.
 
 ## What it is
 
-**Course Studio Manager** — one WinForms window, two tabs, no browser, no command line. It ships and
+**Course Studio Manager** — one WinForms window, three tabs, no browser, no command line. It ships and
 installs **with** Course Studio, the same way the mod loader's manager installs with a mod, so it is never
 a thing a person has to find or install separately: if Course Studio is on the machine, the manager is too.
 
 - **Courses** — every course in the library, what kind it is, whether it is playable, and the four
   buttons: **Validate**, **Remove**, **Open folder**, **Export as map file (ZIP)**. Plus one button
   that opens the web editor for the finer work.
+- **Maps** — every map bundle installed in the library, the same list the web editor's Map Explorer
+  shows: the bundle a course plays, and a bundle that is installed but has no course naming it yet.
 - **GlideLine** — the document a GlideLine Studio export produced (`.dgcourse.json`), and the map-file
   ZIP someone built from one.
 - **BONELAB** — a packed pallet (`.zip` or folder), scene dropdown, install. Deliberately minimal.
@@ -106,8 +108,30 @@ reason on the row. A course with no badge — authored in Course Studio, or the 
 Open folder and Remove, and no import actions. A row that is missing files keeps its buttons — Validate names
 what is missing — rather than disappearing.
 
-**Import tab** — the source choice at the top, then numbered steps, always in the same order.
+**Maps tab** — the installed bundles, named from the library the loader reads, not from the plugin folder.
 
+```
+Installed in C:\Games\DiscGolfMasters_Courses\Maps — 3 map bundles shown of 3
+A bundle with no course yet is installed content: the Import page turns a document or a pallet into a course that names it.
+
+Thunder Hollow        map file   plays fine
+   [Open folder]
+   Maps/thunder-hollow-map/scene.bundle, 70.9 MB; 1 dependency bundle; scene Assets/Scenes/ThunderHollow.unity; 18 holes on the map
+   played by Thunder Hollow (thunder-hollow)
+Loose Isle            bundle only   installed scene bundle - no course plays it yet
+   [Open folder]
+   Maps/loose-isle-map/scene.unity3d, 41.2 MB; no scene path
+```
+
+The library is the folder the loader's `course-library.txt` pointer names beside the plugin dll — the same
+one line `Runtime/ContentRoots.cs`, `CourseEditor/server.js` and `Install-CourseModPackage.ps1` read — so the
+window lists the courses and maps the game and the web editor list, and the plugin folder is not mistaken for
+the library. A bundle a course names is that course's map, and a bundle in a `dependencies` folder belongs to
+the map that asks for it rather than being listed as a map. A bundle no course names is shown on its own, with
+the folder's name as its name, because it is installed content a person can see; it becomes playable when a
+course names its `.unity` scene, which the Import page writes.
+
+**Import tab** — the source choice at the top, then numbered steps, always in the same order.
 ```
 Import        ( ) GlideLine course file      ( ) BONELAB pallet
 ```

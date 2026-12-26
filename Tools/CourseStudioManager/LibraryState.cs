@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DgmCustomCourses;
@@ -39,6 +40,12 @@ public sealed class LibraryState
 
     public string ContentRoot = "";
     public string ContentSource = "";
+
+    /// <summary>The loader's own pointer file beside the plugin dll, which names the player's library folder.</summary>
+    public string LibraryPointerPath => string.IsNullOrEmpty(PluginFolder) ? "" : Path.Combine(PluginFolder, LibraryPointerFileName);
+
+    /// <summary>The path that pointer names, or nothing when it is absent, empty or not an absolute path.</summary>
+    public string LibraryPointerLine = "";
 
     /// <summary>The scripts the window runs: the plugin folder's Tools first, then the package's.</summary>
     public string ScriptFolder = "";
@@ -87,6 +94,10 @@ public sealed class LibraryState
         state.PluginFolder = pluginDll.Folder;
         state.PluginSource = pluginDll.Source;
 
+        // The plugin folder is found first because the library pointer lives beside the dll, exactly
+        // where the loader and the web editor read it.
+        state.LibraryPointerLine = ReadPointerLine(state.LibraryPointerPath);
+
         // The person's own plugin folder wins before the scripts, the catalog and the sample course are
         // looked for, so every action runs against the folder the header names rather than a folder a
         // fallback search happened to find - which can be somebody's backup copy of an older install.
@@ -111,6 +122,7 @@ public sealed class LibraryState
 
         state.GameRunning = Process.GetProcessesByName("Disc Golf Masters").Length > 0;
 
+        string settingsNote = "";
         if (!string.IsNullOrEmpty(state.Settings.ContentFolder) && Path.IsPathRooted(state.Settings.ContentFolder))
         {
             var chosen = Path.GetFullPath(state.Settings.ContentFolder);
@@ -123,20 +135,40 @@ public sealed class LibraryState
             {
                 // A typed library path that is not a folder is not used: an empty folder would read as
                 // "no courses installed", which is a lie about somebody's library.
-                state.ContentSource = "settings.json names a course library that is not a folder";
+                settingsNote = "settings.json names a course library that is not a folder";
             }
         }
-        else if (!string.IsNullOrEmpty(state.PluginFolder))
+
+        // Without the person's own choice, the loader's pointer answers. It is read the way
+        // Runtime/ContentRoots.cs and CourseEditor/server.js read it: one line, an absolute path, and
+        // the plugin folder when there is no usable line. A pointer naming a folder that is not there is
+        // still the answer - the game reads nothing from it either - but the window says so instead of
+        // showing an empty library as if it were the person's own.
+        if (string.IsNullOrEmpty(state.ContentRoot))
         {
-            state.ContentRoot = state.PluginFolder;
-            state.ContentSource = "the plugin folder";
+            if (!string.IsNullOrEmpty(state.LibraryPointerLine))
+            {
+                state.ContentRoot = Path.GetFullPath(state.LibraryPointerLine);
+                state.ContentSource = Directory.Exists(state.ContentRoot)
+                    ? "from " + LibraryPointerFileName
+                    : "from " + LibraryPointerFileName + ", which names a folder that is not there";
+            }
+            else if (!string.IsNullOrEmpty(state.PluginFolder))
+            {
+                state.ContentRoot = state.PluginFolder;
+                state.ContentSource = "the plugin folder";
+            }
         }
 
         if (string.IsNullOrEmpty(state.ContentRoot) && !string.IsNullOrEmpty(state.PluginFolder))
         {
             state.ContentRoot = state.PluginFolder;
-            state.ContentSource = "the plugin folder, because the course library in settings.json is not a folder";
+            state.ContentSource = "the plugin folder";
         }
+
+        // The header keeps the refusal visible while naming the folder it actually uses.
+        if (settingsNote.Length > 0 && !string.IsNullOrEmpty(state.ContentRoot))
+            state.ContentSource = settingsNote + "; using " + state.ContentRoot;
 
         return state;
     }
@@ -446,6 +478,66 @@ public sealed class LibraryState
         return entries;
     }
 
+    /// <summary>
+    /// The map bundles installed in the library, the way the web editor's Map Explorer lists them: every
+    /// bundle a course names, plus every bundle sitting in Maps/ that no course names yet. A bundle in a
+    /// dependencies folder belongs to the map that asks for it and is never shown as a map of its own.
+    /// </summary>
+    public List<MapEntry> ListMaps()
+    {
+        var courses = ListCourses();
+        var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var maps = new List<MapEntry>();
+        foreach (var course in courses)
+        {
+            var scene = course.CourseJson.MapScene;
+            if (scene == null) continue;
+            var own = ResolveInLibrary(scene.BundlePath);
+            if (own.Length > 0) referenced.Add(own);
+            foreach (var dependency in scene.DependencyBundlePaths)
+            {
+                var resolved = ResolveInLibrary(dependency);
+                if (resolved.Length > 0) referenced.Add(resolved);
+            }
+            maps.Add(MapEntry.FromCourse(course, this));
+        }
+        foreach (var file in BundleFiles(MapsFolder))
+        {
+            if (referenced.Contains(RelativeTo(ContentRoot, file))) continue;
+            maps.Add(MapEntry.Orphan(file, this));
+        }
+        return maps.OrderBy(map => map.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>A bundle path a course JSON names, resolved the way the loader resolves it and keyed the way the library shows it.</summary>
+    public string ResolveInLibrary(string relativePath) =>
+        string.IsNullOrEmpty(relativePath) || Path.IsPathRooted(relativePath)
+            ? ""
+            : RelativeTo(ContentRoot, Path.Combine(ContentRoot, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+
+    /// <summary>Bundle files under a folder, recursively: the three bundle spellings, no links, no dependency folders.</summary>
+    static IEnumerable<string> BundleFiles(string directory)
+    {
+        if (!Directory.Exists(directory)) yield break;
+        foreach (var entry in Directory.GetFileSystemEntries(directory, "*", SearchOption.TopDirectoryOnly)
+            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase))
+        {
+            var attributes = File.GetAttributes(entry);
+            if ((attributes & FileAttributes.ReparsePoint) != 0) continue;
+            if ((attributes & FileAttributes.Directory) != 0)
+            {
+                if (Regex.IsMatch(Path.GetFileName(entry), "^(?:dependencies|deps)$", RegexOptions.IgnoreCase)) continue;
+                foreach (var nested in BundleFiles(entry)) yield return nested;
+                continue;
+            }
+            var extension = Path.GetExtension(entry).ToLowerInvariant();
+            if (extension is ".bundle" or ".unity3d" or ".assetbundle") yield return entry;
+        }
+    }
+
+    /// <summary>How many map bundles the library holds - the header's map answer.</summary>
+    public int MapCount => ListMaps().Count;
+
     /// <summary>Why a course is not playable yet, in the words the person acts on.</summary>
     static string StateNote(CourseEntry entry, string contentRoot)
     {
@@ -532,6 +624,120 @@ public sealed class LibraryState
     public static string ShortSize(long bytes) => bytes > 1024 * 1024
         ? $"{Math.Round(bytes / (1024.0 * 1024), 1)} MB"
         : $"{Math.Max(1, Math.Round(bytes / 1024.0))} KB";
+}
+
+/// <summary>
+/// One installed map bundle as the window shows it. A bundle a course names is shown with that course's
+/// holes and scene path; a bundle no course names is shown on its own, because it is installed content
+/// the person can see, and it is not playable until a course names its scene.
+/// </summary>
+public sealed class MapEntry
+{
+    public string Id = "";
+    public string Name = "";
+    /// <summary>The bundle inside the library, with '/' separators, e.g. Maps/thunder-hollow-map/scene.bundle.</summary>
+    public string BundlePath = "";
+    public string BundleFile = "";
+    public bool Exists;
+    public long Bytes;
+    public string ScenePath = "";
+    public bool ScenePathValid;
+    public List<(string Path, bool Exists)> Dependencies = new();
+    public int HoleCount;
+    public int PlacedHoleCount;
+    public bool HasCourse;
+    public string CourseName = "";
+    public string CourseId = "";
+    public string PreviewFile = "";
+    public string Problem = "";
+
+    /// <summary>The map a course plays, from that course's own JSON.</summary>
+    public static MapEntry FromCourse(CourseEntry course, LibraryState state)
+    {
+        var scene = course.CourseJson.MapScene;
+        var entry = new MapEntry
+        {
+            Id = course.Id,
+            Name = course.Name,
+            BundlePath = course.HasImportedMap ? LibraryState.RelativeTo(state.ContentRoot, course.BundlePathFull) : "",
+            BundleFile = course.HasImportedMap ? course.BundlePathFull : "",
+            Exists = course.HasBundle,
+            Bytes = course.BundleBytes,
+            ScenePath = scene?.ScenePath ?? "",
+            ScenePathValid = ValidScenePath(scene?.ScenePath ?? ""),
+            HoleCount = course.HoleCount,
+            PlacedHoleCount = course.CourseJson.Holes.Count(hole => hole.MapTeePosition != null && hole.MapBasketPosition != null),
+            HasCourse = true,
+            CourseName = course.Name,
+            CourseId = course.Id,
+            PreviewFile = GeneratedPreview(state, course.Id),
+        };
+        foreach (var dependency in scene?.DependencyBundlePaths ?? new List<string>())
+        {
+            var resolved = state.ResolveInLibrary(dependency);
+            entry.Dependencies.Add((resolved.Length > 0 ? resolved : dependency, resolved.Length > 0 && File.Exists(Path.Combine(state.ContentRoot, resolved.Replace('/', Path.DirectorySeparatorChar)))));
+        }
+        entry.Problem = !entry.Exists ? "missing: " + entry.BundlePath
+            : !entry.ScenePathValid ? "needs setup: the course names no .unity scene in this bundle"
+            : entry.HoleCount == 0 ? "needs setup: no holes set"
+            : entry.PlacedHoleCount == 0 ? "needs setup: no holes are placed on the map yet"
+            : entry.PlacedHoleCount < entry.HoleCount ? $"needs setup: {entry.HoleCount - entry.PlacedHoleCount} hole(s) have no tee or basket on the map"
+            : entry.Dependencies.Any(dependency => !dependency.Exists) ? $"missing: {entry.Dependencies.Count(dependency => !dependency.Exists)} dependency bundle(s)"
+            : "plays fine";
+        return entry;
+    }
+
+    /// <summary>A bundle in Maps/ that no course names. Its folder's name is its id, as the web explorer says.</summary>
+    public static MapEntry Orphan(string bundleFile, LibraryState state)
+    {
+        var directoryName = Path.GetFileName(Path.GetDirectoryName(bundleFile) ?? "");
+        var fileBase = Path.GetFileNameWithoutExtension(bundleFile);
+        var id = SafeId(directoryName) ?? SafeId(fileBase) ?? "installed-map";
+        return new MapEntry
+        {
+            Id = id,
+            Name = Humanize(directoryName.Length > 0 ? directoryName : fileBase),
+            BundlePath = LibraryState.RelativeTo(state.ContentRoot, bundleFile),
+            BundleFile = Path.GetFullPath(bundleFile),
+            Exists = File.Exists(bundleFile),
+            Bytes = File.Exists(bundleFile) ? new FileInfo(bundleFile).Length : 0,
+            ScenePathValid = false,
+            PreviewFile = GeneratedPreview(state, id),
+            Problem = "installed scene bundle - no course plays it yet",
+        };
+    }
+
+    /// <summary>The overview the game's editor generated for this map, when it wrote one.</summary>
+    static string GeneratedPreview(LibraryState state, string id) =>
+        string.IsNullOrEmpty(id) || string.IsNullOrEmpty(state.PluginFolder)
+            ? ""
+            : Path.Combine(state.PluginFolder, "CourseEditor", "assets", "maps", "imported-" + id + ".png");
+
+    /// <summary>The '.unity' path inside the bundle, the way the loader and the editor check it.</summary>
+    static bool ValidScenePath(string value)
+    {
+        var normalized = value.Trim().Replace('\\', '/');
+        if (normalized.Length == 0 || Path.IsPathRooted(normalized) || !normalized.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)) return false;
+        return normalized.Split('/').All(segment => segment.Length > 0 && segment != "." && segment != "..");
+    }
+
+    /// <summary>An id the loader would accept, or null.</summary>
+    static string? SafeId(string value) =>
+        Regex.IsMatch(value, "^[a-z0-9_-]{1,48}$", RegexOptions.IgnoreCase) ? value.ToLowerInvariant() : null;
+
+    /// <summary>A folder or file name read as a person would name the map.</summary>
+    static string Humanize(string value) =>
+        Regex.Replace(
+            Regex.Replace(value, "\\.[^.]+$", "").Replace("-", " ").Replace("_", " ").Trim(),
+            "\\b\\w", match => match.Value.ToUpperInvariant());
+
+    public string MapBadge => HasCourse ? (Exists ? "map file" : "map missing") : "bundle only";
+
+    public string SummaryLine(bool feet) =>
+        $"{BundlePath}, {LibraryState.ShortSize(Bytes)}"
+        + (Dependencies.Count > 0 ? $"; {Dependencies.Count} dependency bundle(s)" : "")
+        + (ScenePath.Length > 0 ? $"; scene {ScenePath}" : "; no scene path")
+        + (HasCourse ? $"; {HoleCount} hole(s) on the map" : "");
 }
 
 /// <summary>One built-in course the game's catalog lists, with its layouts' hole lengths in metres.</summary>

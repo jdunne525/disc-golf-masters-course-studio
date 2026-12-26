@@ -137,6 +137,17 @@ Check(ImportedWaterMaterials.TryUseGameWater(fallbackWater, null, waterFallbackS
 Check(fallbackWater.shader == waterFallbackShader && fallbackWater.GetColor("_BaseColor") == new Color(0f, 0.2f, 0.5f, 1), "Fallback keeps same-named source properties");
 Check(!fallbackWater.IsKeywordEnabled("_SOURCE_ONLY_WATER_VARIANT"), "Fallback drops source-only keywords");
 
+// The log names the graph's inputs when water lands on the game shader with no course material to copy,
+// because the graph's own defaults are then the whole water state.
+var waterGraph = new Shader("Shader Graphs/WaterShader")
+    .WithProperty("_Deep_Water_Color", ShaderPropertyType.Color, new Vector4(0.02f, 0.1f, 0.25f, 1f))
+    .WithProperty("_Wavelength", ShaderPropertyType.Float, new Vector4(12f, 0f, 0f, 0f));
+var graphDescription = ImportedWaterMaterials.DescribeShaderProperties(waterGraph);
+Check(graphDescription.Contains("_Deep_Water_Color[Color]") && graphDescription.Contains("_Wavelength[Float]"), "The graph's inputs are named with their kinds");
+Check(graphDescription.Contains("0.02") && graphDescription.Contains("12.00"), "The graph's default values are reported with the inputs");
+Check(ImportedWaterMaterials.DescribeShaderProperties(new Shader("Unlit/Color")) == "<no properties>", "A shader with no inputs says so");
+Check(ImportedWaterMaterials.DescribeShaderProperties(null) == "<none>", "No shader at all is reported, not an exception");
+
 var unsupportedFallback = new Shader(ImportedWaterMaterials.GameWaterShaderNames[0]) { isSupported = false };
 var strandedWater = new Material(source) { name = "StrandedWater", renderQueue = 2455 };
 Check(!ImportedWaterMaterials.TryUseGameWater(strandedWater, null, unsupportedFallback, out var strandedDiagnostic) && strandedDiagnostic != null, "Missing game water is reported");

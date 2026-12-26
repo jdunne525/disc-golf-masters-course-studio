@@ -1,6 +1,47 @@
 # Changelog
 
 ## 0.5.118 candidate
+- **The pure C# material check compiles again.** The game-water work read the shader graph's inputs
+  (`Shader.GetPropertyCount/GetPropertyName/GetPropertyType/GetPropertyDefaultVectorValue`) for the log, and
+  `Tools/ImportedLitMaterialChecks` - which compiles `Runtime/ImportedWaterMaterials.cs` against its own Unity
+  doubles, not the game's interop assemblies - stopped building: the doubles had a `Shader` with no property
+  table, no `ShaderPropertyType`, and no `Vector4`. They carry the table now (name, kind, default, in Unity's
+  order), and `DescribeShaderProperties` reads the default value straight instead of comparing a `Vector4` to
+  `null`, which no C# struct allows - the plugin build against the game's assemblies was already rejecting it.
+  Four new assertions cover the diagnostic: a graph's inputs are named with their kinds and defaults, a shader
+  with no inputs says `<no properties>`, and no shader at all says `<none>` rather than throwing
+  (79 assertions pass). `CustomCourseLoader.csproj` builds with zero warnings, and `Tools/TestReleasePreflight.ps1`
+  passes again with the current draft archive.
+- **The manager reads the library the loader reads, and lists the maps the web editor lists.** The window was
+  listing the plugin folder as the course library: `LibraryState.cs` declared `course-library.txt` but never
+  read it, so an install whose content lives in `C:\Games\DiscGolfMasters_Courses` showed the one course left
+  beside the dll and no map at all. The pointer line beside the plugin dll is read now exactly the way
+  `Runtime/ContentRoots.cs`, `CourseEditor/server.js` and `Install-CourseStudio.ps1` read it - one line, an
+  absolute path, the plugin folder when there is no usable line - and the header names where the library came
+  from: `from course-library.txt`, `from settings.json`, or `the plugin folder`. A pointer naming a folder that
+  is not there is still the library, because that is what the game reads, but the header says the folder is not
+  there instead of reporting an empty library; a folder typed in the Folders panel that is not a folder is still
+  refused and the header keeps naming the folder it uses.
+  A new **Maps** tab lists what is installed under the library's `Maps/`, mirroring `CourseEditor/map-catalog.js`:
+  every bundle a course names, shown as that course's map with its `.unity` scene path, hole count, dependency
+  bundles and the overview the editor generated, and every bundle no course names yet, shown on its own under
+  the folder's name with `bundle only` and `installed scene bundle - no course plays it yet`. A bundle in a
+  `dependencies` folder belongs to the map that asks for it and is never a map of its own, the three bundle
+  spellings (`.bundle`, `.unity3d`, `.assetbundle`) are what counts, links are skipped, and a bundle two courses
+  name is two map rows, not the bundle listed twice. `--list-maps` prints the same rows on one line each, and
+  `--status` gained the `Maps:` line.
+  `SelfTest.cs` covers it offline (176 checks, was 142): the pointer line, the settings choice winning over it,
+  no pointer falling back to the plugin folder, a relative pointer line unused, a pointer naming a folder that is
+  not there, dependency bundles not becoming maps, a loose bundle named from its folder, a non-bundle file
+  ignored, and the badge and message when a course's bundle goes missing. Against the live install, `--status`
+  answers `Courses: C:\Games\DiscGolfMasters_Courses (from course-library.txt); 4 course(s)` and
+  `Maps: C:\Games\DiscGolfMasters_Courses\Maps; 3 map bundle(s)`, and `--list-maps` names the same three ids,
+  bundle paths, scene paths and hole counts the web editor's Map Explorer returns for the same library
+  (`knoch-knolls-park-disc-golf-course`, `dellwood-disc-golf-disc-golf-course`, `thunder-hollow`, 18 holes each,
+  bundles present). The window was driven on screen against a disposable library laid out the way a real install
+  is - plugin folder with the pointer beside the dll, library outside the game - and the ported course landed in
+  that library, the header named it, the Maps page showed the course's map and a loose bundle, and no dependency
+  bundle appeared: 94 UI checks pass (was 68), and the command-line harness passes 103.
 - **Water sits where the game's water paints.** The shore band came back, and each surface is brought down to the plane the game's own water sits at. Setting `shoreFt: 0` (the previous fix) had narrowed the wet mask to the drawn outline, so the drape broke into isolated 1 m quads: a handful of single water tiles along Knoch Knolls' bank and nothing continuous at Dellwood. `Tools/UnitySceneBuild/gen-unity-data.cjs` writes `shoreFt: SHORE_FT` again, and lowers each texel by how far its nearest surface sits above `WATER_ANCHOR_FT` (1 ft), fading out over `WATER_BLEND_FT` (80 ft) from the outline; the area's banks and `uniformLevelFt` drop by what their shoreline needs, since the builder reads a cell's level from the nearest bank. Both constants live in `Tools/UnitySceneBuild/waterBed.cjs`. The game's water graph paints a sheet near y 0 and discards one written high above it: Dellwood's channel at the survey's height (5.8 m at hole 2) read as nothing over the mesh its Lit material painted, the same channel brought down to y 0.2 m painted, and Knoch Knolls' river - near y 0 already - reads as reflective water.
   Dellwood rebuilt and installed on 2026-12-26 (Studio export 47 protos, 1637 trees, 9107 brush spots, 15 textures, 0 errors; terrain 257x257, 975.36 x 469.39 m, heights -3.644..33.173 m; three surfaces over 9859/4624/14750 wet cells, 6397/2262/3662 of them inside their outlines at 0.14..11.77 ft; bundle 42,293,339 bytes), previous files backed up under `C:\Games\DiscGolfMasters_Courses\_debug-backups-2026-12-26-dellwood-valley3/`. Beside hole 2 the channel reads `probe (634.0, 212.0): ground y=-2.0 | 'Water Surface 3' sheet y=-0.2 ABOVE the ground` (ground was 4.2 m there before the drop), `game-water migrations=1`, and from the parked white tee pad at `(642.26, 4.2, 228.58)` facing left the river reads as reflective game water while the pad itself stays dry.
   Knoch Knolls rebuilt through the same chain (Studio export 30 protos, 1192 trees, 5739 brush spots, 15 textures, 0 errors; terrain 257x257, 536.45 x 482.8 m, heights -1.227..14.434 m, unchanged because its river already sits near the plane; one surface over 7054 wet cells, 819 inside the outline at 0.64..3.36 ft, mean 2.61 ft; bundle 26,877,816 bytes), installed through `_debug-backups-2026-12-26-knoch-valley/`, and read beside hole 3's white tee: `probe (24.6, 176.0): ground y=-0.9 | 'Water Surface 1' sheet y=-0.3 ABOVE the ground`, `game-water migrations=1`, with the hazard registered from the outline. The shoreline stair-steps where the 1 m wet mask alternates wet and dry; that is left as it is, since fixing it means ramping the bed and that pushes water over ground the map draws as bank.

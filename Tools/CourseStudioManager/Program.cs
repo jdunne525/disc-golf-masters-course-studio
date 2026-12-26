@@ -23,6 +23,13 @@ public static class Program
                 return 0;
             case "--status":
                 return Status(LibraryState.Detect(appDirectory));
+            case "--list-maps":
+                // One line per installed map bundle, the way the window's Maps tab lists them.
+                foreach (var map in LibraryState.Detect(appDirectory).ListMaps())
+                    Console.WriteLine($"{map.Name} ({map.Id}) | {map.BundlePath} | {LibraryState.ShortSize(map.Bytes)}"
+                        + $" | {(map.HasCourse ? map.HoleCount + " hole(s) on the map" : "no course yet")}"
+                        + $" | scene {map.ScenePath} | {map.Problem}");
+                return 0;
             case "--roots":
                 // Contributor diagnostic: the folders this program searched, nearest first.
                 foreach (var root in LibraryState.AncestorRoots(appDirectory)) Console.WriteLine(root);
@@ -160,6 +167,7 @@ public static class Program
         "",
         "  CourseStudioManager.exe                      open the window",
         "  CourseStudioManager.exe --status             where the game, plugin folder and course library are",
+        "  CourseStudioManager.exe --list-maps          every installed map bundle, with the course that plays it",
         "  CourseStudioManager.exe --selftest           the offline checks, no window and no game data",
         "  CourseStudioManager.exe --install-zip <map-file.zip> [--overwrite]",
         "  CourseStudioManager.exe --validate <course-id>",
@@ -260,6 +268,7 @@ public static class Program
         Console.WriteLine($"Game: {state.GameRoot} ({state.GameSource}); running: {state.GameRunning}");
         Console.WriteLine($"Plugin: {state.PluginFolder} ({state.PluginSource}); dll: {state.PluginDllName}");
         Console.WriteLine($"Courses: {state.ContentRoot} ({state.ContentSource}); {state.ListCourses().Count} course(s)");
+        Console.WriteLine($"Maps: {state.MapsFolder}; {state.ListMaps().Count} map bundle(s)");
         Console.WriteLine($"Scripts: {state.ScriptFolder}");
         Console.WriteLine($"Catalog: {state.CatalogPath}");
         Console.WriteLine($"Unity editor: {(string.IsNullOrEmpty(state.UnityExe) ? "not found" : state.UnityExe)}");

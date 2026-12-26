@@ -221,8 +221,7 @@ internal static class ImportedWaterMaterials
                 try
                 {
                     var v = shader.GetPropertyDefaultVectorValue(i);
-                    if (v != null)
-                        part += $" ({v.x:F2},{v.y:F2},{v.z:F2},{v.w:F2})";
+                    part += $" ({v.x:F2},{v.y:F2},{v.z:F2},{v.w:F2})";
                 }
                 catch
                 {

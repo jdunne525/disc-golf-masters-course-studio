@@ -28,6 +28,11 @@ public sealed class MainForm : Form
     TextBox _findCourse = null!;
     ComboBox _showCourses = null!;
     FlowLayoutPanel _courseRows = null!;
+    Label _mapsSummary = null!;
+    FlowLayoutPanel _mapRows = null!;
+    /// <summary>The last read of the library, reused by both lists so one refresh parses the course JSON once.</summary>
+    List<CourseEntry> _courses = new();
+    List<MapEntry> _maps = new();
 
     RadioButton _radioStudio = null!;
     RadioButton _radioPallet = null!;
@@ -207,6 +212,7 @@ public sealed class MainForm : Form
             _state.Settings.Units = _units.SelectedItem?.ToString() ?? "feet";
             _state.Settings.Save(_appDirectory);
             RefreshCourses();
+            RefreshMaps();
         };
         tools.Controls.Add(_units);
         panel.Controls.Add(tools, 1, 0);
@@ -247,8 +253,10 @@ public sealed class MainForm : Form
     {
         _tabs = new TabControl { Dock = DockStyle.Fill };
         var courses = new TabPage("Courses");
+        var maps = new TabPage("Maps");
         var import = new TabPage("Import");
         _tabs.TabPages.Add(courses);
+        _tabs.TabPages.Add(maps);
         _tabs.TabPages.Add(import);
 
         var coursesPanel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
@@ -261,7 +269,7 @@ public sealed class MainForm : Form
         install.Click += (_, _) => InstallMapFile();
         coursesTop.Controls.Add(install);
         _findCourse = new TextBox { Location = new Point(166, 33), Width = 200 };
-        _findCourse.TextChanged += (_, _) => RefreshCourses();
+        _findCourse.TextChanged += (_, _) => { RefreshCourses(); RefreshMaps(); };
         coursesTop.Controls.Add(_findCourse);
         _showCourses = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140, Location = new Point(374, 33) };
         _showCourses.Items.AddRange(new object[] { "All courses", "Needs setup", "Missing data" });
@@ -272,6 +280,26 @@ public sealed class MainForm : Form
         _courseRows = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Padding = new Padding(8) };
         coursesPanel.Controls.Add(_courseRows, 0, 1);
         courses.Controls.Add(coursesPanel);
+
+        // The map bundles the web editor's Map Explorer shows: what a course plays, and what is installed
+        // but not playable yet. They are not courses, so they are not listed among them.
+        var mapsPanel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+        mapsPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 70));
+        mapsPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var mapsTop = new Panel { Dock = DockStyle.Fill };
+        _mapsSummary = new Label { AutoSize = true, Location = new Point(8, 6) };
+        mapsTop.Controls.Add(_mapsSummary);
+        mapsTop.Controls.Add(new Label
+        {
+            Text = "A bundle with no course yet is installed content: the Import page turns a GlideLine document or a pallet into a course that names it.",
+            AutoSize = true,
+            Location = new Point(8, 32),
+            ForeColor = Color.DarkGreen,
+        });
+        mapsPanel.Controls.Add(mapsTop, 0, 0);
+        _mapRows = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Padding = new Padding(8) };
+        mapsPanel.Controls.Add(_mapRows, 0, 1);
+        maps.Controls.Add(mapsPanel);
 
         var importPanel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
         importPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
@@ -640,7 +668,9 @@ public sealed class MainForm : Form
         _runner.State = _state;
         _units.SelectedItem = _state.Settings.Units;
 
-        _coursesLine.Text = $"{_state.ContentRoot} ({_state.ContentSource})";
+        _courses = _state.ListCourses();
+        _maps = _state.ListMaps();
+        _coursesLine.Text = $"{_state.ContentRoot} ({_state.ContentSource}); {_courses.Count} course(s), {_maps.Count} map bundle(s)";
         _pluginLine.Text = string.IsNullOrEmpty(_state.PluginFolder) ? "no plugin folder found" : $"{_state.PluginFolder} ({_state.PluginSource})";
         _gameLine.Text = _state.GameRunning
             ? $"RUNNING ({_state.GameRoot}) - close it before installing"
@@ -655,6 +685,7 @@ public sealed class MainForm : Form
             ? $"catalog: written by the game \u2014 {_state.CatalogCourseCount} course(s)" : "catalog: not written yet";
         FillBaseCourses();
         RefreshCourses();
+        RefreshMaps();
         RefreshImportControls();
     }
 
@@ -685,10 +716,9 @@ public sealed class MainForm : Form
             return;
         }
         _courseRows.Controls.Clear();
-        var entries = _state.ListCourses();
         var find = _findCourse.Text.Trim();
         var show = _showCourses.SelectedIndex;
-        var shown = entries.Where(entry =>
+        var shown = _courses.Where(entry =>
             (find.Length == 0 || entry.Name.Contains(find, StringComparison.OrdinalIgnoreCase) || entry.Id.Contains(find, StringComparison.OrdinalIgnoreCase))
             && show switch
             {
@@ -696,8 +726,63 @@ public sealed class MainForm : Form
                 2 => entry.HasImportedMap && !entry.HasBundle,
                 _ => true,
             }).ToList();
-        _coursesSummary.Text = $"Installed in {_state.ContentRoot} - {shown.Count} course(s) shown of {entries.Count}";
+        _coursesSummary.Text = $"Installed in {_state.ContentRoot} - {shown.Count} course(s) shown of {_courses.Count}";
         foreach (var entry in shown) _courseRows.Controls.Add(BuildCourseRow(entry));
+    }
+
+    /// <summary>
+    /// The map bundles, filtered by the same box as the courses: what a course plays and what is installed
+    /// with no course yet. A bundle a course names is not repeated as its own row.
+    /// </summary>
+    void RefreshMaps()
+    {
+        if (_mapRows.InvokeRequired)
+        {
+            BeginInvoke(new Action(RefreshMaps));
+            return;
+        }
+        _mapRows.Controls.Clear();
+        var find = _findCourse.Text.Trim();
+        var shown = _maps.Where(map =>
+            find.Length == 0 || map.Name.Contains(find, StringComparison.OrdinalIgnoreCase) || map.Id.Contains(find, StringComparison.OrdinalIgnoreCase)).ToList();
+        _mapsSummary.Text = $"Installed in {_state.MapsFolder} - {shown.Count} map bundle(s) shown of {_maps.Count}";
+        foreach (var map in shown) _mapRows.Controls.Add(BuildMapRow(map));
+    }
+
+    Panel BuildMapRow(MapEntry map)
+    {
+        var row = new Panel { Size = new Size(980, 106), BorderStyle = BorderStyle.FixedSingle, Padding = new Padding(8) };
+        var name = new Label { Text = $"{map.Name} ({map.Id})", AutoSize = true, Font = new Font(Font.FontFamily, 10, FontStyle.Bold), Location = new Point(8, 6) };
+        row.Controls.Add(name);
+        var badge = new Label { Text = map.MapBadge, AutoSize = true, Location = new Point(8, 28) };
+        badge.BackColor = map.Exists ? Color.FromArgb(220, 236, 220) : Color.FromArgb(240, 220, 220);
+        row.Controls.Add(badge);
+        var status = new Label
+        {
+            Text = map.Problem,
+            AutoSize = true,
+            Location = new Point(badge.Location.X + Math.Max(90, badge.Width + 12), 28),
+            ForeColor = map.Problem.StartsWith("plays fine") ? Color.DarkGreen : Color.Firebrick,
+        };
+        row.Controls.Add(status);
+        var detail = new Label { Text = map.SummaryLine(_state.Settings.Units == "feet"), AutoSize = true, Location = new Point(8, 52) };
+        row.Controls.Add(detail);
+        if (map.HasCourse)
+        {
+            row.Controls.Add(new Label { Text = $"played by {map.CourseName} ({map.CourseId})", AutoSize = true, Location = new Point(8, 72) });
+        }
+
+        var buttons = new FlowLayoutPanel { Location = new Point(8, 80), Size = new Size(row.Width - 16, 24), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+        var open = RowButton("Open folder", (_, _) =>
+            _runner.OpenFolder(map.Exists ? Path.GetDirectoryName(map.BundleFile) ?? _state.MapsFolder : _state.MapsFolder));
+        buttons.Controls.Add(open);
+        if (File.Exists(map.PreviewFile))
+        {
+            row.Controls.Add(new Label { Text = "overview: " + LibraryState.RelativeTo(_state.PluginFolder, map.PreviewFile), AutoSize = true, Location = new Point(130, 84) });
+        }
+        row.Controls.Add(buttons);
+        Tip(open, "Open the folder this bundle sits in.");
+        return row;
     }
 
     Panel BuildCourseRow(CourseEntry entry)

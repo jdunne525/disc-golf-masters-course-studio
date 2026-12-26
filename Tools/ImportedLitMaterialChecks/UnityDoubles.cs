@@ -5,6 +5,30 @@ public readonly record struct Color(float r, float g, float b, float a)
     public static Color black => new(0, 0, 0, 1);
 }
 
+// The water shader graph's inputs are reported as Vector4 defaults, so the doubles carry that shape.
+public struct Vector4
+{
+    public float x;
+    public float y;
+    public float z;
+    public float w;
+    public Vector4(float x, float y, float z, float w)
+    {
+        this.x = x;
+        this.y = y;
+        this.z = z;
+        this.w = w;
+    }
+}
+
+public enum ShaderPropertyType
+{
+    Float,
+    Vector,
+    Color,
+    Texture,
+}
+
 // Minimal stateful doubles. In particular shader assignment clears keyword state,
 // and CopyPropertiesFromMaterial deliberately does not copy shader/override tags.
 public class Object
@@ -26,7 +50,18 @@ public class Shader : Object
 {
     public bool isSupported = true;
     internal bool Native;
+    // A shader graph's inputs, in the order Unity reports them: name, kind, default value.
+    private readonly List<(string name, ShaderPropertyType type, Vector4 defaultValue)> properties = new();
     public Shader(string name, bool native = false) { this.name = name; Native = native; }
+    public Shader WithProperty(string name, ShaderPropertyType type = ShaderPropertyType.Float, Vector4 defaultValue = default)
+    {
+        properties.Add((name, type, defaultValue));
+        return this;
+    }
+    public int GetPropertyCount() => properties.Count;
+    public string GetPropertyName(int index) => properties[index].name;
+    public ShaderPropertyType GetPropertyType(int index) => properties[index].type;
+    public Vector4 GetPropertyDefaultVectorValue(int index) => properties[index].defaultValue;
 }
 public class Material : Object
 {
