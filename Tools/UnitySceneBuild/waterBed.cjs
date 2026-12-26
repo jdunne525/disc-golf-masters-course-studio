@@ -53,6 +53,13 @@ const BED_MAX_FT = 9;
 const BED_FLOOR_FT = 3;
 // How far past the drawn outline the water keeps its level before the ground rises out of it (ft).
 const SHORE_FT = 26;
+// The height the game's own water sits at (ft above the scene's y 0), and how far around an outline the
+// ground comes down with its surface. The game's water shader graph paints a sheet near that plane and
+// discards one written high above it: Knoch Knolls' river sits near y 0 and reads as reflective water,
+// while Dellwood's channel written at the survey's height (5.8 m at hole 2) read as nothing over the
+// same mesh its Lit material painted. Read in game on 2026-12-26.
+const WATER_ANCHOR_FT = 1.0;
+const WATER_BLEND_FT = 80;
 
 const pointInPolygon = (p, pts) => {
   let inside = false;
@@ -279,6 +286,7 @@ const withWaterBeds = (heights, grid, extents, polys, at) => {
 
 module.exports = {
   REACH_FT, LIFT_FT, OUTER_BANK_FT, BED_MIN_FT, BED_SHELVE_FT_PER_FT, CHANNEL_SHELVE_FT_PER_FT, BED_MAX_FT, BED_FLOOR_FT, SHORE_FT,
+  WATER_ANCHOR_FT, WATER_BLEND_FT,
   pointInPolygon, distanceToPath, outlineWidthFt, offsetPolygonOutward, bedDepthFt,
   waterPolygons, waterFlows, waterLevel, withWaterBeds,
 };

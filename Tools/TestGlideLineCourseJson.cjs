@@ -13,7 +13,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { waterPolygons, waterLevel, distanceToPath, pointInPolygon, withWaterBeds, outlineWidthFt, offsetPolygonOutward, bedDepthFt, BED_MIN_FT, BED_MAX_FT, BED_FLOOR_FT, BED_SHELVE_FT_PER_FT, CHANNEL_SHELVE_FT_PER_FT, LIFT_FT, SHORE_FT, OUTER_BANK_FT } = require("./UnitySceneBuild/waterBed.cjs");
+const { waterPolygons, waterLevel, distanceToPath, pointInPolygon, withWaterBeds, outlineWidthFt, offsetPolygonOutward, bedDepthFt, BED_MIN_FT, BED_MAX_FT, BED_FLOOR_FT, BED_SHELVE_FT_PER_FT, CHANNEL_SHELVE_FT_PER_FT, LIFT_FT, SHORE_FT, OUTER_BANK_FT, WATER_ANCHOR_FT, WATER_BLEND_FT } = require("./UnitySceneBuild/waterBed.cjs");
 
 const repo = path.resolve(__dirname, "..");
 const FT = 0.3048;
@@ -463,8 +463,10 @@ test("a water area keeps the outline the map drew, narrow or wide", () => {
 // map's shoreline. Read on Dellwood hole 2 on 2026-12-26: the Lit sheet painted, the game water did
 // not, because the heightmap is ~12.5 ft per texel and the channel is ~6 ft wide, so the mesh
 // interpolated back up to the survey at the sheet's edge. gen-unity-data carves the texels within one
-// texel step of an outline down under the water's level, and writes shoreFt 0 so the sheet stops at the
-// shoreline the map drew rather than running over the bank.
+// texel step of an outline down under the water's level. The drape keeps Studio's shore band
+// (`shoreFt: SHORE_FT`): narrowing it to 0 left isolated 1 m quads along the bank - a handful of single
+// water tiles at Knoch Knolls on 2026-12-26 - because a drawn stroke of 6 ft spans less than two cells
+// of the drape grid.
 test("the heightmap keeps the drawn ground under a narrow sheet below the water's level", () => withTempDir((dir) => {
     const doc = readFixture();
     const grid = doc.gridSize;
@@ -484,7 +486,10 @@ test("the heightmap keeps the drawn ground under a narrow sheet below the water'
     const ground = JSON.parse(fs.readFileSync(path.join(dir, "ground.json"), "utf8"));
     const [area] = ground.areas.filter((a) => (a.kind || "").toLowerCase() === "water");
     assert.ok(area, "the water area reaches the scene data");
-    assert.strictEqual(area.shoreFt, 0, "the sheet stops at the drawn outline; no water over the bank");
+    assert.strictEqual(area.shoreFt, SHORE_FT, `the drape keeps Studio's ${SHORE_FT} ft shore band, which is what makes the sheet continuous rather than scattered quads`);
+    // The shore band is where the sheet reaches past the outline, so the wet mask has to be wider than
+    // the drawn ribbon: the carve must at least cover the outline plus its shore band for a sheet to lie
+    // over that area at all.
 
     const terrain = JSON.parse(fs.readFileSync(path.join(dir, "terrain.json"), "utf8"));
     const spanFt = { x: terrain.widthMeters / FT, y: terrain.lengthMeters / FT };
@@ -502,8 +507,21 @@ test("the heightmap keeps the drawn ground under a narrow sheet below the water'
     }
     const carvedFt = under * stepFt * stepFt;
     assert.ok(carvedFt >= ribbonAreaFt * 0.9, `the carve covers the ribbon on the heightmap, got ${carvedFt.toFixed(0)} ft^2 against ${ribbonAreaFt} ft^2`);
-    // The survey's own carve happens at grid nodes, so the lowered texels reach about a grid cell
-    // either side of the outline as well as the heightmap's own pad; land further off stays surveyed.
-    const ringFt = 2 * (10 + (700 - 60)) * grid;
-    assert.ok(carvedFt <= ribbonAreaFt + ringFt * 1.5, `the carve stays around the outline, got ${carvedFt.toFixed(0)} ft^2 (ribbon ${ribbonAreaFt} ft^2 + ring ${ringFt.toFixed(0)} ft^2)`);
+    // The lowered ground stays in the surface's neighbourhood: the outline, its shore band, and the
+    // blend the datum runs out over, plus a grid cell for bilinear sampling. Land further off is left
+    // surveyed, so banks rise out of the water as they do in Studio.
+    const envelopeFt = SHORE_FT + WATER_BLEND_FT + grid;
+    const inEnvelope = (ftX, ftY) => ftX >= 200 - envelopeFt && ftX <= 210 + envelopeFt && ftY >= 60 - envelopeFt && ftY <= 700 + envelopeFt;
+    let outside = 0;
+    for (let j = 0; j < terrain.sizeZ; j++) {
+        for (let i = 0; i < terrain.sizeX; i++) {
+            const hFt = terrain.minHeightMeters + terrain.heights[j * terrain.sizeX + i] * (terrain.maxHeightMeters - terrain.minHeightMeters);
+            if (hFt / FT >= surveyFt - 0.05) continue;
+            const ftX = (i / (terrain.sizeX - 1)) * spanFt.x;
+            const ftY = (j / (terrain.sizeZ - 1)) * spanFt.y;
+            // The scene is the canvas mirrored about X, so a texel's canvas position is mirrored back.
+            if (!inEnvelope(spanFt.x - ftX, ftY)) outside++;
+        }
+    }
+    assert.strictEqual(outside, 0, `the lowered ground stays within ${envelopeFt} ft of the outline; ${outside} texels were lowered further off`);
 }));
