@@ -75,21 +75,16 @@ const distanceToPath = (p, pts) => {
 };
 
 // Studio draws a stream as a map LINE whose width is the width of the drawn stroke (6 ft by default),
-// not the width of the water body it stands for. Draping a ribbon of that width gives a strip a
-// player reads as no water at all, so a stream ribbon is floored at a channel width. A document that
-// names a wider line keeps its own width.
-//
-// 14 ft was not enough: Knoch Knolls' creek read as "a relatively thin strip of puddles instead of an
-// actual river". The floor is also what sets the bed's depth - a flowing bed shelves 1 ft under the
-// level per foot from the bank - so a 24 ft channel bottoms at the 9 ft bed cap, which the game's
-// depth-based water reads as water rather than as ground under a translucent sheet.
-const STREAM_MIN_WIDTH_FT = 24;
+// The water keeps the outline the map drew. Widening a thin drawn stream to a nominal channel width
+// was tried on 2026-12-25 (a 24 ft floor), and it is the wrong rule: the drawn shoreline is where the
+// course's water ends, so a widened sheet lays water over ground the map shows as bank, and a player
+// standing at the map's river edge sees water where the map says land. Depth comes from the bed floor
+// (BED_FLOOR_FT) instead: a narrow channel is carved deep enough that the game's depth-based water
+// still reads it as water, without the sheet ever leaving the drawn outline.
 
 // An OSM river or lake import can come in as an AREA that is only a few feet across - a buffered
-// centreline, not the water body. The same floor applies to it: a narrow outline is widened to the
-// channel width, so the bed shelves from banks a player could stand on rather than from the drawn
-// stroke, and the middle gets depth. Widening only asks for water where the ground lies below the
-// level, so it cannot float water over a bank or dry ground.
+// centreline, not the water body. It is kept as drawn, and the bed floor gives it depth; the level is
+// read past the outline (OUTER_BANK_FT), so the sheet sits at the bank's lip either way.
 const outlineWidthFt = (pts) => {
   let area = 0, round = 0;
   for (let i = 0; i < pts.length; i++) {
@@ -136,30 +131,16 @@ const offsetPolygonOutward = (pts, ft) => {
 // A document's water, as canvas-foot polygons: every water area, and every stream/river/water line
 // expanded into a ribbon. Studio drapes water areas only; a map whose river is drawn as a line
 // (Knoch Knolls) would otherwise get no water once the path bake stops drawing streams as paths.
-const waterPolygons = (doc, minWidthFt = STREAM_MIN_WIDTH_FT) => {
+const waterPolygons = (doc) => {
   const polys = [];
   for (const item of doc.items || []) {
     const kind = (item.kind || "").toLowerCase();
     if (item.type === "area" && kind === "water" && Array.isArray(item.points) && item.points.length >= 3) {
-      // Offsetting outward also lengthens the outline, so the width measure moves less than the push
-      // suggests; take the push again until the outline reaches the floor. The push shrinks as the
-      // width nears the floor, and an outline that converges on it by rounding - Dellwood's ponds on
-      // 2026-12-25 came to 23.999999999999986 ft - then pushes a sliver that moves nothing, so the
-      // loop never ended and the data stage hung. Stop once a push is under a hundredth of a foot,
-      // and cap the pushes as well as the widened distance.
-      let points = item.points;
-      let width = outlineWidthFt(points);
-      let widenedFt = 0;
-      for (let pushes = 0; width > 0 && width < minWidthFt && widenedFt < minWidthFt / 2 && pushes < 24; pushes++) {
-        const push = (minWidthFt - width) / 2;
-        if (push < 0.01) break;
-        points = offsetPolygonOutward(points, push);
-        widenedFt += push;
-        width = outlineWidthFt(points);
-      }
-      polys.push({ source: "area", points, widenedFt });
+      // The area's own outline, exactly as drawn: the sheet's edge is the map's shoreline.
+      polys.push({ source: "area", points: item.points });
     } else if (item.type === "line" && ["stream", "river", "water"].includes(kind) && Array.isArray(item.points) && item.points.length >= 2) {
-      const half = Math.max(item.width ?? 6, minWidthFt) / 2;
+      // A drawn stream becomes a ribbon of the width the map drew for it (item.width, default 6 ft).
+      const half = (item.width ?? 6) / 2;
       const left = [], right = [];
       for (let i = 0; i < item.points.length; i++) {
         const p = item.points[i];
@@ -297,7 +278,7 @@ const withWaterBeds = (heights, grid, extents, polys, at) => {
 };
 
 module.exports = {
-  REACH_FT, LIFT_FT, OUTER_BANK_FT, BED_MIN_FT, BED_SHELVE_FT_PER_FT, CHANNEL_SHELVE_FT_PER_FT, BED_MAX_FT, BED_FLOOR_FT, SHORE_FT, STREAM_MIN_WIDTH_FT,
+  REACH_FT, LIFT_FT, OUTER_BANK_FT, BED_MIN_FT, BED_SHELVE_FT_PER_FT, CHANNEL_SHELVE_FT_PER_FT, BED_MAX_FT, BED_FLOOR_FT, SHORE_FT,
   pointInPolygon, distanceToPath, outlineWidthFt, offsetPolygonOutward, bedDepthFt,
   waterPolygons, waterFlows, waterLevel, withWaterBeds,
 };

@@ -274,24 +274,18 @@ Dellwood's stream came out a few feet under the ground beside it at hole 2 and u
 own survey further along, so the sheet lay buried and the bed was carved into a trench; a bank is
 land, so it is read past the edge. The shore band still decides where the water stops.
 
-A river drawn as a map LINE is expanded into a ribbon before any of that, because the line's width
-is the width of the drawn stroke (6 ft), not the width of the water it stands for: the ribbon is
-floored at 24 ft (`STREAM_MIN_WIDTH_FT`), and a wider line keeps its own width. The width is also
-what sets the channel's depth - a flowing bed shelves 1 ft under the level per foot from the bank -
-so a 24 ft ribbon bottoms at the 9 ft bed cap. A 14 ft floor left Knoch Knolls' creek reading as "a
-relatively thin strip of puddles instead of an actual river": the game's water shader colours by
-depth, and over a shallow bottom it stays translucent enough to show the ground under it.
+A river drawn as a map LINE is expanded into a ribbon before any of that, at the width the map drew
+for it (`item.width`, default 6 ft). The drawn stroke is the shoreline: the sheet and the bed both
+follow it, so the water ends where the map says it ends.
 
-The same floor applies to a water AREA that came in only a few feet across - an OSM river is a
-buffered centreline, not the water body. Dellwood's three outlines averaged 5-6 ft from their own
-edge, so every cell was shoreline and the bed never got deeper than about 2 ft; the outline is
-pushed outward (`offsetPolygonOutward`) until it is 24 ft across, which took Dellwood's middle from
-about 2.1 ft deep to about 3.6 ft and its wet cells from 8370/2690/12494 to 15471/6099/23422.
-Widening asks for water only where the ground lies below the level, so it cannot float water over a
-bank, and a map whose outline is already channel-wide is left exactly as drawn. A long outline can
-converge on the floor by rounding rather than reaching it - Dellwood's ponds on 2026-12-25 came to
-23.999999999999986 ft - where the next push moves nothing; the widening stops at a push below a
-hundredth of a foot (and after 24 pushes), which is what kept the data stage from hanging there.
+A nominal channel width was tried on 2026-12-25 - a 24 ft floor, outward push for narrow areas and
+`max(item.width, 24)` for lines - and it is the wrong rule. Dellwood hole 2 read as no water at all
+while the sheet sat 24 ft wide past the drawn stream, and a player standing at the map's river edge
+was being shown water over ground the map draws as bank. Depth does not need the width: the bed is
+floored inside the outline (`BED_FLOOR_FT`), so a narrow drawn channel is carved deep enough for the
+game's depth-based water to read it as water (Dellwood's three outlines rebuilt on 2026-12-25 carry
+mean depths inside the outline of 5.2-5.9 ft at 5-6 ft across). Widening is gone; a water area keeps
+the document's own points, and the bed depth comes from the floor.
 
 Inside an outline the bed is also floored at 3 ft (`BED_FLOOR_FT`). The shelf measures distance from
 the drawn edge, but the ground the game walks on is a heightmap whose nodes sit about 13 ft apart, so

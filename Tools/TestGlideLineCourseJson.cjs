@@ -13,7 +13,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { waterPolygons, waterLevel, distanceToPath, pointInPolygon, withWaterBeds, outlineWidthFt, offsetPolygonOutward, bedDepthFt, BED_MIN_FT, BED_MAX_FT, BED_FLOOR_FT, BED_SHELVE_FT_PER_FT, CHANNEL_SHELVE_FT_PER_FT, LIFT_FT, SHORE_FT, STREAM_MIN_WIDTH_FT } = require("./UnitySceneBuild/waterBed.cjs");
+const { waterPolygons, waterLevel, distanceToPath, pointInPolygon, withWaterBeds, outlineWidthFt, offsetPolygonOutward, bedDepthFt, BED_MIN_FT, BED_MAX_FT, BED_FLOOR_FT, BED_SHELVE_FT_PER_FT, CHANNEL_SHELVE_FT_PER_FT, LIFT_FT, SHORE_FT, OUTER_BANK_FT } = require("./UnitySceneBuild/waterBed.cjs");
 
 const repo = path.resolve(__dirname, "..");
 const FT = 0.3048;
@@ -363,10 +363,13 @@ test("gen-course-json refuses documents without a base course or with a foreign 
     assert.match(refused.stderr, /Document probe failed/);
 }));
 
-// A stream drawn as a LINE is the stroke the map author drew, not the river. The ribbon floor is what
-// makes the draped surface a channel the game's depth-based water reads as water; a floor too narrow
-// leaves the middle shallow enough that the surface stays translucent over the ground under it.
-test("a stream line is draped as a channel, not the width of its drawn stroke", () => {
+// A stream drawn as a LINE is draped at the width the map drew for it. The drawn stroke is the
+// shoreline: widening it to a nominal channel lays water over ground the map shows as bank, and a
+// player standing at the map's river edge then sees water where the map says land (read on Dellwood
+// hole 2 on 2026-12-25, where a 24 ft floor had pushed the sheet past the drawn stream). Depth comes
+// from the bed floor instead, so a narrow channel is still deep enough for the game's depth-based
+// water to read it as water.
+test("a stream line is draped at its drawn width, and its bed is floored", () => {
     const grid = 11;
     const doc = {
         version: 1,
@@ -387,15 +390,15 @@ test("a stream line is draped as a channel, not the width of its drawn stroke", 
     assert.strictEqual(polys.length, 1, "the stream line becomes one outline");
     const edge = [...polys[0].points, polys[0].points[0]];
 
-    // Midway along the straight run the banks sit half the floor width either side of the line. The
-    // bend's bisector pulls the edge a foot off where the run turns, so this is a floor test, not an
-    // exact-width test.
+    // Midway along the straight run the ribbon's edge sits half the drawn stroke either side of the
+    // centreline, which is where the map's water ends.
     const midRun = { x: 44, y: 132 };
     assert.ok(pointInPolygon(midRun, polys[0].points), "the centreline lies inside the ribbon");
     const halfWidth = distanceToPath(midRun, edge);
-    assert.ok(halfWidth >= STREAM_MIN_WIDTH_FT / 2 - 1, `ribbon half-width ${halfWidth} ft, floor ${STREAM_MIN_WIDTH_FT} ft`);
+    assert.ok(Math.abs(halfWidth - 3) < 0.2, `ribbon half-width ${halfWidth} ft, drawn stroke 6 ft (the bend pulls the edge a little in)`);
 
-    // The bed shelves from those banks, so the middle of the channel is deep by the floor width.
+    // The level is read past the outline, because the survey flattens the water it cannot see under;
+    // the bed then shelves from those banks and is floored inside the outline.
     const beds = withWaterBeds(doc.terrainHeights, grid, { minX: 0, maxX: 330, minY: 0, maxY: 330 }, polys, at);
     const level = waterLevel(polys[0].points, at);
     assert.ok(level.flows, "a stream line is a flowing outline, so its bed shelves at the channel rate");
@@ -403,18 +406,14 @@ test("a stream line is draped as a channel, not the width of its drawn stroke", 
     assert.ok(Math.abs(level.level(44, 121) - 10 - LIFT_FT) < 0.01, `level ${level.level(44, 121).toFixed(2)} ft over the surveyed bank, lift ${LIFT_FT} ft`);
     const bedHere = beds.heights["44,121"];
     const depth = level.level(44, 121) - bedHere;
-    const expected = bedDepthFt(halfWidth, true, level.flows);
-    assert.ok(depth >= expected - 0.01, `channel middle ${depth.toFixed(2)} ft deep under its level, expected ${expected.toFixed(2)} ft`);
-    assert.ok(depth >= BED_FLOOR_FT, `a channel a player reads as water is at least ${BED_FLOOR_FT} ft deep in the middle, got ${depth.toFixed(2)} ft`);
-    // At the channel rate the middle of a floor-width stream is at the bed cap: the game colours water
-    // by depth, and a bottom shallower than this reads as wet ground under a translucent sheet.
-    assert.ok(depth >= BED_MAX_FT - 0.01, `channel middle ${depth.toFixed(2)} ft, cap ${BED_MAX_FT} ft at ${CHANNEL_SHELVE_FT_PER_FT} ft per foot from the bank`);
+    assert.ok(depth >= BED_FLOOR_FT, `a drawn-width channel is still at least ${BED_FLOOR_FT} ft deep in the middle, got ${depth.toFixed(2)} ft`);
     assert.ok(beds.heights["44,121"] < 10, "the surveyed ground in the channel is carved, not left level");
 });
 
-// An OSM river arrives as an AREA whose polygon is a buffered centreline, only a few feet across.
-// Every cell of it is shoreline, so the bed shelves from the drawn stroke and the water stays shallow.
-test("a narrow water area is widened to a channel, and a wide one is left as drawn", () => {
+// A water area keeps the outline the document drew, narrow or wide: the sheet's edge is the map's
+// shoreline. A narrow OSM river area is a buffered centreline a few feet across, and it gets its
+// depth from the bed floor rather than from a push outward.
+test("a water area keeps the outline the map drew, narrow or wide", () => {
     const grid = 11;
     const heights = {};
     for (let x = 0; x <= 330; x += grid) for (let y = 0; y <= 330; y += grid) heights[`${x},${y}`] = 10;
@@ -429,17 +428,17 @@ test("a narrow water area is widened to a channel, and a wide one is left as dra
         }],
     };
     const [thinPoly] = waterPolygons(thin);
-    assert.ok(outlineWidthFt(thin.items[0].points) < STREAM_MIN_WIDTH_FT, "the drawn outline is narrower than a channel");
-    assert.ok(thinPoly.widenedFt > 0, "the narrow outline is pushed outward");
-    assert.ok(outlineWidthFt(thinPoly.points) >= STREAM_MIN_WIDTH_FT - 1, `widened outline ${outlineWidthFt(thinPoly.points).toFixed(1)} ft, floor ${STREAM_MIN_WIDTH_FT} ft`);
+    assert.deepStrictEqual(thinPoly.points, thin.items[0].points, "the narrow area's outline is the document's own");
+    assert.strictEqual(thinPoly.points.length, thin.items[0].points.length, "no vertices are added");
+    assert.ok(outlineWidthFt(thinPoly.points) < 12, `the outline stays the drawn ribbon (effective width ${outlineWidthFt(thinPoly.points).toFixed(2)} ft, against the 24 ft floor the old widening pushed it to)`);
 
+    // Depth still comes from the bed floor, so the game reads water rather than wet ground.
     const beds = withWaterBeds(heights, grid, { minX: 0, maxX: 330, minY: 0, maxY: 330 }, [thinPoly], at);
     const level = waterLevel(thinPoly.points, at);
     const depth = level.level(49, 132) - beds.heights["44,121"];
-    assert.ok(depth >= BED_FLOOR_FT, `a widened river is at least ${BED_FLOOR_FT} ft deep in the middle, got ${depth.toFixed(2)} ft`);
-    assert.ok(depth >= bedDepthFt(distanceToPath({ x: 44, y: 121 }, [...thinPoly.points, thinPoly.points[0]]), true, level.flows) - 0.01, `widened river middle ${depth.toFixed(2)} ft under its level`);
+    assert.ok(depth >= BED_FLOOR_FT, `a narrow drawn river is at least ${BED_FLOOR_FT} ft deep in the middle, got ${depth.toFixed(2)} ft`);
 
-    // A lake already wider than the floor keeps its own outline, so its drawn shoreline stays put.
+    // A lake keeps its own outline too, so its drawn shoreline stays put.
     const wide = {
         version: 1, name: "Wide lake", gridSize: grid, terrainHeights: heights,
         items: [{
@@ -448,55 +447,13 @@ test("a narrow water area is widened to a channel, and a wide one is left as dra
         }],
     };
     const [widePoly] = waterPolygons(wide);
-    assert.strictEqual(widePoly.widenedFt, 0, "an outline already channel-wide is not widened");
-    assert.deepStrictEqual(widePoly.points, wide.items[0].points, "its points are the document's");
+    assert.deepStrictEqual(widePoly.points, wide.items[0].points, "a wide area's points are the document's");
 
-    // The outward push moves every vertex away from the outline and never into it.
+    // The outward push still exists for what reads it: the banks that set the level are sampled past
+    // the outline, and it moves every vertex away from the outline and never into it.
     const square = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }];
-    const pushed = offsetPolygonOutward(square, 5);
+    const pushed = offsetPolygonOutward(square, OUTER_BANK_FT);
     const squareEdge = [...square, square[0]];
     assert.ok(pushed.every((p) => !pointInPolygon(p, square)), "no vertex lands inside the outline it came from");
-    assert.ok(pushed.every((p) => distanceToPath(p, squareEdge) >= 4.9), `each vertex sits about 5 ft outside (min ${Math.min(...pushed.map((p) => distanceToPath(p, squareEdge))).toFixed(2)} ft)`);
+    assert.ok(pushed.every((p) => distanceToPath(p, squareEdge) >= OUTER_BANK_FT - 0.1), `each vertex sits about ${OUTER_BANK_FT} ft outside (min ${Math.min(...pushed.map((p) => distanceToPath(p, squareEdge))).toFixed(2)} ft)`);
 });
-
-// A push is half the shortfall to the width floor. Dellwood's ponds on 2026-12-25 came to
-// 23.999999999999986 ft without ever reaching 24, so every push after that was a rounding sliver that
-// moved nothing and the widening loop never ended - the data stage hung. A push below a hundredth of a
-// foot is not worth taking, so widening stops there. The probe runs in a timed child so a loop that
-// fails to stop is a failure rather than a blocked run.
-test("widening stops when a push no longer moves the water outline", () => withTempDir((dir) => {
-    // A round pond drawn just under the floor: the first push would be a thousandth of a foot.
-    const n = 130;
-    const points = [];
-    for (let i = 0; i < n; i++) {
-        const a = (i / n) * Math.PI * 2;
-        points.push({ x: 24.0007 * Math.cos(a), y: 24.0007 * Math.sin(a) });
-    }
-    const drawn = outlineWidthFt(points);
-    assert.ok(drawn < STREAM_MIN_WIDTH_FT, `the drawn outline is narrower than a channel (${drawn.toFixed(6)} ft)`);
-    assert.ok(STREAM_MIN_WIDTH_FT - drawn < 0.01, `the outline sits within a hundredth of a foot of the floor (${drawn.toFixed(6)} ft)`);
-
-    const doc = { version: 1, name: "Pond at the width floor", gridSize: 11, terrainHeights: {}, items: [{ type: "area", kind: "water", points }] };
-    const file = writeDoc(dir, doc, "floor-water.json");
-    const probe = path.join(dir, "probe.cjs");
-    fs.writeFileSync(probe, [
-        `const { waterPolygons, outlineWidthFt } = require(${JSON.stringify(path.join(repo, "Tools", "UnitySceneBuild", "waterBed.cjs"))});`,
-        `const doc = JSON.parse(require("node:fs").readFileSync(${JSON.stringify(file)}, "utf8"));`,
-        "const [poly] = waterPolygons(doc);",
-        "console.log(JSON.stringify({ width: outlineWidthFt(poly.points), widenedFt: poly.widenedFt, points: poly.points.length }));",
-    ].join("\n"));
-
-    const ran = spawnSync(process.execPath, [probe], { encoding: "utf8", timeout: 10000 });
-    assert.strictEqual(ran.signal, null, `the widening probe was killed (${ran.signal}); the widening loop did not stop`);
-    assert.strictEqual(ran.status, 0, `the widening probe failed: ${ran.stderr}`);
-    const result = JSON.parse(ran.stdout);
-    assert.strictEqual(result.widenedFt, 0, `an outline already within a hundredth of a foot of the floor is not pushed (${result.widenedFt} ft widened)`);
-    assert.ok(result.width >= STREAM_MIN_WIDTH_FT - 0.01, `the outline stays floor-wide (${result.width.toFixed(6)} ft)`);
-    assert.strictEqual(result.points, points.length, "widening moves the outline's own vertices, it does not add points");
-
-    // An outline well under the floor is still widened to it, so the guard is only for the sliver.
-    const thin = { version: 1, name: "Thin river", gridSize: 11, terrainHeights: {}, items: [{ type: "area", kind: "water", points: [{ x: 44, y: 44 }, { x: 44, y: 264 }, { x: 54, y: 264 }, { x: 54, y: 44 }] }] };
-    const [thinPoly] = waterPolygons(thin);
-    assert.ok(thinPoly.widenedFt > 0, "an outline well under the floor is still pushed outward");
-    assert.ok(outlineWidthFt(thinPoly.points) >= STREAM_MIN_WIDTH_FT - 1, `widened outline ${outlineWidthFt(thinPoly.points).toFixed(1)} ft, floor ${STREAM_MIN_WIDTH_FT} ft`);
-}));

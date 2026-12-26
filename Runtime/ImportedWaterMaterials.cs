@@ -130,10 +130,19 @@ internal static class ImportedWaterMaterials
             target = gameWater.shader;
             source = $"'{gameWater.name}'[{target.name}]";
         }
-        else if (fallbackWaterShader != null && fallbackWaterShader.isSupported)
+        else
         {
-            target = fallbackWaterShader;
-            source = $"<shader fallback [{target.name}]>";
+            // The game's water graph is only the game's water when its own inputs come with it.
+            // Read on Dellwood on 2026-12-25, Shader Graphs/WaterShader on its defaults - hashed
+            // graph inputs, its textures unbound - drew nothing at all over a carved bed, while the
+            // builder's own sheet material drew the same geometry as water. Without a live course
+            // material to copy, keep the sheet's material and say so; hazards and OB are unchanged.
+            diagnostic = $"No live game water material was found; kept the imported water material '{material.name}' (queue={material.renderQueue}, shader '{material.shader?.name}'), which draws. A shader-only swap onto the game water graph leaves a sheet nobody sees.";
+            if (fallbackWaterShader != null && fallbackWaterShader.isSupported)
+            {
+                diagnostic += $" The game water graph '{fallbackWaterShader.name}' reads: {DescribeShaderProperties(fallbackWaterShader)}.";
+            }
+            return false;
         }
         if (target == null)
         {
@@ -183,6 +192,44 @@ internal static class ImportedWaterMaterials
             }
             diagnostic = $"Could not migrate imported water material '{material.name}': {ex.Message}.{rollback}";
             return false;
+        }
+    }
+
+    /// <summary>
+    /// The property table of a shader, for the log: which inputs a shader graph
+    /// reads. Used when water falls onto the game shader without a live course
+    /// material to copy, because the graph's defaults are then the whole state.
+    /// </summary>
+    internal static string DescribeShaderProperties(Shader shader)
+    {
+        if (shader == null)
+            return "<none>";
+        try
+        {
+            var count = shader.GetPropertyCount();
+            var parts = new List<string>();
+            for (var i = 0; i < count && parts.Count < 48; i++)
+            {
+                var name = shader.GetPropertyName(i);
+                var type = shader.GetPropertyType(i);
+                var part = $"{name}[{type}]";
+                try
+                {
+                    var v = shader.GetPropertyDefaultVectorValue(i);
+                    if (v != null)
+                        part += $" ({v.x:F2},{v.y:F2},{v.z:F2},{v.w:F2})";
+                }
+                catch
+                {
+                    // Some property kinds have no default vector; the name is enough.
+                }
+                parts.Add(part);
+            }
+            return parts.Count == 0 ? "<no properties>" : string.Join(", ", parts);
+        }
+        catch (Exception ex)
+        {
+            return $"<property census failed: {ex.Message}>";
         }
     }
 
