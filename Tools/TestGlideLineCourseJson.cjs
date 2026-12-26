@@ -457,3 +457,53 @@ test("a water area keeps the outline the map drew, narrow or wide", () => {
     assert.ok(pushed.every((p) => !pointInPolygon(p, square)), "no vertex lands inside the outline it came from");
     assert.ok(pushed.every((p) => distanceToPath(p, squareEdge) >= OUTER_BANK_FT - 0.1), `each vertex sits about ${OUTER_BANK_FT} ft outside (min ${Math.min(...pushed.map((p) => distanceToPath(p, squareEdge))).toFixed(2)} ft)`);
 });
+
+// The heightmap is what the game draws, and the game's water is depth-based: a sheet the opaque ground
+// mesh still stands over is discarded, so nothing draws even when the sheet is placed exactly on the
+// map's shoreline. Read on Dellwood hole 2 on 2026-12-26: the Lit sheet painted, the game water did
+// not, because the heightmap is ~12.5 ft per texel and the channel is ~6 ft wide, so the mesh
+// interpolated back up to the survey at the sheet's edge. gen-unity-data carves the texels within one
+// texel step of an outline down under the water's level, and writes shoreFt 0 so the sheet stops at the
+// shoreline the map drew rather than running over the bank.
+test("the heightmap keeps the drawn ground under a narrow sheet below the water's level", () => withTempDir((dir) => {
+    const doc = readFixture();
+    const grid = doc.gridSize;
+    doc.terrainHeights = {};
+    // Land standing above the water: the survey cannot see under the water, so a narrow channel left
+    // alone reads as ground over the sheet. The banks set the level at 30 + LIFT_FT; inside the outline
+    // the bed shelves to the floor, and the texels within one texel step of it are kept BED_MIN_FT under
+    // the level so the mesh the game draws stays under the sheet.
+    for (let x = 0; x <= doc.canvas.width; x += grid) for (let y = 0; y <= doc.canvas.height; y += grid) doc.terrainHeights[`${x},${y}`] = 30;
+    doc.items = [{
+        type: "area", kind: "water",
+        points: [{ x: 200, y: 60 }, { x: 200, y: 700 }, { x: 210, y: 700 }, { x: 210, y: 60 }],
+    }];
+    const file = writeDoc(dir, doc, "thin-river.dgcourse.json");
+    assert.strictEqual(run("UnitySceneBuild/gen-unity-data.cjs", [file, dir]).status, 0);
+
+    const ground = JSON.parse(fs.readFileSync(path.join(dir, "ground.json"), "utf8"));
+    const [area] = ground.areas.filter((a) => (a.kind || "").toLowerCase() === "water");
+    assert.ok(area, "the water area reaches the scene data");
+    assert.strictEqual(area.shoreFt, 0, "the sheet stops at the drawn outline; no water over the bank");
+
+    const terrain = JSON.parse(fs.readFileSync(path.join(dir, "terrain.json"), "utf8"));
+    const spanFt = { x: terrain.widthMeters / FT, y: terrain.lengthMeters / FT };
+    const stepFt = Math.max(spanFt.x / (terrain.sizeX - 1), spanFt.y / (terrain.sizeZ - 1));
+    const surveyFt = 30;
+    const ribbonAreaFt = 10 * (700 - 60);
+    let under = 0;
+    for (let j = 0; j < terrain.sizeZ; j++) {
+        for (let i = 0; i < terrain.sizeX; i++) {
+            const hFt = terrain.minHeightMeters + terrain.heights[j * terrain.sizeX + i] * (terrain.maxHeightMeters - terrain.minHeightMeters);
+            // Only carved texels are lower than the surveyed land; land the survey already put under
+            // the level is not evidence of the carve.
+            if (hFt / FT < surveyFt - 0.05) under++;
+        }
+    }
+    const carvedFt = under * stepFt * stepFt;
+    assert.ok(carvedFt >= ribbonAreaFt * 0.9, `the carve covers the ribbon on the heightmap, got ${carvedFt.toFixed(0)} ft^2 against ${ribbonAreaFt} ft^2`);
+    // The survey's own carve happens at grid nodes, so the lowered texels reach about a grid cell
+    // either side of the outline as well as the heightmap's own pad; land further off stays surveyed.
+    const ringFt = 2 * (10 + (700 - 60)) * grid;
+    assert.ok(carvedFt <= ribbonAreaFt + ringFt * 1.5, `the carve stays around the outline, got ${carvedFt.toFixed(0)} ft^2 (ribbon ${ribbonAreaFt} ft^2 + ring ${ringFt.toFixed(0)} ft^2)`);
+}));

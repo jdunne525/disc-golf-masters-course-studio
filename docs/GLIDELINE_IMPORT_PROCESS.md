@@ -272,7 +272,12 @@ under water, so it flattens a water body: sampling the outline itself read the c
 bottom and called it a bank, and every spot within reach of the lowest such point inherited it.
 Dellwood's stream came out a few feet under the ground beside it at hole 2 and up to 17 ft under its
 own survey further along, so the sheet lay buried and the bed was carved into a trench; a bank is
-land, so it is read past the edge. The shore band still decides where the water stops.
+land, so it is read past the edge.
+
+The sheet stops at the outline the map drew: the areas written into `ground.json` carry `shoreFt: 0`,
+so no water is laid past the shoreline even where the carved ground lies under the level. It used to
+run up to `SHORE_FT` (26 ft) past the outline wherever the ground was below the level, which put water
+over land the map paints as bank.
 
 A river drawn as a map LINE is expanded into a ribbon before any of that, at the width the map drew
 for it (`item.width`, default 6 ft). The drawn stroke is the shoreline: the sheet and the bed both
@@ -292,13 +297,22 @@ the drawn edge, but the ground the game walks on is a heightmap whose nodes sit 
 a narrow river's bed was a chain of carved nodes with surveyed ground interpolated between them: much
 of the ribbon stayed within a foot of the water's level. Dellwood's surfaces read 2.1-2.4 ft deep in
 the middle and stayed translucent enough to show the ground under them; the floor took them to
-2.5-2.8 ft. The shore band outside the outline keeps Studio's shelf, so banks still rise out of the
-water.
+2.5-2.8 ft.
 
 The bed is written at the heightmap's own resolution, not the survey grid's: `gen-unity-data.cjs`
 lowers every terrain texel inside an outline to its shelf, so a channel is carved continuously instead
 of at a few 13 ft nodes with the survey interpolated back over them. That is what makes the draped
 sheet cover the outline rather than only the sliver where the survey happened to dip below the level.
+
+The texels within one texel step *past* an outline are lowered to `BED_MIN_FT` under the water's level
+as well. Read on Dellwood hole 2 on 2026-12-26: the sheet sat exactly where the map draws the channel
+and drew fine with the builder's own Lit material, but the game's water painted nothing over the same
+mesh. The game's water graph is depth-based - a sheet with opaque ground in front of it is discarded -
+and the heightmap is about 12.5 ft per texel against a 6 ft channel, so the mesh interpolated back up
+to the survey at the sheet's edge and hid it. A probe at `(634, 212)` read ground `y=6.5` under a sheet
+at `y=5.9` before the pad and `y=4.2` after, with the sheet above it. The pad is one texel step, so
+the lowered ground stops just outside the shoreline and the banks beyond it rise out of the water as
+they do in Studio.
 
 The Unity builder reads `Assets/Data/*.json` straight from disk, not as imported `TextAsset`s. A
 batch build can be handed Unity's cached import of a data file it has not re-imported, and the build
@@ -320,7 +334,7 @@ made the carved trough read as a dry ditch - the "no water at all" report on Del
 
 `water-manifest.json` carries each surface's outline (`{"surfaces":[{"name":"Water Surface 1",
 "outline":[[x,z],...]}]}`, scene metres) plus the depth the bed actually gave: `depthFt` over the
-wet cells (the outline and the 26 ft shore band), `outlineDepthFt` and `outlineDepthMeanFt` inside
+wet cells (the drawn outline, since `shoreFt` is 0), `outlineDepthFt` and `outlineDepthMeanFt` inside
 the drawn outline only, which is where the bed was carved. The loader's water OB registration
 follows those outlines instead of bounding boxes; a map without it falls back to bounding-box OB.
 `Tools/VerifyGlideLineHoles.cjs` fails a surface whose bed never reaches 0.5 ft, or averages under

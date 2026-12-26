@@ -22,7 +22,7 @@ const path = require('path');
 const DOC = process.argv[2] || 'G:/work/git/DiscGolfMasters_CourseStudio/maps/thunder-hollow.dgcourse (1).json';
 const OUT = process.argv[3] || 'G:/work/git/DiscGolfMasters_CourseStudio/_sandbox/thunder-unity/Assets/Data';
 const FT = 0.3048;
-const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, REACH_FT, LIFT_FT, SHORE_FT } = require('./waterBed.cjs');
+const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, REACH_FT, LIFT_FT, SHORE_FT, BED_MIN_FT } = require('./waterBed.cjs');
 
 const doc = JSON.parse(fs.readFileSync(DOC, 'utf8'));
 const grid = doc.gridSize; // 13 ft
@@ -91,16 +91,32 @@ let hMin = Infinity, hMax = -Infinity;
 // the survey's 13 ft nodes: carving a handful of nodes leaves most of a narrow channel interpolated
 // back up to the survey, and the draped sheet then sits over ground that is not below the water's
 // level - the thin-strip report. Every texel inside an outline gets its shelf, floored.
+//
+// The texels just outside an outline are carved to lie a little under the water's level too. Dellwood
+// read on 2026-12-26: the sheet was placed exactly where the map draws it, its Lit material drew fine,
+// and the game's water graph drew nothing over the same mesh - the graph is depth-based, so a sheet the
+// opaque ground mesh still stands over is discarded. The heightmap is ~3.8 ft per texel and Dellwood's
+// channel is ~6 ft wide, so the outline alone leaves the mesh interpolated back up at the sheet's edge;
+// texels within two texel steps of the outline are kept BED_MIN_FT under the level. The survey beyond
+// that is left alone, so the banks rise out of the water as they do in Studio.
 const bedEdges = waterBeds.map((b) => [...b.points, b.points[0]]);
+const texelStepFt = Math.max((maxX - minX) / (N - 1), (maxY - minY) / (N - 1));
+const shorePadFt = texelStepFt;
 for (let j = 0; j < N; j++) {
   const yf = minY + (j / (N - 1)) * (maxY - minY);
   for (let i = 0; i < N; i++) {
     const xf = mirrorX(minX + (i / (N - 1)) * (maxX - minX));
     let h = sampleFt(xf, yf);
     for (let k = 0; k < waterBeds.length; k++) {
-      if (!pointInPolygon({ x: xf, y: yf }, waterBeds[k].points)) continue;
+      const bed = waterBeds[k];
       const d = distanceToPath({ x: xf, y: yf }, bedEdges[k]);
-      const floor = waterBeds[k].level(xf, yf) - bedDepthFt(d, true, waterBeds[k].flows);
+      if (pointInPolygon({ x: xf, y: yf }, bed.points)) {
+        const floor = bed.level(xf, yf) - bedDepthFt(d, true, bed.flows);
+        if (h > floor) h = floor;
+        continue;
+      }
+      if (d > shorePadFt) continue;
+      const floor = bed.level(xf, yf) - BED_MIN_FT;
       if (h > floor) h = floor;
     }
     raw[j * N + i] = h;
@@ -441,7 +457,11 @@ for (const bed of waterBeds) {
     uniformLevelFt: Math.round((bed.uniform !== null ? bed.uniform : Math.min(...bed.banks.map((b) => b.h)) + LIFT_FT) * 100) / 100,
     reachFt: REACH_FT,
     liftFt: LIFT_FT,
-    shoreFt: SHORE_FT,
+    shoreFt: 0,
+    // The sheet stops at the shoreline the map drew. It used to run up to SHORE_FT past the outline
+    // wherever the ground was below its level, which laid water over land the map paints as bank; the
+    // heightmap carve below (one texel step past the outline) keeps the drawn ground under the sheet
+    // instead, so the edge is the map's edge.
     banks: bed.flows ? bed.banks.map((b) => ({ x: Math.round(mirrorX(b.x) * 100) / 100, y: Math.round(b.y * 100) / 100, h: Math.round(b.h * 100) / 100 })) : [],
   });
 }

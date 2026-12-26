@@ -130,18 +130,18 @@ internal static class ImportedWaterMaterials
             target = gameWater.shader;
             source = $"'{gameWater.name}'[{target.name}]";
         }
+        else if (fallbackWaterShader != null && fallbackWaterShader.isSupported)
+        {
+            // The game's own water handling, which read correctly on Knoch Knolls: the sheet goes onto
+            // the game water graph and the bed's depth (BED_FLOOR_FT, see Tools/UnitySceneBuild/waterBed.cjs)
+            // is what makes it read as water rather than a translucent skin. Dellwood's invisible sheet
+            // on 2026-12-25 came from a bed shallower than the graph colours by, not from the graph.
+            target = fallbackWaterShader;
+            source = $"<shader fallback [{target.name}]>";
+        }
         else
         {
-            // The game's water graph is only the game's water when its own inputs come with it.
-            // Read on Dellwood on 2026-12-25, Shader Graphs/WaterShader on its defaults - hashed
-            // graph inputs, its textures unbound - drew nothing at all over a carved bed, while the
-            // builder's own sheet material drew the same geometry as water. Without a live course
-            // material to copy, keep the sheet's material and say so; hazards and OB are unchanged.
-            diagnostic = $"No live game water material was found; kept the imported water material '{material.name}' (queue={material.renderQueue}, shader '{material.shader?.name}'), which draws. A shader-only swap onto the game water graph leaves a sheet nobody sees.";
-            if (fallbackWaterShader != null && fallbackWaterShader.isSupported)
-            {
-                diagnostic += $" The game water graph '{fallbackWaterShader.name}' reads: {DescribeShaderProperties(fallbackWaterShader)}.";
-            }
+            diagnostic = $"No game water shader was found; retained the imported water material '{material.name}' (queue={material.renderQueue}, shader '{material.shader?.name}').";
             return false;
         }
         if (target == null)
@@ -179,6 +179,11 @@ internal static class ImportedWaterMaterials
 
             Originals[id] = new WaterSnapshot(material, original, queue);
             diagnostic = $"Rebound imported water material '{material.name}' to the game water from {source} (queue={material.renderQueue}).";
+            if (gameWater == null)
+            {
+                // The graph's own inputs decide how a sheet on it looks; name them in the log.
+                diagnostic += $" Game water shader properties: {DescribeShaderProperties(target)}.";
+            }
             return true;
         }
         catch (Exception ex)
