@@ -1286,6 +1286,11 @@ public sealed class MainForm : Form
         var chosen = _layoutEdits.FirstOrDefault(value => value.ToString() == keep) ?? _layoutEdits[0];
         _layoutVariantPick.SelectedItem = chosen;
         ShowLayoutVariant();
+        // The refusal is about the course, not the variant, so it is said whatever is being looked at.
+        if (_layoutUnsupportedFields.Count > 0)
+        {
+            _layoutSummary.Text = $"these layouts move tees and baskets ({string.Join(", ", _layoutUnsupportedFields)}) - Save is closed here; edit them in the browser editor";
+        }
     }
 
     /// <summary>Show one variant's holes in the table, with the pad and pin names the game answers to.</summary>
