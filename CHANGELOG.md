@@ -1,9 +1,34 @@
 # Changelog
 
+## 0.5.121 candidate
+- **The tabs say what they hold.** The first tab is **Installed courses** and the layouts tab is
+  **Course layouts**; the other two keep their names (**Maps installed in the library**, **Import new
+  content**). The player guide and the tools readme name the four as the window reads them.
+- **Nothing is painted over a control you can press.** The Courses page had its sentence sitting on top of
+  **Install map file…**, and the Layouts page wrapped its summary over the two pickers and past the window's
+  right edge. Both pages are laid out as rows now - the sentence, the pickers, the summary, the buttons, the
+  naming row, the hole table, **Save**, the note - each wrapped to the window's width, so a long sentence
+  grows downward instead of across a control. The UI checks read every visible label against every button,
+  picker, edit and checkbox and refuse a label that crosses a control's edge.
+- **A tee pad or pin drop-down lists each name once.** The list was appended every time a variant was shown,
+  so `Default`, `Blue`, `Red`, `Yellow`, `Black` came down the list again for every hole and every visit. It is
+  rebuilt from the names the variant actually carries, kept in the spelling the course file uses.
+- **Clicking a pin drop-down no longer takes the window down.** Editing a hole rebuilt the whole table to
+  recount the overrides, and a rebuild while a drop-down was still open ended the window. The edit now updates
+  the summary line and leaves the rows standing. The UI checks click a pin cell twice and assert the window is
+  still running and no crash file was written.
+- **The hole table's length column follows the unit the header bar picked.** With **feet** the column reads
+  `Length (ft)` and a hole the file holds as 61 metres reads 200 ft; choosing **meters** renames the column
+  `Length (m)` and shows the metres. A unit change redraws the table and keeps the edits you have not saved;
+  the course file is still written in metres.
+- The offline self test is 247 checks (was 237): the tab captions, a drop-down holding each name once across
+  two shows, and the length column in each unit. The driven UI checks are 136 (was 124).
+
 ## 0.5.120 candidate
-- **Layouts are edited on their own page.** The window now has three tabs: **Courses** (the courses the game
-  plays), **Maps** (the scene bundles installed in the library), **Layouts** (the tee-and-pin variants an
-  installed course offers), and **Import** for the document or pallet being imported. Layout variants belong
+- **Layouts are edited on their own page.** The window now has four tabs: **Installed courses** (the courses
+  the game plays), **Maps installed in the library** (the scene bundles), **Course layouts** (the tee-and-pin
+  variants an installed course offers), and **Import** for the document or pallet being imported. Layout
+  variants belong
   to a course that is already in the library, so they are edited there rather than in the Import page, whose
   hole table describes only the document being imported; the Import page says so.
   The Layouts page reads the course's base holes and every layout it defines, shows the selected variant in a

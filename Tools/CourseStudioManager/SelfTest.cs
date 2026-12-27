@@ -985,7 +985,7 @@ public static class SelfTest
 
         var form = new MainForm(app);
         _ = form.Handle;
-        Check(form.SelectTab("Courses"), "the Courses tab opens without a window being shown");
+        Check(form.SelectTab("Installed courses"), "the Courses tab opens without a window being shown");
         form.LayoutRowPages();
         try
         {
@@ -1052,7 +1052,9 @@ public static class SelfTest
         _ = form.Handle;
         try
         {
-            Check(form.SelectTab("Layouts"), "the Layouts tab opens without a window being shown");
+            Check(form.SelectTab("Course layouts"), "the Layouts tab opens without a window being shown");
+            Check(form.TabCaptions()[0] == "Installed courses", "the first tab says what it holds", form.TabCaptions()[0]);
+            Check(form.TabCaptions()[2] == "Course layouts", "the layouts tab says Course layouts", form.TabCaptions()[2]);
             Check(form.LayoutCourseNames().Contains("Ridge Run"), "the Layouts page names the course, not a stand-in",
                 string.Join(", ", form.LayoutCourseNames()));
 
@@ -1064,6 +1066,17 @@ public static class SelfTest
             form.ChooseLayoutCourse("ridge");
             Check(form.LayoutCourseNames().Contains("Moved Tees"), "both courses in the library are offered", string.Join(", ", form.LayoutCourseNames()));
             form.ChooseLayoutVariant("red-b");
+            Check(form.LayoutDropDownCount("tee") == 5, "the tee drop-down holds each name once, not once per show",
+                $"{form.LayoutDropDownCount("tee")} items");
+            Check(form.LayoutDropDownCount("pin") == 5, "the pin drop-down holds each name once", $"{form.LayoutDropDownCount("pin")} items");
+            form.RefreshLayoutView();
+            Check(form.LayoutDropDownCount("tee") == 5, "showing the variant again does not repeat the colours", $"{form.LayoutDropDownCount("tee")} items");
+            Check(form.LayoutDropDownCount("pin") == 5, "nor the pins", $"{form.LayoutDropDownCount("pin")} items");
+            Check(form.LayoutLengthHeader() == "Length (ft)", "a feet library says the length column is in feet", form.LayoutLengthHeader());
+            Check(form.LayoutCellText(1, "length") == "197", "a 60 m hole reads as 197 ft", form.LayoutCellText(1, "length"));
+            form.SetUnits("meters");
+            Check(form.LayoutLengthHeader() == "Length (m)", "choosing metres renames the column", form.LayoutLengthHeader());
+            Check(form.LayoutCellText(1, "length") == "60", "and shows the metres the course file holds", form.LayoutCellText(1, "length"));
             var rows = form.LayoutEditRows();
             Check(rows.Any(row => row.Id == "red-b" && row.Overrides == 1), "Red B reads as one overridden hole - the moved par and the red tee sit on it",
                 string.Join(", ", rows.Select(row => $"{row.Id}:{row.Overrides}")));

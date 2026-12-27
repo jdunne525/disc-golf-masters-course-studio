@@ -57,8 +57,9 @@ Ported: hole order, the played layout's tee colour and pin, the tee-to-basket li
 
 ## The Course Studio Manager window
 
-`Tools/CourseStudioManager` is the player's front end: one WinForms window, three tabs (**Courses**, **Maps**,
-**Import**), that lists the library and runs the scripts in this folder — it implements no conversion of its
+`Tools/CourseStudioManager` is the player's front end: one WinForms window, four tabs (**Installed courses**,
+**Maps installed in the library**, **Course layouts**, **Import new content**), that lists the library and runs
+the scripts in this folder — it implements no conversion of its
 own. The library is the folder the loader's `course-library.txt` pointer names beside the plugin dll, read the
 same way `Runtime/ContentRoots.cs` and `CourseEditor/server.js` read it; **Maps** lists the bundles under that
 library's `Maps/`, mirroring `CourseEditor/map-catalog.js`, so a bundle installed with no course naming it is

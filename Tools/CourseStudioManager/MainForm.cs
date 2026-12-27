@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 namespace DgmCourseStudioManager;
 
 /// <summary>
-/// The window. Four tabs - Courses the game plays, Map bundles installed, Layouts of a course and Import
+/// The window. Four tabs - Installed courses, Map bundles installed, Course layouts and Import
 /// new content - over a log that streams whatever a script says, with a Cancel that kills the child
 /// process. Everything the buttons do goes through ImportRunner, which runs the Tools scripts; nothing
 /// here converts, validates or installs by itself.
@@ -311,7 +311,9 @@ public sealed class MainForm : Form
     /// <summary>Open one of the tabs by name, so a test can ask about a page without a window being shown.</summary>
     internal bool SelectTab(string name)
     {
-        // Tab texts carry their purpose ("Courses the game plays"), so a test and a keyboard search
+        // Tab texts carry their purpose ("Installed courses", "Course layouts"), so a test and a keyboard
+        // search match the label's start rather than the whole string - which means the search has to begin
+        // with the caption's first word, not with a word that comes later in it.
         // match the leading word rather than the whole label.
         foreach (TabPage page in _tabs.TabPages)
             if (page.Text.StartsWith(name, StringComparison.OrdinalIgnoreCase))
@@ -403,6 +405,8 @@ public sealed class MainForm : Form
             _state.Settings.Save(_appDirectory);
             RefreshCourses();
             RefreshMaps();
+            // The Layouts table is redrawn in the new unit; the edits in it are kept, not read back from the file.
+            ShowLayoutVariant();
         };
         tools.Controls.Add(_units);
         panel.Controls.Add(tools, 1, 0);
@@ -442,9 +446,9 @@ public sealed class MainForm : Form
     TabControl BuildTabs()
     {
         _tabs = new TabControl { Dock = DockStyle.Fill };
-        var courses = new TabPage("Courses the game plays");
+        var courses = new TabPage("Installed courses");
         var maps = new TabPage("Maps installed in the library");
-        var layouts = new TabPage("Layouts of a course");
+        var layouts = new TabPage("Course layouts");
         var import = new TabPage("Import new content");
         _coursesPage = courses;
         _mapsPage = maps;
@@ -455,18 +459,24 @@ public sealed class MainForm : Form
         _tabs.TabPages.Add(import);
 
         var coursesPanel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
-        coursesPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 70));
+        // The first row holds the buttons, the search box and the filter, and the sentence under them. It is
+        // tall enough that nothing sits on top of the controls: a label placed inside the button row was
+        // painted over the Install button and read as overlap.
+        coursesPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));
         coursesPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var coursesTop = new Panel { Dock = DockStyle.Fill };
         _coursesSummary = new Label { AutoSize = true, Location = new Point(8, 6) };
+        Wrap(_coursesSummary, 16);
         coursesTop.Controls.Add(_coursesSummary);
-        coursesTop.Controls.Add(new Label
+        var coursesSentence = new Label
         {
             Text = "A course is the file the game plays: its holes, its tees and pins, and the map bundle it names.",
             AutoSize = true,
-            Location = new Point(8, 46),
+            Location = new Point(8, 66),
             ForeColor = Color.DarkGreen,
-        });
+        };
+        Wrap(coursesSentence, 16);
+        coursesTop.Controls.Add(coursesSentence);
         var install = new Button { Text = "Install map file…", Size = new Size(150, 26), Location = new Point(8, 32) };
         install.Click += (_, _) => InstallMapFile();
         coursesTop.Controls.Add(install);
@@ -495,18 +505,21 @@ public sealed class MainForm : Form
         // The map bundles the web editor's Map Explorer shows: what a course plays, and what is installed
         // but not playable yet. They are not courses, so they are not listed among them.
         var mapsPanel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
-        mapsPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 70));
+        mapsPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
         mapsPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var mapsTop = new Panel { Dock = DockStyle.Fill };
         _mapsSummary = new Label { AutoSize = true, Location = new Point(8, 6) };
+        Wrap(_mapsSummary, 16);
         mapsTop.Controls.Add(_mapsSummary);
-        mapsTop.Controls.Add(new Label
+        var mapsSentence = new Label
         {
             Text = "A map bundle is the 3D scene a course plays on - not a course. One with no course yet is installed content: the Import page turns a GlideLine document or a pallet into a course that names it.",
             AutoSize = true,
-            Location = new Point(8, 32),
+            Location = new Point(8, 34),
             ForeColor = Color.DarkGreen,
-        });
+        };
+        Wrap(mapsSentence, 16);
+        mapsTop.Controls.Add(mapsSentence);
         mapsPanel.Controls.Add(mapsTop, 0, 0);
         _mapScroll = new RowScrollPanel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(8) };
         _mapRows = new FlowLayoutPanel
@@ -1106,39 +1119,50 @@ public sealed class MainForm : Form
     Panel BuildLayoutsPage()
     {
         var panel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
+        // The top row holds the sentence, then the two pickers, then the summary on its own line below them,
+        // so nothing is painted over a control at any window width.
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 118));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var top = new Panel { Dock = DockStyle.Fill };
-        top.Controls.Add(new Label
+        var intro = new Label
         {
             Text = "A layout is one tee-and-pin variant of a course. The game offers them in its course selector, "
                 + "and each keeps its own personal best. Only the holes you change carry an override - the rest play the course's base holes.",
             AutoSize = true,
             Location = new Point(8, 6),
-            MaximumSize = new Size(760, 0),
-        });
-        top.Controls.Add(new Label { Text = "Course:", AutoSize = true, Location = new Point(8, 46) });
-        _layoutCoursePick = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, Location = new Point(64, 42) };
+        };
+        Wrap(intro, 16);
+        top.Controls.Add(intro);
+        top.Controls.Add(new Label { Text = "Course:", AutoSize = true, Location = new Point(8, 68) });
+        _layoutCoursePick = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, Location = new Point(64, 64) };
         _layoutCoursePick.SelectedIndexChanged += (_, _) => BuildLayoutVariants();
         top.Controls.Add(_layoutCoursePick);
-        top.Controls.Add(new Label { Text = "Layout:", AutoSize = true, Location = new Point(336, 46) });
-        _layoutVariantPick = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, Location = new Point(392, 42) };
+        top.Controls.Add(new Label { Text = "Layout:", AutoSize = true, Location = new Point(336, 68) });
+        _layoutVariantPick = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, Location = new Point(392, 64) };
         _layoutVariantPick.SelectedIndexChanged += (_, _) => ShowLayoutVariant();
         top.Controls.Add(_layoutVariantPick);
-        _layoutSummary = new Label { AutoSize = true, Location = new Point(628, 46), MaximumSize = new Size(300, 0) };
+        _layoutSummary = new Label { AutoSize = true, Location = new Point(8, 96) };
+        Wrap(_layoutSummary, 16);
         top.Controls.Add(_layoutSummary);
         panel.Controls.Add(top, 0, 0);
 
-        var body = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(8) };
-        var row = new FlowLayoutPanel { Location = new Point(0, 0), Size = new Size(900, 34), Anchor = AnchorStyles.Top | AnchorStyles.Left, WrapContents = false };
+        // The page is rows, not fixed coordinates: the buttons, the naming row, the hole table, Save and the
+        // note each get a row of their own, so a wrapped sentence or a taller table never lands on a button.
+        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(8) };
+        body.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        body.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+        body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        body.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var row = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         row.Controls.Add(SmallButton("Reload from the course file", (_, _) => BuildLayoutVariants(), "Throw away the edits in this page and read the layouts back from the course."));
         row.Controls.Add(SmallButton("Add layout", (_, _) => AddLayoutVariant(_layoutId.Text, _layoutName.Text), "A new variant, starting as a copy of the one shown now. It is written when you save."));
         row.Controls.Add(SmallButton("Remove this layout", (_, _) => RemoveLayoutVariant(_layoutId.Text), "Drop the variant shown now. The course changes only when you save."));
         row.Controls.Add(SmallButton("Make this the default", (_, _) => MakeDefaultVariant(_layoutId.Text), "The variant the course opens on, and the one autostart resolves to."));
-        body.Controls.Add(row);
+        body.Controls.Add(row, 0, 0);
 
-        var naming = new FlowLayoutPanel { Location = new Point(0, 36), Size = new Size(900, 32), Anchor = AnchorStyles.Top | AnchorStyles.Left, WrapContents = false };
+        var naming = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         naming.Controls.Add(new Label { Text = "Layout name:", AutoSize = true, Padding = new Padding(4, 6, 4, 4) });
         _layoutName = new TextBox { Width = 180, Margin = new Padding(2, 4, 8, 2), AccessibleName = "Layout name" };
         naming.Controls.Add(_layoutName);
@@ -1148,13 +1172,11 @@ public sealed class MainForm : Form
         _layoutDefault = new CheckBox { Text = "default", AutoSize = true, Margin = new Padding(4, 8, 8, 2) };
         _layoutDefault.CheckedChanged += (_, _) => SetDefaultFlag();
         naming.Controls.Add(_layoutDefault);
-        body.Controls.Add(naming);
+        body.Controls.Add(naming, 0, 1);
 
         _layoutTable = new DataGridView
         {
-            Location = new Point(0, 70),
-            Size = new Size(700, 240),
-            Anchor = AnchorStyles.Top | AnchorStyles.Left,
+            Dock = DockStyle.Fill,
             AllowUserToAddRows = false,
             RowHeadersVisible = false,
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
@@ -1165,23 +1187,22 @@ public sealed class MainForm : Form
         _layoutTable.Columns.Add(new DataGridViewComboBoxColumn { HeaderText = "Tee pad", FillWeight = 35, Name = "tee" });
         _layoutTable.Columns.Add(new DataGridViewComboBoxColumn { HeaderText = "Pin", FillWeight = 35, Name = "pin" });
         _layoutTable.CellEndEdit += (_, e) => CaptureLayoutCell(e.RowIndex);
-        body.Controls.Add(_layoutTable);
+        body.Controls.Add(_layoutTable, 0, 2);
 
-        var save = new FlowLayoutPanel { Location = new Point(0, 316), Size = new Size(900, 34), Anchor = AnchorStyles.Top | AnchorStyles.Left, WrapContents = false };
+        var save = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         _layoutSaveButton = SmallButton("Save layouts to the course", (_, _) => SaveLayoutVariants(), "Writes the layout list onto this course file: staged, read back through the loader's own schema, then installed. The previous course JSON is kept.");
         save.Controls.Add(_layoutSaveButton);
-        body.Controls.Add(save);
+        body.Controls.Add(save, 0, 3);
 
         var note = new Label
         {
             Text = "Nothing here changes the course until Save. A course that uses autoLayout cannot carry layouts, and the "
                 + "game must be closed. Tee pads and pins are the names the game's baskets answer to: Default, Blue, Red, Yellow, Black.",
             AutoSize = true,
-            Location = new Point(0, 352),
-            MaximumSize = new Size(760, 0),
             ForeColor = Color.DarkGreen,
         };
-        body.Controls.Add(note);
+        Wrap(note, 16);
+        body.Controls.Add(note, 0, 4);
         panel.Controls.Add(body, 0, 1);
         return panel;
     }
@@ -1286,24 +1307,30 @@ public sealed class MainForm : Form
         var chosen = _layoutEdits.FirstOrDefault(value => value.ToString() == keep) ?? _layoutEdits[0];
         _layoutVariantPick.SelectedItem = chosen;
         ShowLayoutVariant();
-        // The refusal is about the course, not the variant, so it is said whatever is being looked at.
-        if (_layoutUnsupportedFields.Count > 0)
-        {
-            _layoutSummary.Text = $"these layouts move tees and baskets ({string.Join(", ", _layoutUnsupportedFields)}) - Save is closed here; edit them in the browser editor";
-        }
     }
+
+    /// <summary>The window's unit choice: feet is what a player reads, metres is what the course file holds.</summary>
+    bool UseFeet() => (_units.SelectedItem?.ToString() ?? _state.Settings.Units) == "feet";
+
+    /// <summary>A course file's metres, shown in the unit the header bar picked.</summary>
+    int DisplayLength(int meters) => UseFeet() ? (int)Math.Round(meters / 0.3048) : meters;
+
+    /// <summary>A number read off the table, put back into metres for the course file.</summary>
+    int StoredLength(int shown) => UseFeet() ? (int)Math.Round(shown * 0.3048) : shown;
+
+    /// <summary>What the hole table says the length column is.</summary>
+    string LengthHeader => UseFeet() ? "Length (ft)" : "Length (m)";
 
     /// <summary>Show one variant's holes in the table, with the pad and pin names the game answers to.</summary>
     void ShowLayoutVariant()
     {
         var edit = _layoutVariantPick.SelectedItem as LayoutEdit;
+        _layoutTable.Columns["length"].HeaderText = LengthHeader;
         _layoutTable.Rows.Clear();
         if (edit == null) return;
 
-        foreach (var hole in edit.Values) _layoutTable.Rows.Add(hole.Hole, hole.Par, hole.LengthMeters, hole.Tee, hole.Pin);
-
-        // The combo cells need their items before they can be edited, and a name the course already
-        // carries is kept even when it is not one of the game's five pads, so the row reads what the file says.
+        // The list each drop-down offers is rebuilt, not appended: adding to it every time a variant was
+        // shown repeated Default, Blue, Red, Yellow and Black down the list many times over.
         var names = new List<string> { "Default", "Blue", "Red", "Yellow", "Black" };
         foreach (var hole in edit.Values)
         {
@@ -1312,18 +1339,42 @@ public sealed class MainForm : Form
         }
         foreach (DataGridViewColumn column in _layoutTable.Columns)
         {
-            if (column.Name == "tee" || column.Name == "pin") ((DataGridViewComboBoxColumn)column).Items.AddRange(names.ToArray());
+            if (column.Name == "tee" || column.Name == "pin")
+            {
+                var combo = (DataGridViewComboBoxColumn)column;
+                combo.Items.Clear();
+                foreach (var name in names) combo.Items.Add(name);
+            }
         }
+
+        // Rows come after their cells' list exists, so a value the file carries is never shown against a
+        // drop-down that does not hold it - that is what a click on the pin cell ended in.
+        foreach (var hole in edit.Values) _layoutTable.Rows.Add(hole.Hole, hole.Par, DisplayLength(hole.LengthMeters), hole.Tee, hole.Pin);
 
         _layoutName.Text = edit.Id.Length == 0 ? "" : edit.Name;
         _layoutId.Text = edit.Id;
         _layoutDefault.Checked = edit.IsDefault;
         _layoutVariantPick.AccessibleName = "Layout: " + edit.Name;
+        UpdateLayoutSummary();
+    }
+
+    /// <summary>
+    /// Say what the variant shown does. A cell edit calls this and nothing else: rebuilding the rows while a
+    /// drop-down is still open took the window down, so editing a hole leaves the table standing.
+    /// </summary>
+    void UpdateLayoutSummary()
+    {
+        var edit = _layoutVariantPick.SelectedItem as LayoutEdit;
+        if (edit == null) return;
         _layoutSummary.Text = edit.Id.Length == 0
             ? "the base holes every layout falls back to"
             : _layoutUnsupportedFields.Count > 0
                 ? $"{_layoutUnsupportedFields.Count} hole(s) override the base; these layouts also move tees and baskets ({string.Join(", ", _layoutUnsupportedFields)}) - Save is refused here, edit them in the browser editor"
                 : $"{OverridesFromBase(edit)} hole(s) override the base";
+        if (_layoutUnsupportedFields.Count > 0)
+        {
+            _layoutSummary.Text = $"these layouts move tees and baskets ({string.Join(", ", _layoutUnsupportedFields)}) - Save is closed here; edit them in the browser editor";
+        }
     }
 
     void AddUnsupportedField(string field, bool carried)
@@ -1336,6 +1387,25 @@ public sealed class MainForm : Form
 
     /// <summary>Whether Save may write the chosen course at all.</summary>
     internal bool LayoutSaveAllowed() => _layoutSaveButton.Enabled;
+
+    /// <summary>How many entries a hole drop-down offers - one per name, never a name repeated.</summary>
+    internal int LayoutDropDownCount(string column) => ((DataGridViewComboBoxColumn)_layoutTable.Columns[column]).Items.Count;
+
+    /// <summary>The unit the length column says it is in.</summary>
+    internal string LayoutLengthHeader() => _layoutTable.Columns["length"].HeaderText;
+
+    /// <summary>What a hole's cell shows, in the unit the header bar picked.</summary>
+    internal string LayoutCellText(int holeNumber, string column)
+        => _layoutTable.Rows[holeNumber - 1].Cells[column].Value?.ToString() ?? "";
+
+    /// <summary>The tab texts, in order.</summary>
+    internal IReadOnlyList<string> TabCaptions() => _tabs.TabPages.Cast<TabPage>().Select(page => page.Text).ToList();
+
+    /// <summary>Re-show the variant on the table, the way picking it again does.</summary>
+    internal void RefreshLayoutView() => ShowLayoutVariant();
+
+    /// <summary>Choose the header bar's unit, for the offline checks.</summary>
+    internal void SetUnits(string units) => _units.SelectedItem = units;
 
     /// <summary>How many holes of a variant differ from the base holes, which is what gets written.</summary>
     int OverridesFromBase(LayoutEdit edit)
@@ -1360,11 +1430,14 @@ public sealed class MainForm : Form
         int par = hole.Par;
         if (row.Cells["par"].Value != null && int.TryParse(row.Cells["par"].Value.ToString(), out var parsedPar) && parsedPar is >= 1 and <= 8) par = parsedPar;
         int length = hole.LengthMeters;
-        if (row.Cells["length"].Value != null && int.TryParse(row.Cells["length"].Value.ToString(), out var parsedLength) && parsedLength is >= 1 and <= 2000) length = parsedLength;
+        if (row.Cells["length"].Value != null && int.TryParse(row.Cells["length"].Value.ToString(), out var parsedLength) && parsedLength is >= 1 and <= 2000) length = StoredLength(parsedLength);
         var tee = row.Cells["tee"].Value?.ToString() ?? hole.Tee;
         var pin = row.Cells["pin"].Value?.ToString() ?? hole.Pin;
         edit.Values[rowIndex] = (hole.Hole, par, length, tee, pin);
-        ShowLayoutVariant();
+        // The row is left standing - the drop-down the person just used is still open. Only the count is
+        // recomputed, and the cell keeps showing the number in the unit the header chose.
+        row.Cells["length"].Value = DisplayLength(length);
+        UpdateLayoutSummary();
     }
 
     internal bool AddLayoutVariant(string id, string name)
