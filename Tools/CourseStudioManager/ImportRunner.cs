@@ -319,6 +319,107 @@ public sealed class ImportRunner
         return true;
     }
 
+    /// <summary>The hole number a layout's override entry names, or nothing when it does not name one.</summary>
+    static int HoleNumberOf(JsonNode? entry) =>
+        entry?["hole"] is JsonValue value && value.TryGetValue<int>(out var number) ? number : 0;
+
+    /// <summary>
+    /// Trim an installed course to the first N holes. The course's own hole list is shortened and any layout
+    /// override naming a hole past N is dropped, so a layout keeps pointing at holes the course still has.
+    /// The staged file is read back through the loader's own schema before it is installed, and the previous
+    /// course JSON is kept beside it - the same guard the layout save uses. The holes past N are gone; only
+    /// importing the course again brings them back.
+    /// </summary>
+    public bool TrimCourseHoles(CourseEntry entry, int count)
+    {
+        RequireGameClosed();
+        if (count < 1 || count > HolePlan.MaxHoles)
+        {
+            Say($"A course plays between 1 and {HolePlan.MaxHoles} holes; {count} is not one.");
+            return false;
+        }
+
+        JsonNode? node;
+        try
+        {
+            node = JsonNode.Parse(File.ReadAllText(entry.FilePath));
+        }
+        catch (Exception error)
+        {
+            Say($"The course JSON could not be read: {error.Message}");
+            return false;
+        }
+        var holes = node?["holes"] as JsonArray;
+        if (holes == null)
+        {
+            Say("The course JSON carries no holes, so there is nothing to trim.");
+            return false;
+        }
+        if (holes.Count <= count)
+        {
+            Say($"'{entry.Id}' already plays {holes.Count} hole(s); nothing was trimmed.");
+            return false;
+        }
+        int dropped = holes.Count - count;
+
+        var kept = new JsonArray();
+        for (int index = 0; index < count; index++) kept.Add(JsonNode.Parse(holes[index].ToJsonString()));
+        node!["holes"] = kept;
+
+        int droppedOverrides = 0;
+        if (node["layouts"] is JsonArray layouts)
+        {
+            foreach (var layout in layouts)
+            {
+                // The documented form is an array of overrides each naming its hole; a file keyed by hole
+                // number is read the same way.
+                if (layout?["holes"] is JsonArray overrides)
+                {
+                    foreach (var overrideEntry in overrides.Where(item => HoleNumberOf(item) > count).ToList())
+                    {
+                        overrides.Remove(overrideEntry);
+                        droppedOverrides++;
+                    }
+                }
+                else if (layout?["holes"] is JsonObject keyed)
+                {
+                    foreach (var pair in keyed.Where(pair => int.TryParse(pair.Key, out var number) && number > count).Select(pair => pair.Key).ToList())
+                    {
+                        keyed.Remove(pair);
+                        droppedOverrides++;
+                    }
+                }
+            }
+        }
+
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        var backup = Path.Combine(State.ContentRoot, "_layout-backups", $"{entry.Id}-{stamp}.json");
+        var staged = Path.Combine(StagingRoot, $"{entry.Id}-trimmed.json");
+        Directory.CreateDirectory(StagingRoot);
+        Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
+        File.Copy(entry.FilePath, backup, true);
+        File.WriteAllText(staged, node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+
+        try
+        {
+            var definition = CourseDefinition.Read(staged);
+            Say($"The loader accepts the trimmed course: {definition.Name} ({definition.Id}), {definition.Holes.Count} hole(s), {definition.DefinedLayouts.Count} layout(s).");
+        }
+        catch (Exception error)
+        {
+            Say($"The loader would reject the trimmed course: {error.Message}");
+            File.Copy(backup, entry.FilePath, true);
+            File.Delete(staged);
+            Say("The course is as it was before this attempt.");
+            return false;
+        }
+
+        File.Copy(staged, entry.FilePath, true);
+        File.Delete(staged);
+        Say($"'{entry.Id}' now plays {count} hole(s); {dropped} hole(s) and {droppedOverrides} layout override(s) past them were dropped. The previous course JSON is at {backup}.");
+        return true;
+    }
+
     static string SummarizeFailure(ScriptResult result)
     {
         var line = result.OutputLines.LastOrDefault(text => text.Contains("FAIL")) ?? result.OutputLines.LastOrDefault();
@@ -811,6 +912,31 @@ public sealed class ImportRunner
         var named = NameCourseCard(entry.FilePath, Path.GetFileName(png));
         if (named != null) Say(named);
         Say("card preview written: " + Path.GetFileName(png));
+        return true;
+    }
+
+    /// <summary>
+    /// Install a card picture the person chose. The PNG is copied into the course library under the course's
+    /// own card name and named in the course JSON; the card it replaces is copied to a backup first. A file
+    /// whose header is not a PNG is refused rather than written.
+    /// </summary>
+    public bool InstallCardImage(string sourcePng, CourseEntry entry)
+    {
+        var size = CardImage.ReadPngHeader(sourcePng);
+        if (size == null)
+        {
+            Say($"'{Path.GetFileName(sourcePng)}' is not a readable PNG; the course keeps the card it has.");
+            return false;
+        }
+        var target = Path.Combine(State.CoursesFolder, entry.Id + "-card.png");
+        var namedCard = entry.CourseJson.CourseCardImage;
+        var previous = string.IsNullOrEmpty(namedCard) ? "" : Path.Combine(State.CoursesFolder, namedCard);
+        if (!string.IsNullOrEmpty(previous) && File.Exists(previous) && !string.Equals(previous, target, StringComparison.OrdinalIgnoreCase))
+            Backup(new[] { previous }, "card-" + entry.Id);
+        File.Copy(sourcePng, target, true);
+        var named = NameCourseCard(entry.FilePath, Path.GetFileName(target));
+        if (named != null) Say(named);
+        Say($"card installed: {Path.GetFileName(target)} ({size.Value.Width}x{size.Value.Height})");
         return true;
     }
 

@@ -12,7 +12,7 @@ public sealed class Plugin : BasePlugin
 {
     public const string PluginGuid = "local.dgm.customcourse.loader";
     public const string PluginName = "Disc Golf Masters Custom Course Loader";
-    public const string PluginVersion = "0.5.122";
+    public const string PluginVersion = "0.5.123";
 
     internal static ManualLogSource LogSource { get; private set; }
     internal static CourseRegistry Registry { get; private set; }

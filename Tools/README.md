@@ -60,7 +60,15 @@ Ported: hole order, the played layout's tee colour and pin, the tee-to-basket li
 `Tools/CourseStudioManager` is the player's front end: one WinForms window, four tabs (**Installed courses**,
 **Maps installed in the library**, **Course layouts**, **Import new content**), that lists the library and runs
 the scripts in this folder — it implements no conversion of its
-own. The library is the folder the loader's `course-library.txt` pointer names beside the plugin dll, read the
+own. The Installed courses rows print what the course file always carries; no par line, because which par a
+hole plays depends on the layout the game is on and that is the Layouts page's table. The Import page is six
+numbered steps - file, what it is, course, how it plays, card, install - and installs a GlideLine document's
+holes as the document holds them: it carries no hole table, no hole-count picker and no CSV controls, because
+editing holes, pars, pads, pins and the hole count belongs to the Layouts page. Its card step draws the
+document top-down or takes a PNG picture, and the credit note is where the course's art came from. The build
+step names the three things a map build needs - Unity, Node, and a GlideLine checkout with `npm install` run
+in it - and says which is missing; the dev servers the tree export needs are started by the build itself and
+stopped when it finishes. The library is the folder the loader's `course-library.txt` pointer names beside the plugin dll, read the
 same way `Runtime/ContentRoots.cs` and `CourseEditor/server.js` read it; **Maps** lists the bundles under that
 library's `Maps/`, mirroring `CourseEditor/map-catalog.js`, so a bundle installed with no course naming it is
 visible rather than silently missing. It is
@@ -90,7 +98,9 @@ Run the window with no arguments. Every other verb is the same program from a co
 .\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --build-map <doc.dgcourse.json> [same switches]
 .\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --import-pallet <pallet.zip|folder> --scene <name> [--base-course <course>] [--holes <n>] [--page <mod.io url>]
 .\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --render-preview <doc.dgcourse.json> [--id <course-id>]
-.\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --convert-card <preview.bmp> <card.png>
+.\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --set-layouts <course-id> <layouts.json>
+.\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --trim-holes <course-id> <count>   # shorten an installed course; overrides naming holes past them are dropped
+.\Tools\CourseStudioManager\bin\Release\net8.0-windows\CourseStudioManager.exe --install-card <course-id> <card.png>   # a PNG picture as the selector card, named in the course JSON
 ~~~
 
 An installed map file is installed by the installer **inside** the archive, which is what a package made by

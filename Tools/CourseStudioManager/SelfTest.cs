@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Text.Json;
 
 namespace DgmCourseStudioManager;
 
@@ -33,6 +34,9 @@ public static class SelfTest
             PalletReader(root);
             CardConversion(root);
             PreviewCardRules(root, appDirectory);
+            CardImageInstallRules(root, appDirectory);
+            TrimHoleRules(root, appDirectory);
+            PageTextRules(root);
             DraftPlanShapes(root);
             UpdateRules(root);
             SettingsRules(root);
@@ -789,6 +793,169 @@ public static class SelfTest
             Check(decoded.Width > 0 && decoded.Height > 0, "the card decodes as an image the window can show");
             var courseJson = File.ReadAllText(Path.Combine(library, "Courses", "preview-course.json"));
             Check(courseJson.Contains("preview-course-card.png"), "the course JSON names the preview card");
+        }
+    }
+
+    /// <summary>A 2x2 24-bit BMP, the shape Tools/RenderGlideLineTopDown.cjs writes.</summary>
+    static void WriteTinyBmp(string path)
+    {
+        var stream = File.Create(path);
+        void WriteU32(uint value) => stream.Write(BitConverter.GetBytes(value));
+        void WriteU16(ushort value) => stream.Write(BitConverter.GetBytes(value));
+        stream.Write(new byte[] { (byte)'B', (byte)'M' });
+        WriteU32(54 + 8 * 2);
+        WriteU32(0);
+        WriteU32(54);
+        WriteU32(40);
+        WriteU32(2);
+        WriteU32(2);
+        WriteU16(1);
+        WriteU16(24);
+        WriteU32(0); WriteU32(0); WriteU32(0); WriteU32(0); WriteU32(0); WriteU32(0);
+        for (int row = 0; row < 2; row++) stream.Write(new byte[] { 0, 0, 255, 0, 255, 0, 0, 0 });
+        stream.Dispose();
+    }
+
+    /// <summary>The card picture a person chooses: copied beside the course, named in its JSON, refused when it is not a PNG.</summary>
+    static void CardImageInstallRules(string root, string appDirectory)
+    {
+        var library = Path.Combine(root, "card-install-library");
+        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        var coursePath = Path.Combine(library, "Courses", "card-course.json");
+        File.WriteAllText(coursePath, """
+        {"schemaVersion":2,"id":"card-course","name":"Card Course","baseCourse":"CanonPark",
+         "courseCardImage":"authored-card.png",
+         "holes":[{"par":3,"lengthMeters":60},{"par":4,"lengthMeters":90}]}
+        """);
+        File.WriteAllText(Path.Combine(library, "Courses", "authored-card.png"), "the card the course shipped with");
+        File.WriteAllText(Path.Combine(library, "Courses", "not-a-card.png"), "text wearing a .png name");
+
+        var bmp = Path.Combine(root, "chosen-card.bmp");
+        WriteTinyBmp(bmp);
+        var png = Path.Combine(root, "chosen-card.png");
+        CardImage.BmpToPng(bmp, png);
+
+        var state = LibraryState.Detect(appDirectory);
+        state.ContentRoot = library;
+        state.PluginFolder = library;
+        var runner = new ImportRunner { State = state, Log = _ => { } };
+        var entry = CourseEntry.Read(coursePath, library);
+
+        Check(CardImage.ReadPngHeader(png)!.Value.Width == 2, "a chosen PNG's size is read from its header");
+        Check(CardImage.ReadPngHeader(Path.Combine(library, "Courses", "not-a-card.png")) == null, "a file that is not a PNG has no header");
+        Check(runner.InstallCardImage(Path.Combine(library, "Courses", "not-a-card.png"), entry) == false,
+            "a file that is not a PNG is not installed as the card");
+        Check(File.ReadAllText(coursePath).Contains("authored-card.png"), "the refused card left the course naming its own card");
+
+        Check(runner.InstallCardImage(png, entry), "a chosen PNG is installed as the card");
+        var installed = Path.Combine(library, "Courses", "card-course-card.png");
+        Check(File.Exists(installed), "the picture lands beside the course under the course's own card name");
+        var json = File.ReadAllText(coursePath);
+        Check(json.Contains("card-course-card.png"), "the course JSON now names the chosen card", json.Substring(0, Math.Min(140, json.Length)));
+        var kept = Directory.GetDirectories(Path.Combine(library, "backups"), "card-card-course-*");
+        Check(kept.Length == 1 && File.Exists(Path.Combine(kept[0], "authored-card.png")),
+            "the card it replaced was kept", string.Join(", ", kept.Select(Path.GetFileName)));
+    }
+
+    /// <summary>Trimming an installed course: the hole list shortens, overrides past it go, and the file is backed up.</summary>
+    static void TrimHoleRules(string root, string appDirectory)
+    {
+        var library = Path.Combine(root, "trim-library");
+        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        var coursePath = Path.Combine(library, "Courses", "trim-course.json");
+        File.WriteAllText(coursePath, """
+        {"schemaVersion":2,"id":"trim-course","name":"Trim Course","baseCourse":"CanonPark",
+         "holes":[{"par":3,"lengthMeters":60},{"par":3,"lengthMeters":70},{"par":4,"lengthMeters":80},
+                   {"par":3,"lengthMeters":40},{"par":5,"lengthMeters":120}],
+         "layouts":[{"id":"white-a","name":"White A","default":true},
+                    {"id":"red-b","name":"Red B","holes":[{"hole":3,"par":5},{"hole":4,"par":4},{"hole":5,"par":6}]}]}
+        """);
+
+        var state = LibraryState.Detect(appDirectory);
+        state.ContentRoot = library;
+        state.PluginFolder = library;
+        var runner = new ImportRunner { State = state, Log = _ => { } };
+        var entry = CourseEntry.Read(coursePath, library);
+
+        Check(runner.TrimCourseHoles(entry, 3), "the course is trimmed to three holes");
+        var trimmed = JsonDocument.Parse(File.ReadAllText(coursePath)).RootElement;
+        Check(trimmed.GetProperty("holes").GetArrayLength() == 3, "the course plays three holes now");
+        var layoutHoles = trimmed.GetProperty("layouts")[1].GetProperty("holes").EnumerateArray().ToList();
+        Check(layoutHoles.Count == 1, "one override survives the trim", $"{layoutHoles.Count} override(s)");
+        Check(layoutHoles[0].GetProperty("hole").GetInt32() == 3, "the override kept is the one naming a hole the course still has");
+        var backup = Directory.GetFiles(Path.Combine(library, "_layout-backups"), "trim-course-*.json");
+        Check(backup.Length == 1, "the course JSON before the trim is kept", string.Join(", ", backup.Select(Path.GetFileName)));
+        Check(JsonDocument.Parse(File.ReadAllText(backup[0])).RootElement.GetProperty("holes").GetArrayLength() == 5,
+            "the kept copy still holds the five holes");
+        Check(runner.TrimCourseHoles(entry, 9) == false, "trimming to more holes than the course has is refused");
+        Check(runner.TrimCourseHoles(entry, 0) == false, "a course of zero holes is refused");
+        Check(runner.TrimCourseHoles(entry, HolePlan.MaxHoles + 1) == false, "more holes than a course may play is refused");
+        Check(JsonDocument.Parse(File.ReadAllText(coursePath)).RootElement.GetProperty("holes").GetArrayLength() == 3,
+            "the refusals changed nothing");
+    }
+
+    /// <summary>What the pages say: no par on the course rows, the hole count on the layouts page, no duplicated controls on Import.</summary>
+    static void PageTextRules(string root)
+    {
+        var app = Path.Combine(root, "page-app");
+        var plugin = Path.Combine(app, "Game", "BepInEx", "plugins", "CustomCourseLoader");
+        var library = Path.Combine(root, "page-library");
+        Directory.CreateDirectory(plugin);
+        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        Directory.CreateDirectory(Path.Combine(library, "Maps", "page-map-map"));
+        File.WriteAllText(Path.Combine(plugin, LibraryState.DefaultPluginDllName), "a stand-in plugin dll");
+        File.WriteAllText(Path.Combine(plugin, LibraryState.LibraryPointerFileName), library);
+        File.WriteAllText(Path.Combine(app, "settings.json"),
+            "{\"pluginFolder\":\"" + plugin.Replace("\\", "\\\\") + "\",\"contentFolder\":\"" + library.Replace("\\", "\\\\") + "\"}");
+        File.WriteAllText(Path.Combine(library, "Courses", "page-course.json"), """
+        {"schemaVersion":2,"id":"page-course","name":"Page Course","baseCourse":"CanonPark",
+         "mapScene":{"scenePath":"Assets/Scenes/PageCourse.unity","bundlePath":"Maps/page-map-map/scene.bundle","dependencyBundlePaths":[]},
+         "holes":[{"par":3,"lengthMeters":60,"mapTeePosition":{"x":0,"y":0,"z":0},"mapBasketPosition":{"x":40,"y":0,"z":0}},
+                   {"par":4,"lengthMeters":90,"mapTeePosition":{"x":40,"y":0,"z":0},"mapBasketPosition":{"x":90,"y":0,"z":10}}],
+         "layouts":[{"id":"white-a","name":"White A","default":true}]}
+        """);
+        File.WriteAllText(Path.Combine(library, "Maps", "page-map-map", "scene.bundle"), "PK\x03\x04 stand-in bundle");
+
+        var form = new MainForm(app);
+        _ = form.Handle;
+        try
+        {
+            Check(form.SelectTab("Installed courses"), "the courses tab opens");
+            var courseText = form.CourseRowText();
+            Check(courseText.Any(text => text.Contains("Page Course")), "the course row names the course", string.Join(" | ", courseText));
+            Check(!courseText.Any(text => text.Contains("par ")), "the course rows say nothing about par - it depends on the layout",
+                string.Join(" | ", courseText));
+
+            Check(form.SelectTab("Maps installed in the library"), "the maps tab opens");
+            var geometry = form.MapRowGeometry();
+            Check(geometry.Count >= 1, "the map row is listed", $"{geometry.Count} row(s)");
+            Check(geometry.All(row => row.ButtonsTop >= 96), "the buttons sit below every line of text, not beside it",
+                string.Join(" | ", geometry.Select(row => row.Text)));
+
+            Check(form.SelectTab("Import new content"), "the import tab opens");
+            var importText = form.ImportPageText();
+            Check(importText.Any(text => text.Contains("Import card PNG")), "the Import page can take a card picture", string.Join(" | ", importText));
+            Check(importText.Any(text => text.Contains("Credit note")), "the permission field is named as credit", string.Join(" | ", importText));
+            Check(importText.Any(text => text.Contains("Build the GlideLine map")), "the build choice is still offered");
+            Check(importText.Any(text => text.Contains("1. Unity editor")), "the build needs are numbered", string.Join(" | ", importText));
+            Check(importText.Any(text => text.Contains("started by the build")), "the dev servers are said to be started for you", string.Join(" | ", importText));
+            Check(!importText.Any(text => text.Contains("Install the bundled sample")), "the bundled sample button is gone", string.Join(" | ", importText));
+            Check(!importText.Any(text => text.Contains("Export CSV")), "the CSV controls live on the Course layouts page only", string.Join(" | ", importText));
+            Check(!importText.Any(text => text.Contains("Pad for")), "the pad-for-a-level column is gone with the import table", string.Join(" | ", importText));
+            Check(!importText.Any(text => text.Contains("Studio hole")), "no hole table is duplicated on the Import page", string.Join(" | ", importText));
+
+            Check(form.SelectTab("Course layouts"), "the layouts tab opens");
+            var layoutText = form.LayoutPageText();
+            Check(layoutText.Any(text => text.Contains("Holes this course plays")), "the hole count lives on the layouts page", string.Join(" | ", layoutText));
+            Check(layoutText.Any(text => text.Contains("Trim to this many")), "trimming is offered there", string.Join(" | ", layoutText));
+            Check(layoutText.Any(text => text.Contains("Export CSV")), "the CSV controls are on the layouts page", string.Join(" | ", layoutText));
+            Check(form.LayoutHoleCount() == 2, "the page reads the hole count from the course", form.LayoutHoleCount().ToString());
+            Check(form.TrimLayoutHolesForChecks(1), "the course is trimmed from the page");
+            Check(form.LayoutHoleCount() == 1, "the page reads the trimmed count back", form.LayoutHoleCount().ToString());
+        }
+        finally
+        {
+            form.Dispose();
         }
     }
 

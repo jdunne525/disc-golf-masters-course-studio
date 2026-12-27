@@ -56,6 +56,8 @@ public sealed class MainForm : Form
     /// <summary>Override fields the chosen course carries that this page cannot write (map positions, yaw, offsets).</summary>
     readonly List<string> _layoutUnsupportedFields = new();
     Button _layoutSaveButton = null!;
+    ComboBox _layoutHoleCount = null!;
+    Button _layoutTrimButton = null!;
     /// <summary>The course whose layouts the page is editing, so a save writes the file it came from.</summary>
     CourseEntry? _layoutCourse = null;
 
@@ -76,14 +78,10 @@ public sealed class MainForm : Form
     LinkLabel _needUnity = null!;
     LinkLabel _needStudio = null!;
     TextBox _permission = null!;
-    ComboBox _layoutPick = null!;
-    ComboBox _holeCountPick = null!;
-    DataGridView _holeTable = null!;
-    Label _tableSummary = null!;
     PictureBox _preview = null!;
     Button _installButton = null!;
-    /// <summary>Layouts the person added in the window; the document's own layouts sit above these.</summary>
-    readonly List<string> _addedLayouts = new();
+    /// <summary>A card picture chosen from a PNG file; installed beside the course when it is installed.</summary>
+    string _cardImage = "";
 
     DataGridView _palletCatalog = null!;
     ComboBox _scenePick = null!;
@@ -109,7 +107,6 @@ public sealed class MainForm : Form
     /// <summary>The Studio checkout's own version, recorded with a course built from it.</summary>
     LinkLabel _needNode = null!;
     Label _needHarness = null!;
-    Button _sampleButton = null!;
 
     /// <summary>
     /// The game courses a port may sit its runtime layout over. The list is read from the catalog the
@@ -540,7 +537,7 @@ public sealed class MainForm : Form
         importPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
         importPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var radios = new Panel { Dock = DockStyle.Fill };
-        _radioStudio = new RadioButton { Text = "GlideLine course file (.dgcourse.json)", AutoSize = true, Location = new Point(8, 8), Checked = true };
+        _radioStudio = new RadioButton { Text = "GlideLine course file (JSON)", AutoSize = true, Location = new Point(8, 8), Checked = true };
         _radioStudio.CheckedChanged += (_, _) => ShowImportPage();
         _radioPallet = new RadioButton { Text = "BONELAB pallet", AutoSize = true, Location = new Point(280, 8) };
         _radioPallet.CheckedChanged += (_, _) => ShowImportPage();
@@ -576,8 +573,8 @@ public sealed class MainForm : Form
             _documentPath.Text = "";
             _probeLine.Text = "Nothing chosen yet.";
             _preview.Image = null;
-            _layoutPick.Items.Clear();
-            _holeTable.Rows.Clear();
+            _cardImage = "";
+            _draft = new ConversionDraft();
             RefreshImportControls();
         };
         panel.Controls.Add(clear);
@@ -603,6 +600,7 @@ public sealed class MainForm : Form
         _baseHint = new Label { AutoSize = true, Location = new Point(120, 90) };
         panel.Controls.Add(_baseHint);
 
+        panel.Controls.Add(new Label { Text = "4 · How it plays", AutoSize = true, Location = new Point(4, 116) });
         _playBuild = new RadioButton { Text = "Build the GlideLine map", AutoSize = true, Location = new Point(120, 114) };
         _playOnBase = new RadioButton { Text = "Play on a game course", AutoSize = true, Location = new Point(360, 114), Checked = true };
         _playBuild.CheckedChanged += (_, _) => { if (_playBuild.Checked) _playOnBase.Checked = false; RefreshImportControls(); };
@@ -610,21 +608,31 @@ public sealed class MainForm : Form
         panel.Controls.Add(_playBuild);
         panel.Controls.Add(_playOnBase);
 
-        _needPanel = new Panel { Location = new Point(120, 140), Size = new Size(700, 96), BorderStyle = BorderStyle.FixedSingle, Visible = false };
+        // Step by step, in plain words. The two dev servers the tree export needs are started by the build
+        // itself and stopped when it finishes, so they are not something to open a terminal for.
+        _needPanel = new Panel { Location = new Point(120, 140), Size = new Size(700, 104), BorderStyle = BorderStyle.FixedSingle, Visible = false };
         Stretch(_needPanel, 138);
-        _needPanel.Controls.Add(new Label { Text = "What you need before the map can be built:", AutoSize = true, Location = new Point(6, 4) });
-        _needUnity = new LinkLabel { Text = "Unity editor", AutoSize = true, Location = new Point(6, 22) };
+        _needPanel.Controls.Add(new Label
+        {
+            Text = "Building the map needs three things installed. Nothing else has to be started - the "
+                + "GlideLine dev server (port 5199) and the document server (port 8791) are started by the "
+                + "build and stopped when it finishes.",
+            AutoSize = true,
+            Location = new Point(6, 4),
+            MaximumSize = new Size(680, 0),
+        });
+        _needUnity = new LinkLabel { Text = "1. Unity editor - install it with Unity Hub", AutoSize = true, Location = new Point(6, 44) };
         _needUnity.LinkClicked += (_, _) => OpenLink("https://unity.com/download", "Unity download");
-        _needNode = new LinkLabel { Text = "Node.js", AutoSize = true, Location = new Point(260, 22) };
+        _needNode = new LinkLabel { Text = "2. Node.js", AutoSize = true, Location = new Point(300, 44) };
         _needNode.LinkClicked += (_, _) => OpenLink("https://nodejs.org/en/download", "Node download");
-        _needStudio = new LinkLabel { Text = "GlideLine Studio checkout", AutoSize = true, Location = new Point(6, 40) };
+        _needStudio = new LinkLabel { Text = "3. A GlideLine checkout with npm install run in it", AutoSize = true, Location = new Point(6, 66) };
         _needStudio.LinkClicked += (_, _) => OpenLink("https://github.com/Sulphuric6297/GlideLine", "GlideLine");
         _needHarness = new Label
         {
-            Text = "Tree export harness: Tools/ExportStudioTrees/README.md names the setup - npm install in the "
-                + "checkout, a vite server on 5199, serve-doc.cjs, then run-export.cjs.",
+            Text = "Missing any of these and Install will say which one, with the command to run instead of failing quietly. "
+                + "Tools/ExportStudioTrees/README.md holds the detail of the tree export.",
             AutoSize = true,
-            Location = new Point(6, 58),
+            Location = new Point(6, 86),
             MaximumSize = new Size(680, 0),
         };
         Wrap(_needHarness, 146);
@@ -633,57 +641,11 @@ public sealed class MainForm : Form
         _needPanel.Controls.Add(_needNode);
         _needPanel.Controls.Add(_needHarness);
         panel.Controls.Add(_needPanel);
-        panel.Controls.Add(new Label { Text = "4 · Hole and tee table for this document", AutoSize = true, Location = new Point(4, 210) });
-        panel.Controls.Add(new Label { Text = "Layout:", AutoSize = true, Location = new Point(4, 214) });
-        _layoutPick = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200, Location = new Point(120, 208) };
-        _layoutPick.SelectedIndexChanged += (_, _) => SelectLayout();
-        panel.Controls.Add(_layoutPick);
-        panel.Controls.Add(new Label { Text = "Holes:", AutoSize = true, Location = new Point(284, 214) });
-        _holeCountPick = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 60, Location = new Point(336, 208) };
-        for (int count = 1; count <= HolePlan.MaxHoles; count++) _holeCountPick.Items.Add(count);
-        _holeCountPick.SelectedIndexChanged += (_, _) =>
-        {
-            _draft.PlanFor(_draft.EditedLayoutId).SetHoleCount(_holeCountPick.SelectedIndex + 1);
-            RebuildTable();
-        };
-        panel.Controls.Add(_holeCountPick);
-
-        var tableButtons = new FlowLayoutPanel { Location = new Point(4, 238), Size = new Size(520, 34), Anchor = AnchorStyles.Top | AnchorStyles.Left };
-        Stretch(tableButtons, 290);
-        tableButtons.Controls.Add(SmallButton("Front 9", (_, _) => SetBlock(1, 9), "Game holes 1-9 play Studio holes 1-9; the holes past 9 are dropped."));
-        tableButtons.Controls.Add(SmallButton("Back 9", (_, _) => SetBlock(10, 18), "Game holes 1-9 play Studio holes 10-18; the document's back nine."));
-        tableButtons.Controls.Add(SmallButton("All 18", (_, _) => SetBlock(1, 18), "Eighteen game holes, one per Studio hole. A course holds at most 18."));
-        tableButtons.Controls.Add(SmallButton("Reset to 1-to-1", (_, _) => ResetTable(), "Every game hole plays the Studio hole of the same number again."));
-        tableButtons.Controls.Add(SmallButton("Export CSV", (_, _) => SaveCsv(), "Write the hole & tee table as the CSV the Course Studio editor reads back."));
-        tableButtons.Controls.Add(SmallButton("Import CSV", (_, _) => LoadCsv(), "Read a hole & tee table CSV; rows that cannot be used are reported, not guessed."));
-        tableButtons.Controls.Add(SmallButton("Add layout", (_, _) => AddLayout(), "A new tee/pin variant of the document being imported, starting as a copy of the table now shown. A course already in the library is edited on the Layouts page."));
-        tableButtons.Controls.Add(SmallButton("Make layouts from the document", (_, _) => MakeLayoutsFromDocument(), "One layout per tee colour x pin the document holds - the 9 layouts x 2 pins case."));
-        panel.Controls.Add(tableButtons);
-
-        _holeTable = new DataGridView
-        {
-            Location = new Point(4, 272),
-            Size = new Size(700, 200),
-            Anchor = AnchorStyles.Top | AnchorStyles.Left,
-            AllowUserToAddRows = false,
-            RowHeadersVisible = false,
-            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
-        };
-        FitTable(_holeTable, 290, 130);
-        _holeTable.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Game hole", FillWeight = 30, Name = "game" });
-        _holeTable.Columns.Add(new DataGridViewComboBoxColumn { HeaderText = "Studio hole", FillWeight = 40, Name = "source" });
-        _holeTable.Columns.Add(new DataGridViewComboBoxColumn { HeaderText = "Tee pad", FillWeight = 45, Name = "tee" });
-        _holeTable.Columns.Add(new DataGridViewComboBoxColumn { HeaderText = "Pad for an unmapped level", FillWeight = 45, Name = "pad" });
-        _holeTable.Columns.Add(new DataGridViewComboBoxColumn { HeaderText = "Pin", FillWeight = 30, Name = "pin" });
-        _holeTable.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Par", FillWeight = 25, Name = "par" });
-        _holeTable.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Distance", FillWeight = 45, Name = "distance", ReadOnly = true });
-        _holeTable.CellEndEdit += (_, e) => CaptureTableCell(e.RowIndex);
-        panel.Controls.Add(_holeTable);
-        _tableSummary = new Label { AutoSize = true };
 
         // The card column sits at the right edge of the page; a docked panel inside an AutoScroll page
         // moves the absolutely-placed controls beside it, so its x is set with the page's other right-edge
-        // controls instead.
+        // controls instead. The hole table is gone: a GlideLine document's holes, tee pads, pins and pars
+        // are installed as they are, and edited on the Course layouts page afterwards.
         var cardPanel = new Panel { Location = new Point(0, 200), Size = new Size(260, 300), Padding = new Padding(8, 4, 8, 4) };
         RightEdge(cardPanel, 286);
         cardPanel.Controls.Add(new Label { Text = "5 · Card", AutoSize = true, Dock = DockStyle.Top });
@@ -695,31 +657,37 @@ public sealed class MainForm : Form
             BorderStyle = BorderStyle.FixedSingle,
         };
         cardPanel.Controls.Add(_preview);
+        var cardButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Size = new Size(244, 34), WrapContents = false };
         var previewButton = SmallButton("Draw preview", (_, _) => DrawPreview(), "Draw the document top-down and show it here; it also becomes the selector card.");
-        previewButton.Dock = DockStyle.Bottom;
-        cardPanel.Controls.Add(previewButton);
+        var cardImport = SmallButton("Import card PNG", (_, _) => ImportCardImage(), "Choose a PNG picture to use as this course's selector card. It is copied into the course library and named in the course JSON; the card it replaces is backed up.");
+        cardButtons.Controls.Add(previewButton);
+        cardButtons.Controls.Add(cardImport);
+        cardPanel.Controls.Add(cardButtons);
         panel.Controls.Add(cardPanel);
 
-        // The install row sits below the hole table, in a flow panel rather than at fixed x: the summary,
-        // the two install buttons and the permission box are each a different width.
-        var installRow = new FlowLayoutPanel { Location = new Point(4, 506), Size = new Size(980, 46), WrapContents = false };
+        // The install row sits below the card, in a flow panel rather than at fixed x: the label, the
+        // install button and the credit box are each a different width.
+        var installRow = new FlowLayoutPanel { Location = new Point(4, 520), Size = new Size(980, 46), WrapContents = false };
         Stretch(installRow, 50);
-        installRow.Controls.Add(_tableSummary);
-        installRow.Controls.Add(new Label { Text = "6 · Install", AutoSize = true, Margin = new Padding(8, 8, 4, 0) });
+        installRow.Controls.Add(new Label { Text = "6 · Install", AutoSize = true, Margin = new Padding(0, 8, 4, 0) });
         _installButton = new Button { Text = "Install", Size = new Size(190, 30) };
         _installButton.Click += (_, _) => InstallChosen();
         installRow.Controls.Add(_installButton);
-        _sampleButton = new Button { Text = "Install the bundled sample", Size = new Size(160, 26) };
-        _sampleButton.Click += (_, _) => Run("installing the bundled sample course", () =>
+        installRow.Controls.Add(new Label
         {
-            var entry = _runner.InstallSampleCourse();
-            RefreshCourses();
-            WriteLine(entry.Problem.Length > 0 ? entry.Problem : $"{entry.Id} validates.");
+            Text = "Credit note - where this course's art came from:",
+            AutoSize = true,
+            Margin = new Padding(12, 8, 4, 0),
         });
-        installRow.Controls.Add(_sampleButton);
-        installRow.Controls.Add(new Label { Text = "Asset permission reference (mod page URL or written permission):", AutoSize = true, Margin = new Padding(8, 8, 4, 0) });
         _permission = new TextBox { Width = 200 };
         installRow.Controls.Add(_permission);
+        Tip(_permission, "A mod page URL, or a line saying you may use the assets. Recorded with the course so credit travels with it; left empty, nothing is claimed.");
+        installRow.Controls.Add(new Label
+        {
+            Text = "Hole lengths, pars, tee pads and pins are installed from the document as they are - edit them on the Course layouts tab.",
+            AutoSize = true,
+            Margin = new Padding(12, 8, 4, 0),
+        });
         panel.Controls.Add(installRow);
         return panel;
     }
@@ -862,18 +830,15 @@ public sealed class MainForm : Form
         Tip(_units, "Units this window shows. The course files always hold metres.");
         Tip(_refresh, "Re-read the game, the plugin folder, the library and the catalog.");
         Tip(_openEditor, "Open the offline Course Studio editor for this plugin folder.");
-        Tip(_documentPath, "A GlideLine Studio .dgcourse.json. Drop it anywhere in this window instead.");
+        Tip(_documentPath, "A GlideLine course file: JSON, whatever the extension Studio gave it. Drop it anywhere in this window instead.");
         Tip(_courseName, "The name the game shows. Blank keeps the document's own name.");
         Tip(_courseId, "The course id: the file in Courses, the map folder and the scene name.");
         Tip(_baseCourse, "The game course whose runtime layout these holes are placed over. Its hole lengths come from the catalog the game wrote.");
         Tip(_playBuild, "Build the scene: Studio assets, tree export, Unity build, then the bundle in the library. Minutes.");
         Tip(_playOnBase, "No Unity build: holes, tee pads, pins, card and par from the document over a game course.");
-        Tip(_layoutPick, "The layout of the document being imported; every layout here is converted into the new course. Layout variants of a course that is already installed are edited on the Layouts page.");
-        Tip(_holeCountPick, "How many holes the course plays; rows past it are dropped.");
         Tip(_installButton, "Do whatever the How it plays choice above says. Enter also runs it.");
-        Tip(_sampleButton, "Install the sample course this package ships, as it is, to edit in the web editor.");
         Tip(_preview, "The document drawn top-down; it becomes the course card.");
-        Tip(_permission, "Where the map's assets may be shared: the mod page URL or a written permission. Needed to export a course with an imported map.");
+        Tip(_permission, "Credit for this course's art: the mod page URL, or a line saying you may use it. Recorded with the course so the credit travels with it; needed to export a course with an imported map.");
         Tip(_palletPath, "A BONELAB pallet ZIP, or the folder you extracted it into.");
         Tip(_palletPage, "The mod page this pallet came from. Recorded in the ledger as attribution; it is not a legal determination.");
         Tip(_scenePick, "A scene the pallet's catalog carries a Unity bundle for. Scenes with no bundle are not offered.");
@@ -1017,7 +982,9 @@ public sealed class MainForm : Form
 
     Panel BuildMapRow(MapEntry map)
     {
-        var row = new Panel { Size = new Size(980, 106), BorderStyle = BorderStyle.FixedSingle, Padding = new Padding(8) };
+        // Every line gets its own row and the buttons get their own band below them. Sharing a y with a
+        // label is what made this row read as crammed text pressed against the button.
+        var row = new Panel { Size = new Size(980, 136), BorderStyle = BorderStyle.FixedSingle, Padding = new Padding(8) };
         var name = new Label { Text = $"{map.Name} ({map.Id})", AutoSize = true, Font = new Font(Font.FontFamily, 10, FontStyle.Bold), Location = new Point(8, 6) };
         row.Controls.Add(name);
         var badge = new Label { Text = map.MapBadge, AutoSize = true, Location = new Point(8, 28) };
@@ -1035,17 +1002,28 @@ public sealed class MainForm : Form
         row.Controls.Add(detail);
         if (map.HasCourse)
         {
-            row.Controls.Add(new Label { Text = $"played by {map.CourseName} ({map.CourseId})", AutoSize = true, Location = new Point(8, 72) });
+            row.Controls.Add(new Label { Text = $"played by {map.CourseName} ({map.CourseId})", AutoSize = true, Location = new Point(8, 74) });
+        }
+        if (File.Exists(map.PreviewFile))
+        {
+            row.Controls.Add(new Label
+            {
+                Text = "overview: " + LibraryState.RelativeTo(_state.PluginFolder, map.PreviewFile),
+                AutoSize = true,
+                Location = new Point(8, 96),
+            });
         }
 
-        var buttons = new FlowLayoutPanel { Location = new Point(8, 80), Size = new Size(row.Width - 16, 24), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+        var buttons = new FlowLayoutPanel
+        {
+            Location = new Point(8, 114),
+            Size = new Size(row.Width - 16, 24),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            WrapContents = false,
+        };
         var open = RowButton("Open folder", (_, _) =>
             _runner.OpenFolder(map.Exists ? Path.GetDirectoryName(map.BundleFile) ?? _state.MapsFolder : _state.MapsFolder));
         buttons.Controls.Add(open);
-        if (File.Exists(map.PreviewFile))
-        {
-            row.Controls.Add(new Label { Text = "overview: " + LibraryState.RelativeTo(_state.PluginFolder, map.PreviewFile), AutoSize = true, Location = new Point(130, 84) });
-        }
         row.Controls.Add(buttons);
         Tip(open, "Open the folder this bundle sits in.");
         return row;
@@ -1073,11 +1051,11 @@ public sealed class MainForm : Form
         row.Controls.Add(status);
         var detail = new Label { Text = entry.SummaryLine(_state.Settings.Units == "feet"), AutoSize = true, Location = new Point(8, 52) };
         row.Controls.Add(detail);
-        var pars = new Label { Text = "par " + entry.ParLine(), AutoSize = true, Location = new Point(8, 72) };
-        row.Controls.Add(pars);
+        // Par is not shown here: which par a hole plays depends on the layout the game is on, and that is
+        // the Course layouts page's table. This line says only what the course file always carries.
         if (!string.IsNullOrEmpty(entry.SourceDocument))
         {
-            var from = new Label { Text = "from " + Path.GetFileName(entry.SourceDocument), AutoSize = true, Location = new Point(400, 72) };
+            var from = new Label { Text = "from " + Path.GetFileName(entry.SourceDocument), AutoSize = true, Location = new Point(8, 72) };
             row.Controls.Add(from);
         }
 
@@ -1149,9 +1127,10 @@ public sealed class MainForm : Form
 
         // The page is rows, not fixed coordinates: the buttons, the naming row, the hole table, Save and the
         // note each get a row of their own, so a wrapped sentence or a taller table never lands on a button.
-        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(8) };
+        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(8) };
         body.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         body.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+        body.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         body.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -1176,6 +1155,18 @@ public sealed class MainForm : Form
         naming.Controls.Add(_layoutDefault);
         body.Controls.Add(naming, 0, 1);
 
+        // How many holes the course plays lives here, not on the Import page: a GlideLine document is
+        // installed with every hole it holds, and trimming is a decision about the installed course.
+        var holes = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
+        holes.Controls.Add(new Label { Text = "Holes this course plays:", AutoSize = true, Padding = new Padding(4, 6, 4, 4) });
+        _layoutHoleCount = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 60, Margin = new Padding(2, 4, 8, 2) };
+        for (int count = 1; count <= HolePlan.MaxHoles; count++) _layoutHoleCount.Items.Add(count);
+        holes.Controls.Add(_layoutHoleCount);
+        _layoutTrimButton = SmallButton("Trim to this many", (_, _) => TrimLayoutHoles(), "Drop the holes past this number from the course: its hole list, and any layout override naming a hole past it. The course JSON is backed up, and this cannot be undone except by importing the course again.");
+        holes.Controls.Add(_layoutTrimButton);
+        holes.Controls.Add(new Label { Text = "Pars, lengths, tee pads and pins are edited in the table below.", AutoSize = true, Padding = new Padding(10, 6, 4, 4), ForeColor = Color.DarkGreen });
+        body.Controls.Add(holes, 0, 2);
+
         _layoutTable = new DataGridView
         {
             Dock = DockStyle.Fill,
@@ -1189,12 +1180,12 @@ public sealed class MainForm : Form
         _layoutTable.Columns.Add(new DataGridViewComboBoxColumn { HeaderText = "Tee pad", FillWeight = 35, Name = "tee" });
         _layoutTable.Columns.Add(new DataGridViewComboBoxColumn { HeaderText = "Pin", FillWeight = 35, Name = "pin" });
         _layoutTable.CellEndEdit += (_, e) => CaptureLayoutCell(e.RowIndex);
-        body.Controls.Add(_layoutTable, 0, 2);
+        body.Controls.Add(_layoutTable, 0, 3);
 
         var save = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         _layoutSaveButton = SmallButton("Save layouts to the course", (_, _) => SaveLayoutVariants(), "Writes the layout list onto this course file: staged, read back through the loader's own schema, then installed. The previous course JSON is kept.");
         save.Controls.Add(_layoutSaveButton);
-        body.Controls.Add(save, 0, 3);
+        body.Controls.Add(save, 0, 4);
 
         var note = new Label
         {
@@ -1205,7 +1196,7 @@ public sealed class MainForm : Form
             ForeColor = Color.DarkGreen,
         };
         Wrap(note, 16);
-        body.Controls.Add(note, 0, 4);
+        body.Controls.Add(note, 0, 5);
         panel.Controls.Add(body, 0, 1);
         return panel;
     }
@@ -1310,6 +1301,84 @@ public sealed class MainForm : Form
         var chosen = _layoutEdits.FirstOrDefault(value => value.ToString() == keep) ?? _layoutEdits[0];
         _layoutVariantPick.SelectedItem = chosen;
         ShowLayoutVariant();
+        RefreshLayoutHoleCount(baseHoles.Count);
+    }
+
+    /// <summary>The hole-count control, read from the course rather than typed.</summary>
+    void RefreshLayoutHoleCount(int holeCount)
+    {
+        _layoutHoleCount.SelectedIndex = Math.Clamp(holeCount, 1, HolePlan.MaxHoles) - 1;
+        _layoutTrimButton.Enabled = _layoutCourse != null && holeCount > 1;
+    }
+
+    /// <summary>How many holes the course shown plays.</summary>
+    internal int LayoutHoleCount() => _layoutCourse == null ? 0 : _layoutCourse.CourseJson.GetEffectiveHoles("").Count;
+
+    /// <summary>Drop the holes past a number from the installed course, then read the page back.</summary>
+    internal bool TrimLayoutHolesForChecks(int count)
+    {
+        var entry = _layoutCourse;
+        if (entry == null) return false;
+        if (!_runner.TrimCourseHoles(entry, count)) return false;
+        RefreshState();
+        RefreshCourses();
+        RefreshLayouts();
+        ChooseLayoutCourse(entry.Id);
+        return true;
+    }
+
+    /// <summary>Every control caption on a page, deepest first - what a check reads instead of a screenshot.</summary>
+    static IEnumerable<string> PageTexts(Control page)
+    {
+        foreach (Control control in page.Controls) if (control.Text.Length > 0) yield return control.Text;
+        foreach (Control control in page.Controls)
+            foreach (var text in PageTexts(control)) yield return text;
+    }
+
+    /// <summary>What the Installed courses rows say. Par is not among them: it depends on the layout.</summary>
+    internal IReadOnlyList<string> CourseRowText() => PageTexts(_courseRows).ToList();
+
+    /// <summary>What the Import page says.</summary>
+    internal IReadOnlyList<string> ImportPageText() => PageTexts(_studioPanel).ToList();
+
+    /// <summary>What the Course layouts page says.</summary>
+    internal IReadOnlyList<string> LayoutPageText() => PageTexts(_layoutTable.Parent!).ToList();
+
+    /// <summary>
+    /// The Maps rows as geometry: the lowest point any text reaches and the top of the button band, per row.
+    /// A button band that starts above the last line of text is the crammed row this fixed.
+    /// </summary>
+    internal IReadOnlyList<(string Text, int ButtonsTop)> MapRowGeometry()
+    {
+        var rows = new List<(string, int)>();
+        foreach (Control row in _mapRows.Controls)
+        {
+            int lowest = 0;
+            int buttonsTop = int.MaxValue;
+            foreach (Control control in row.Controls)
+            {
+                if (control is FlowLayoutPanel) { buttonsTop = control.Location.Y; continue; }
+                lowest = Math.Max(lowest, control.Location.Y + control.Height);
+            }
+            rows.Add(($"text down to {lowest}, buttons from {buttonsTop}", buttonsTop));
+        }
+        return rows;
+    }
+
+    void TrimLayoutHoles()
+    {
+        var entry = _layoutCourse;
+        if (entry == null)
+        {
+            WriteLine("No course chosen.");
+            return;
+        }
+        int count = _layoutHoleCount.SelectedIndex + 1;
+        Run($"trimming '{entry.Id}' to {count} holes", () =>
+        {
+            if (!TrimLayoutHolesForChecks(count)) return;
+            WriteLine($"'{entry.Id}' now plays {count} hole(s).");
+        });
     }
 
     /// <summary>The window's unit choice: feet is what a player reads, metres is what the course file holds.</summary>
@@ -1966,7 +2035,7 @@ public sealed class MainForm : Form
 
     void ChooseDocument()
     {
-        var dialog = new OpenFileDialog { Filter = "GlideLine course document (*.dgcourse.json)|*.dgcourse.json|JSON (*.json)|*.json", Title = "Choose a GlideLine course file" };
+        var dialog = new OpenFileDialog { Filter = "GlideLine course file (*.json)|*.json|All files (*.*)|*.*", Title = "Choose a GlideLine course file" };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         LoadDocument(dialog.FileName);
     }
@@ -1990,8 +2059,6 @@ public sealed class MainForm : Form
         foreach (var problem in document.Problems) WriteLine(problem);
         if (!document.IsStudioDocument)
         {
-            _layoutPick.Items.Clear();
-            _holeTable.Rows.Clear();
             _preview.Image = null;
             RefreshImportControls();
             return;
@@ -2000,248 +2067,22 @@ public sealed class MainForm : Form
         if (_courseName.Text.Length == 0) _courseName.Text = document.Name;
         _draft.DocumentPath = path;
         _draft.LayoutPlans.Clear();
-        _addedLayouts.Clear();
-        _holeCountPick.SelectedIndex = Math.Min(document.Holes.Count, HolePlan.MaxHoles) - 1;
-        FillLayoutPick();
-        RebuildTable();
-        DrawPreview();
-        RefreshImportControls();
-    }
-
-    /// <summary>The layout dropdown: the document's own layouts first, then any layout added in the window.</summary>
-    void FillLayoutPick()
-    {
-        _layoutPick.Items.Clear();
-        if (_document != null)
-        {
-            foreach (var layout in _document.Layouts)
-                _layoutPick.Items.Add(new LayoutChoice { Id = layout.Id, Name = string.IsNullOrEmpty(layout.Name) ? layout.Id : layout.Name });
-        }
-        foreach (var name in _addedLayouts)
-            _layoutPick.Items.Add(new LayoutChoice { Id = LayoutIdFrom(name), Name = name });
-        var preferred = _document?.Layouts.FirstOrDefault(layout => layout.Id == _document.ActiveLayout)?.Id;
-        if (_layoutPick.Items.Count == 0) { _draft.EditedLayoutId = ""; return; }
-        var match = _layoutPick.Items.Cast<LayoutChoice>().FirstOrDefault(item => item.Id == preferred);
-        _layoutPick.SelectedItem = match ?? _layoutPick.Items[0];
-    }
-
-    void SelectLayout()
-    {
-        var choice = _layoutPick.SelectedItem as LayoutChoice;
-        if (choice == null || _document == null) return;
-        _draft.EditedLayoutId = choice.Id;
-        if (!_draft.LayoutPlans.ContainsKey(choice.Id))
-        {
-            var count = _holeCountPick.SelectedIndex >= 0 ? _holeCountPick.SelectedIndex + 1 : _document.Holes.Count;
-            _draft.LayoutPlans[choice.Id] = HolePlan.FromDocument(_document, choice.Id, count);
-        }
-        RebuildTable();
-    }
-
-    /// <summary>A layout in the dropdown: its id for the plan file, its name for the window.</summary>
-    sealed class LayoutChoice
-    {
-        public string Id = "";
-        public string Name = "";
-        public override string ToString() => Name;
-    }
-
-    void RebuildTable()
-    {
-        var document = _document;
-        if (document == null) return;
-        var plan = _draft.PlanFor(_draft.EditedLayoutId);
-        var sources = document.Holes.Select(hole => hole.Number).ToList();
-        var levels = HolePlan.LevelsToShow(document);
-        var pins = HolePlan.PinsToShow(document);
-
-        _holeTable.Rows.Clear();
-        ((DataGridViewComboBoxColumn)_holeTable.Columns["source"]).DataSource = sources;
-        ((DataGridViewComboBoxColumn)_holeTable.Columns["tee"]).DataSource = levels;
-        ((DataGridViewComboBoxColumn)_holeTable.Columns["pad"]).DataSource = HolePlan.PadNames;
-        ((DataGridViewComboBoxColumn)_holeTable.Columns["pin"]).DataSource = pins;
-        _holeCountPick.SelectedIndex = Math.Min(plan.HoleCount, HolePlan.MaxHoles) - 1;
-        for (int position = 1; position <= plan.HoleCount; position++)
-        {
-            var row = plan.HoleAt(position);
-            var sourceValue = sources.Contains(row.SourceHole) ? row.SourceHole : (sources.Count > 0 ? sources[0] : position);
-            var teeValue = levels.Contains(row.TeeLevel) ? row.TeeLevel : (levels.Count > 0 ? levels[0] : "");
-            var padValue = row.LevelHasGamePad ? HolePlan.PadForLevel(teeValue) : HolePlan.PadNames.Contains(row.PadChoice) ? row.PadChoice : "";
-            var pinValue = pins.Contains(row.PinWord) ? row.PinWord : (pins.Count > 0 ? pins[0] : "");
-            var index = _holeTable.Rows.Add(position, sourceValue, teeValue,
-                row.LevelHasGamePad ? "" : padValue, pinValue,
-                row.Par ?? HolePlan.ParForDistance(row.DistanceFeet, row.TeeLevel, row.Foliage),
-                CourseEntry.LengthText(row.DistanceFeet, _state.Settings.Units == "feet"));
-            _holeTable.Rows[index].Cells["tee"].Style.BackColor = HolePlan.PadColor(row.Pad);
-        }
-
-        var named = levels.Where(level => HolePlan.PadForLevel(level).Length == 0).ToList();
-        _tableSummary.Text = $"{plan.HoleCount} holes, {CourseEntry.LengthText(plan.TotalFeet(), _state.Settings.Units == "feet")}"
-            + (named.Count > 0 ? $"; tees with no game pad: {string.Join("/", named)} (they play the Default pad)" : "");
-    }
-
-    void CaptureTableCell(int rowIndex)
-    {
-        var document = _document;
-        if (document == null || rowIndex < 0 || rowIndex >= _holeTable.Rows.Count) return;
-        var row = _draft.PlanFor(_draft.EditedLayoutId).HoleAt(rowIndex + 1);
-        var source = _holeTable.Rows[rowIndex].Cells["source"].Value;
-        if (source != null && int.TryParse(source.ToString(), out var number)) row.SourceHole = number;
-        var tee = _holeTable.Rows[rowIndex].Cells["tee"].Value as string;
-        if (!string.IsNullOrEmpty(tee)) row.TeeLevel = tee.ToLowerInvariant();
-        var pad = _holeTable.Rows[rowIndex].Cells["pad"].Value as string;
-        if (!string.IsNullOrEmpty(pad)) row.PadChoice = HolePlan.PadFromWord(pad);
-        var pin = _holeTable.Rows[rowIndex].Cells["pin"].Value as string;
-        if (!string.IsNullOrEmpty(pin)) row.PinWord = pin.ToLowerInvariant();
-        var par = _holeTable.Rows[rowIndex].Cells["par"].Value;
-        if (par != null && int.TryParse(par.ToString(), out var parValue)) row.Par = Math.Clamp(parValue, 1, 8);
-        _holeTable.Rows[rowIndex].Cells["distance"].Value = CourseEntry.LengthText(
-            document.HoleByNumber(row.SourceHole)?.DistanceFeet ?? row.DistanceFeet, _state.Settings.Units == "feet");
-        _holeTable.Rows[rowIndex].Cells["tee"].Style.BackColor = HolePlan.PadColor(row.Pad);
-    }
-
-    void SetCount(int count)
-    {
-        _draft.PlanFor(_draft.EditedLayoutId).SetHoleCount(count);
-        _holeCountPick.SelectedIndex = Math.Min(count, HolePlan.MaxHoles) - 1;
-        RebuildTable();
-    }
-
-    /// <summary>
-    /// The quick choices: Front 9, Back 9, All 18. The plan re-pairs game holes onto the Studio holes
-    /// this block names; the holes past the block are dropped, exactly as the converter drops them.
-    /// </summary>
-    void SetBlock(int first, int last)
-    {
-        var document = _document;
-        if (document == null) return;
-        var sources = document.Holes.Select(hole => hole.Number).ToList();
-        var want = Enumerable.Range(first, last - first + 1).Where(sources.Contains).ToList();
-        if (want.Count == 0)
-        {
-            WriteLine($"The document has no Studio holes {first}-{last}, so that block cannot be played.");
-            return;
-        }
-        var plan = _draft.PlanFor(_draft.EditedLayoutId);
-        plan.Holes.Clear();
-        plan.HoleCount = want.Count;
-        for (int position = 1; position <= want.Count; position++) plan.HoleAt(position).SourceHole = want[position - 1];
-        plan.NormalizeLevels(document);
-        _holeCountPick.SelectedIndex = plan.HoleCount - 1;
-        RebuildTable();
-    }
-
-    /// <summary>Game hole N plays Studio hole N, the document's own pairing, for every hole it holds.</summary>
-    void ResetTable()
-    {
-        var document = _document;
-        if (document == null) return;
-        var layout = _layoutPick.SelectedItem as LayoutChoice;
-        var plan = HolePlan.FromDocument(document, layout?.Id ?? _draft.EditedLayoutId, document.Holes.Count);
+        _cardImage = "";
+        // The document's own holes are installed as they are - game hole N plays Studio hole N, each with
+        // the tee, pin, length and par the document carries. Pars, pads and pins are edited afterwards on
+        // the Course layouts page.
+        var baseLayout = document.Layouts.FirstOrDefault(layout => layout.Id == document.ActiveLayout) ?? document.Layouts.FirstOrDefault();
+        var plan = HolePlan.FromDocument(document, baseLayout?.Id ?? "", document.Holes.Count);
         _draft.LayoutPlans[plan.LayoutId] = plan;
         _draft.EditedLayoutId = plan.LayoutId;
-        _holeCountPick.SelectedIndex = plan.HoleCount - 1;
-        RebuildTable();
-        WriteLine("Reset to 1-to-1: every game hole plays the Studio hole of the same number.");
-    }
-
-    /// <summary>Add a layout with a name; it starts as a copy of the table now shown.</summary>
-    void AddLayout()
-    {
-        var name = AskPrompt.Ask(this, "Name the new layout", "e.g. Blue B");
-        if (string.IsNullOrWhiteSpace(name)) return;
-        var id = LayoutIdFrom(name);
-        if (_addedLayouts.Contains(name) || _document?.Layouts.Any(layout => layout.Id == id) == true)
-        {
-            WriteLine($"A layout named '{name}' is already in this plan.");
-            return;
-        }
-        var copy = _draft.PlanFor(_draft.EditedLayoutId).Clone(id, name.Trim());
-        _draft.LayoutPlans[id] = copy;
-        _addedLayouts.Add(name.Trim());
-        FillLayoutPick();
-        _layoutPick.SelectedItem = id;
-        WriteLine($"Added layout '{name.Trim()}' (id {id}) carrying the {copy.HoleCount} hole(s) the table held.");
-    }
-
-    /// <summary>
-    /// One layout per tee colour the document holds x one pin letter it holds, each playing the document's
-    /// holes. This is the 9 layouts x 2 pins case the plan names; the person edits the tables afterwards.
-    /// </summary>
-    void MakeLayoutsFromDocument()
-    {
-        var document = _document;
-        if (document == null || !document.IsStudioDocument) return;
-        var levels = HolePlan.LevelsToShow(document);
-        var pins = HolePlan.PinsToShow(document);
-        _addedLayouts.Clear();
-        _draft.LayoutPlans.Clear();
-        for (int levelIndex = 0; levelIndex < levels.Count; levelIndex++)
-        {
-            for (int pinIndex = 0; pinIndex < pins.Count; pinIndex++)
-            {
-                var level = levels[levelIndex];
-                var pin = pins[pinIndex];
-                var id = LayoutIdFrom($"{level}-{pin}");
-                var name = $"{level.ToUpperInvariant()} {pin.ToUpperInvariant()}";
-                var plan = HolePlan.FromDocument(document, document.Layouts.FirstOrDefault()?.Id ?? "", document.Holes.Count);
-                plan.LayoutId = id;
-                plan.LayoutName = name;
-                plan.Tee = level;
-                plan.Pin = pin;
-                foreach (var position in Enumerable.Range(1, plan.HoleCount))
-                {
-                    plan.HoleAt(position).TeeLevel = level;
-                    plan.HoleAt(position).PinWord = pin;
-                }
-                _draft.LayoutPlans[id] = plan;
-                _addedLayouts.Add(name);
-            }
-        }
-        FillLayoutPick();
-        if (_layoutPick.Items.Count > 0) _layoutPick.SelectedIndex = 0;
-        WriteLine($"Made {_addedLayouts.Count} layout(s) from the document: {string.Join(" ", levels)} x {string.Join(" ", pins)}. "
-            + "Each plays every hole; trim or remap the tables as you want.");
-    }
-
-    static string LayoutIdFrom(string name)
-    {
-        var chars = name.Trim().ToLowerInvariant().Where(c => char.IsLetterOrDigit(c) || c == '-' || c == '_').ToArray();
-        var id = new string(chars);
-        return id.Length == 0 ? "layout" : id;
+        DrawPreview();
+        RefreshImportControls();
     }
 
     void OpenLink(string url, string what)
     {
         _runner.Scripts.OpenUrl(url);
         WriteLine("opened " + what + " in the browser: " + url);
-    }
-
-    void LoadCsv()
-    {
-        var dialog = new OpenFileDialog { Filter = "Hole & tee table CSV (*.csv)|*.csv|All files (*.*)|*.*", Title = "Load a hole & tee table" };
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        try
-        {
-            var plan = HolePlan.ParseCsv(File.ReadAllText(dialog.FileName), _draft.EditedLayoutId);
-            var current = _draft.PlanFor(_draft.EditedLayoutId);
-            current.Holes = plan.Holes;
-            current.HoleCount = plan.HoleCount;
-            RebuildTable();
-            WriteLine($"Read {plan.HoleCount} hole row(s) from {Path.GetFileName(dialog.FileName)}.");
-        }
-        catch (Exception error)
-        {
-            WriteLine("That CSV was not read: " + error.Message);
-        }
-    }
-
-    void SaveCsv()
-    {
-        var dialog = new SaveFileDialog { FileName = _draft.CourseId + "-hole-tee.csv", Filter = "Hole & tee table CSV (*.csv)|*.csv", Title = "Save the hole & tee table" };
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        File.WriteAllText(dialog.FileName, _draft.PlanFor(_draft.EditedLayoutId).ToCsv());
-        WriteLine("Saved " + Path.GetFileName(dialog.FileName) + "; the editor reads this shape back.");
     }
 
     void DrawPreview()
@@ -2271,8 +2112,38 @@ public sealed class MainForm : Form
         var png = Path.Combine(_runner.StagingRoot, "preview.png");
         CardImage.BmpToPng(bmp, png);
         using var stream = new FileStream(png, FileMode.Open, FileAccess.Read);
+        _preview.Image?.Dispose();
         _preview.Image = new Bitmap(Image.FromStream(stream));
-        WriteLine("Preview drawn from the document.");
+        _cardImage = "";
+        WriteLine("Preview drawn from the document; it becomes the card when the course is installed.");
+    }
+
+    /// <summary>
+    /// Choose a PNG picture to be this course's selector card. The file is read here and shown, and copied
+    /// into the course library with the course when Install runs; the card it replaces is backed up first.
+    /// </summary>
+    void ImportCardImage()
+    {
+        if (_document is null || !_document.IsStudioDocument)
+        {
+            WriteLine("Choose a GlideLine course file first - the card is installed with the course.");
+            return;
+        }
+        var dialog = new OpenFileDialog { Filter = "Card picture (*.png)|*.png|All files (*.*)|*.*", Title = "Choose a PNG picture for the course card" };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            using var stream = new FileStream(dialog.FileName, FileMode.Open, FileAccess.Read);
+            using var picture = Image.FromStream(stream);
+            _preview.Image?.Dispose();
+            _preview.Image = new Bitmap(picture);
+            _cardImage = dialog.FileName;
+            WriteLine($"card picture chosen: {Path.GetFileName(dialog.FileName)} - Install copies it into the course library.");
+        }
+        catch (Exception error)
+        {
+            WriteLine($"That PNG was not read: {error.Message}");
+        }
     }
 
     /// <summary>The single Install button: it does whatever the How it plays choice says.</summary>
@@ -2302,7 +2173,7 @@ public sealed class MainForm : Form
             }
             if (choice.NewId.Length > 0) _courseId.Text = choice.NewId;
             if (choice.KeepLayouts) RecoverInstalledLayouts(courseId, document);
-            else ResetTable();
+            else PlanFromDocument(document);
         }
         DraftFromWindow();
         var plan = _draft.PlanFor(_draft.EditedLayoutId);
@@ -2315,9 +2186,23 @@ public sealed class MainForm : Form
         Run(exists ? "updating the course's holes, tee pads, pins, card and par" : "installing the course's layout", () =>
         {
             var entry = _runner.PortLayout(_draft);
+            if (_cardImage.Length > 0) _runner.InstallCardImage(_cardImage, entry);
             RefreshCourses();
             WriteLine(entry.Problem.Length > 0 ? entry.Problem : $"{entry.Id} validates.");
         });
+    }
+
+    /// <summary>
+    /// The plan from the document as it stands: game hole N plays Studio hole N, with the tee, pin, length
+    /// and par the document carries. This is what Install writes; the Course layouts page edits them after.
+    /// </summary>
+    void PlanFromDocument(StudioDocument document)
+    {
+        var baseLayout = document.Layouts.FirstOrDefault(layout => layout.Id == document.ActiveLayout) ?? document.Layouts.FirstOrDefault();
+        var plan = HolePlan.FromDocument(document, baseLayout?.Id ?? "", document.Holes.Count);
+        _draft.LayoutPlans.Clear();
+        _draft.LayoutPlans[plan.LayoutId] = plan;
+        _draft.EditedLayoutId = plan.LayoutId;
     }
 
     /// <summary>
@@ -2331,7 +2216,7 @@ public sealed class MainForm : Form
         if (recovered == null)
         {
             WriteLine("The installed course's layouts could not be read back; choose Use the document's layouts.");
-            ResetTable();
+            PlanFromDocument(document);
             return;
         }
         var notes = new List<string>();
@@ -2340,8 +2225,6 @@ public sealed class MainForm : Form
         foreach (var line in notes) WriteLine("layout re-applied: " + line);
         _draft.LayoutPlans[recovered.Plan.LayoutId] = recovered.Plan;
         _draft.EditedLayoutId = recovered.Plan.LayoutId;
-        _holeCountPick.SelectedIndex = Math.Min(recovered.Plan.HoleCount, HolePlan.MaxHoles) - 1;
-        RebuildTable();
     }
 
     /// <summary>The Update question: which layouts to play, and whether to keep the id.</summary>
@@ -2448,22 +2331,25 @@ public sealed class MainForm : Form
             0 => "This needs the catalog the game writes. Open Disc Golf Masters and pick a course in its selector, then press Refresh.",
             _ => $"Base courses read from the catalog the game wrote ({_catalogCourses.Count} courses).",
         };
-        _needUnity.Visible = string.IsNullOrEmpty(_state.UnityExe);
-        _needUnity.Text = string.IsNullOrEmpty(_state.UnityVersion)
-            ? "Install the Unity editor with Unity Hub"
-            : $"Install Unity {_state.UnityVersion} with Unity Hub";
-        _needNode.Visible = string.IsNullOrEmpty(_state.NodeExe);
-        _needStudio.Visible = string.IsNullOrEmpty(_state.StudioRoot);
-        _needHarness.Visible = string.IsNullOrEmpty(_state.StudioRoot) || !File.Exists(Path.Combine(_state.StudioRoot, "node_modules"));
-        _needPanel.Visible = hasDocument && !canBuild;
+        _needUnity.Visible = true;
+        _needNode.Visible = true;
+        _needStudio.Visible = true;
+        var missing = new List<string>();
+        if (string.IsNullOrEmpty(_state.UnityExe)) missing.Add(string.IsNullOrEmpty(_state.UnityVersion) ? "the Unity editor" : $"Unity {_state.UnityVersion}");
+        if (string.IsNullOrEmpty(_state.NodeExe)) missing.Add("Node.js");
+        if (string.IsNullOrEmpty(_state.StudioRoot)) missing.Add("a GlideLine checkout");
+        else if (!File.Exists(Path.Combine(_state.StudioRoot, "node_modules"))) missing.Add("npm install run in the GlideLine checkout");
+        _needHarness.Text = missing.Count == 0
+            ? "All three are found on this machine, so Install can build the map."
+            : "Missing: " + string.Join("; ", missing) + ". Install them, then press Refresh in the Settings row.";
+        _needHarness.Visible = true;
+        _needPanel.Visible = _radioStudio.Checked;
         _playBuild.Enabled = hasDocument && canBuild;
         _playOnBase.Enabled = hasDocument;
-        if (!hasDocument) _playOnBase.Checked = true;
         if (!canBuild && _playBuild.Checked) _playOnBase.Checked = true;
         _installButton.Text = hasDocument && File.Exists(Path.Combine(_state.CoursesFolder, _draft.DefaultCourseId() + ".json"))
             ? "Update\u2026" : "Install";
         _installButton.Enabled = hasDocument && hasBase;
-        _holeTable.Enabled = hasDocument;
         _preview.Enabled = hasDocument;
     }
 
@@ -2630,21 +2516,6 @@ public sealed class MainForm : Form
             RefreshCourses();
             WriteLine(entry.Problem.Length > 0 ? entry.Problem : $"{entry.Id} validates.");
         });
-    }
-}
-
-/// <summary>A one-line text question: a layout name, or the id to install a course under.</summary>
-static class AskPrompt
-{
-    public static string Ask(IWin32Window owner, string title, string hint)
-    {
-        var form = new Form { Text = title, ClientSize = new Size(460, 120), StartPosition = FormStartPosition.CenterParent };
-        form.Controls.Add(new Label { Text = hint, AutoSize = true, Location = new Point(12, 10) });
-        var input = new TextBox { Location = new Point(12, 40), Width = 420 };
-        form.Controls.Add(input);
-        form.Controls.Add(new Button { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(300, 76) });
-        form.Controls.Add(new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new Point(390, 76) });
-        return form.ShowDialog(owner) == DialogResult.OK ? input.Text : "";
     }
 }
 

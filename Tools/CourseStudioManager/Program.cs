@@ -82,6 +82,28 @@ public static class Program
                     var entry = FindCourse(runner.State, id);
                     return runner.SetCourseLayouts(entry, Require(args, 2, "a layout table JSON")) ? 0 : 1;
                 });
+            case "--trim-holes":
+                // Shorten an installed course to its first N holes, dropping layout overrides past them.
+                return RunCommand(appDirectory, runner =>
+                {
+                    var id = Require(args, 1, "a course id");
+                    var entry = FindCourse(runner.State, id);
+                    if (!int.TryParse(Require(args, 2, "a hole count"), out var count))
+                    {
+                        Console.WriteLine("The hole count is a number of holes, not '" + args[2] + "'.");
+                        return 2;
+                    }
+                    return runner.TrimCourseHoles(entry, count) ? 0 : 1;
+                });
+            case "--install-card":
+                // A PNG picture as the course's selector card, named in the course JSON; the card it
+                // replaces is backed up.
+                return RunCommand(appDirectory, runner =>
+                {
+                    var id = Require(args, 1, "a course id");
+                    var entry = FindCourse(runner.State, id);
+                    return runner.InstallCardImage(Require(args, 2, "a PNG card picture"), entry) ? 0 : 1;
+                });
             case "--export-zip":
                 return RunCommand(appDirectory, runner =>
                 {
@@ -192,6 +214,10 @@ public static class Program
         "  CourseStudioManager.exe --remove-course <course-id>",
         "  CourseStudioManager.exe --set-layouts <course-id> <layouts.json>",
         "      writes the layout table onto an installed course; the previous course JSON is kept",
+        "  CourseStudioManager.exe --trim-holes <course-id> <count>",
+        "      shortens an installed course to its first holes; overrides naming holes past them are dropped",
+        "  CourseStudioManager.exe --install-card <course-id> <card.png>",
+        "      installs a PNG picture as the course's card and names it in the course JSON",
         "  CourseStudioManager.exe --export-zip <course-id> [--out <zip>] [--permission <url or written permission>]",
         "  CourseStudioManager.exe --import-doc <document.dgcourse.json> [same switches]",
         "      builds the GlideLine map when Unity and its project are here, ports the layout when they are not",

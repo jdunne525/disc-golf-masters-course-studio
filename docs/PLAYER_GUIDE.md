@@ -30,10 +30,11 @@ The window has three tabs and needs no command line.
 
 **Courses** lists every course in your library with where it came from (**GLIDELINE** or **BONELAB**, or
 nothing for a course you made in Course Studio or the shipped sample), how many holes and layouts it
-plays, its tee pads and map bundle, and whether it plays. Each row has **Validate**, **Open folder**,
-**Export as map file** and **Remove**; **Install map file…** at the top installs a course ZIP someone
-built. A BONELAB row has no export button, because its bundle is someone else's packed pallet content.
-A course whose map bundle is missing says which file is missing.
+plays, its tee pads and map bundle, and whether it plays. It does not print a par line: which par a hole
+plays depends on the layout the game is on, and that is the Layouts page's table. Each row has **Validate**,
+**Open folder**, **Export as map file** and **Remove**; **Install map file…** at the top installs a course
+ZIP someone built. A BONELAB row has no export button, because its bundle is someone else's packed pallet
+content. A course whose map bundle is missing says which file is missing.
 
 **Layouts** edits the tee-and-pin variants of a course that is already installed. Pick the course, and the
 page shows the course's own base holes first; every layout the course defines is listed beside it. The hole
@@ -48,7 +49,11 @@ the course has several layouts - and **Import CSV** reads such a CSV onto the la
 a layout land on that layout, rows without one land on the layout shown, and rows the course cannot use are
 reported rather than guessed. That CSV carries no length, so lengths stay as they are. **Add layout** copies the variant you are looking
 at to a new id, **Make this the default** picks the layout the game opens on, **Remove this layout** drops one,
-and **Reload from the course file** reads the course back if you edited it elsewhere. Nothing reaches the
+and **Reload from the course file** reads the course back if you edited it elsewhere. **Holes this course
+plays** holds the hole count, and **Trim to this many** drops the holes past it from the course - its hole
+list and any layout override naming a hole past the number. Trimming cannot be undone except by importing
+the course again, so it is a choice you make deliberately; the course JSON before it is kept in
+`_layout-backups`. Nothing reaches the
 course until **Save layouts to the course**: the save stages a new course JSON, the loader's own schema reads
 it, and only then the course is replaced. The course JSON it replaced is kept in the library's
 `_layout-backups` folder with the course id and a time stamp. A layout id already used, a tee pad the game's
@@ -60,11 +65,19 @@ with layouts plays them in the game's hole chooser; the browser editor can do th
 
 **Import** takes one of three things:
 
-- **GlideLine course file** — a `.dgcourse.json` a GlideLine Studio export produced. The page reads it,
-  shows its holes, layouts, tee pads and pins, lets you set the hole plan, draws a card preview, then
-  installs. Choose **port the layout onto a game course** (needs nothing but Course Studio) or **build
-  the map** (needs Unity, a GlideLine Studio checkout and Node; the page names what is missing and where
-  to get it).
+- **GlideLine course file** — the JSON a GlideLine Studio export produced, whatever extension Studio gave
+  it (the chooser opens on `*.json`). The page is six numbered steps: the file, what it is, the course name
+  and id, how it plays, the card, and install. The document's holes are installed **as they are** - hole N
+  plays Studio hole N with the tee, pin, length and par the document carries - so nothing has to be set up
+  here; pars, pads, pins and the hole count are edited on the Layouts page afterwards. Choose **Play on a
+  game course** (needs nothing but Course Studio) or **Build the GlideLine map** (needs Unity, Node and a
+  GlideLine checkout with `npm install` run in it; the page names which of the three is missing). The two
+  servers the tree export needs are started by the build itself and stopped when it finishes - there is
+  nothing to open a terminal for.
+  The card step draws the document top-down, or takes a picture: **Import card PNG** chooses a PNG file,
+  shows it, and copies it into the library as the course's card when the course is installed; the card it
+  replaces is backed up first. The credit note is where the art came from - a mod page URL or a line saying
+  you may use it - and it travels with the course in the import ledger.
 - **BONELAB pallet** — a packed pallet ZIP or folder. Pick the scene, give the course an ID, name and
   base course, and install. A pallet carries the **scene only**: holes, tees, baskets, par and
   out-of-bounds come from the base course, so review the holes afterwards in the editor. The mod page URL

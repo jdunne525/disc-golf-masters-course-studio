@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.123 candidate
+- **The Installed courses rows no longer print a par line.** Which par a hole plays depends on the layout
+  the game is on, so a fixed `par 3, 4, ...` line under a course was misleading. The rows keep what the
+  course file always carries - holes, layouts, tee pads, map bundle, source - and the pars live in the
+  Course layouts page's table, where a layout's par can be read and edited.
+- **The Maps rows read clearly.** Each line of a map row gets its own band and the **Open folder** button a
+  band below them, so text no longer sits nearly on top of the button.
+- **The Import page is six numbered steps and installs the document as it is.** File, what it is, course,
+  how it plays, card, install. The duplicate hole table, the hole-count picker, the *Pad for an unmapped
+  level* column, the *Install the bundled sample* button and the Import page's CSV buttons are gone: a
+  GlideLine document's holes, pars, tee pads, pins and lengths are installed as the document holds them,
+  and edited afterwards on the Course layouts page. The credit box is named as a **Credit note** and its
+  tip says what it is for. The file chooser opens on `*.json`, whatever extension Studio gave the export.
+- **Map-build guidance is steps, not prerequisites.** The panel names the three things a build needs -
+  Unity, Node, and a GlideLine checkout with `npm install` run in it - and says which of them is missing;
+  the GlideLine dev server on 5199 and the document server on 8791 are started by the build itself and
+  stopped when it finishes, so there is nothing to open a terminal for.
+- **A card picture can be imported.** **Import card PNG** on the card step chooses a PNG, shows it, and
+  `ImportRunner.InstallCardImage` copies it into the library under the course's own card name and names it
+  in the course JSON; a file whose header is not a PNG is refused, and the card it replaces is backed up.
+  The card panel sits below the other steps, before the install button. `--install-card <course-id> <card.png>`
+  is the same from a command line.
+- **The hole count belongs to the Course layouts page.** **Holes this course plays** reads the count from
+  the course, and **Trim to this many** shortens it - the course's hole list and every layout override
+  naming a hole past the number - staged, read back through the loader's own schema, then installed, with
+  the course JSON before it kept in `_layout-backups`. `--trim-holes <course-id> <count>` is the same path
+  from a command line.
+
 ## 0.5.122 candidate
 - **The pin column reads basket letters, not pad colours.** The Course layouts page offered
   `Default, Blue, Red, Yellow, Black` in both the tee pad and the pin drop-down, so a pin looked like a tee.

@@ -950,6 +950,6 @@ public sealed class CourseEntry
     public static string LengthText(double feet, bool showFeet) =>
         showFeet ? $"{Math.Round(feet)} ft" : $"{Math.Round(feet * 0.3048, 1)} m";
 
-    public string ParLine() => string.Join(", ", CourseJson.GetEffectiveHoles(CourseJson.DefaultLayout?.Id ?? "")
-        .Select((hole, index) => $"{index + 1}={hole.Par}"));
+    // No par line here: which par a hole plays depends on the layout the game is on, so the course list
+    // does not print one. The Course layouts page is where a layout's pars are shown and edited.
 }

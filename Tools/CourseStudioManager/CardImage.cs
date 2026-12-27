@@ -11,6 +11,26 @@ namespace DgmCourseStudioManager;
 /// </summary>
 public static class CardImage
 {
+    /// <summary>
+    /// Whether a file is a PNG and how big it is, read from the header alone: the signature, an IHDR chunk
+    /// with a positive width and height. Enough to refuse a file that is not a picture before it is copied
+    /// into the course library as a card.
+    /// </summary>
+    public static (int Width, int Height)? ReadPngHeader(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read);
+        var head = new byte[24];
+        if (stream.Read(head) != 24) return null;
+        byte[] signature = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+        for (var index = 0; index < signature.Length; index++) if (head[index] != signature[index]) return null;
+        if (head[12] != (byte)'I' || head[13] != (byte)'H' || head[14] != (byte)'D' || head[15] != (byte)'R') return null;
+        // PNG's chunk fields are big-endian.
+        var width = (head[16] << 24) | (head[17] << 16) | (head[18] << 8) | head[19];
+        var height = (head[20] << 24) | (head[21] << 16) | (head[22] << 8) | head[23];
+        if (width <= 0 || height <= 0) return null;
+        return (width, height);
+    }
+
     public static void BmpToPng(string bmpPath, string pngPath)
     {
         var bytes = File.ReadAllBytes(bmpPath);
