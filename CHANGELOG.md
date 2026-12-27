@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.5.122 candidate
+- **The pin column reads basket letters, not pad colours.** The Course layouts page offered
+  `Default, Blue, Red, Yellow, Black` in both the tee pad and the pin drop-down, so a pin looked like a tee.
+  The tee column now lists pad colours (**White, Blue, Red, Yellow, Black**) and the pin column lists basket
+  letters (**A-E**), the same two columns the web editor's Hole & tee table uses. The course JSON is still
+  written with the loader's variant names: a picked colour becomes the pad it plays (`white` -> `Default`),
+  a picked letter becomes the pin it plays (`c` -> `Red`). A name the course file already carries that is
+  neither of those is kept rather than renamed.
+- **The layouts page has Export CSV and Import CSV.** Export writes the repo's hole & tee CSV -
+  `pos,hole,pad,pin,par`, with a leading `layout` column when the course has more than one layout - the form
+  the web editor and `Tools/CourseLayouts.cjs csv-out` read and write. Import reads that CSV back onto the
+  layouts in the page: rows naming a layout land on that layout's id or name, rows without one land on the
+  layout shown. A pin that is not A-E, a par outside 1-8, a tee level the game has no pad for, and a hole the
+  course does not have are reported in the log, not guessed. The CSV carries no length, so lengths stay as
+  they are.
+- The log says what the table shows - `hole 1 par 3 200 ft tee White pin A` - because a grid cell carries no
+  UIA name for its value; the driven UI checks read that line to prove the two columns are colours and letters.
+  The page's own note now says the same thing instead of naming `Default, Blue, Red, Yellow, Black` as both
+  columns' answers.
+- The offline self test is 265 checks (was 247): the two columns' words and their drop-down lists, the CSV
+  export's shape, and an import that lands on the shown layout, on a layout named in the file, keeps a level
+  with no game pad on the pad it played, and refuses the rows it cannot use. The driven UI checks are 140
+  (was 136).
+
 ## 0.5.121 candidate
 - **The tabs say what they hold.** The first tab is **Installed courses** and the layouts tab is
   **Course layouts**; the other two keep their names (**Maps installed in the library**, **Import new

@@ -1077,6 +1077,17 @@ public static class SelfTest
             form.SetUnits("meters");
             Check(form.LayoutLengthHeader() == "Length (m)", "choosing metres renames the column", form.LayoutLengthHeader());
             Check(form.LayoutCellText(1, "length") == "60", "and shows the metres the course file holds", form.LayoutCellText(1, "length"));
+            Check(form.LayoutCellText(1, "tee") == "White", "the tee column reads the pad colour, not the variant name", form.LayoutCellText(1, "tee"));
+            Check(form.LayoutCellText(1, "pin") == "A", "the pin column reads a basket letter, not a pad colour", form.LayoutCellText(1, "pin"));
+            Check(form.LayoutDropDownHas("pin", "A") && form.LayoutDropDownHas("pin", "E"),
+                "the pin drop-down offers the basket letters A-E", string.Join(" ", form.LayoutDropDownItems("pin")));
+            Check(form.LayoutCellText(2, "tee") == "Red", "Red B's overridden tee reads as its colour", form.LayoutCellText(2, "tee"));
+
+            var csv = form.LayoutCsvText();
+            Check(csv.StartsWith("layout,pos,hole,pad,pin,par"), "the export is the hole & tee CSV with a layout column when the course has several layouts", csv.Split('\n')[0]);
+            Check(csv.Contains("red-b,2,,red,a,4"), "a layout's row carries the pad word, the basket letter and the par", csv.Replace("\n", " | "));
+            Check(!csv.Contains("Base holes"), "the base holes are not written as a layout", csv.Replace("\n", " | "));
+
             var rows = form.LayoutEditRows();
             Check(rows.Any(row => row.Id == "red-b" && row.Overrides == 1), "Red B reads as one overridden hole - the moved par and the red tee sit on it",
                 string.Join(", ", rows.Select(row => $"{row.Id}:{row.Overrides}")));
@@ -1116,6 +1127,25 @@ public static class SelfTest
             Check(!form.LayoutJsonForChecks().Replace(" ", "").Replace("`n", "").Contains("mapTeePosition"), "the page never writes a map position it cannot hold");
             form.ChooseLayoutCourse("ridge");
             Check(form.LayoutSaveAllowed(), "a course with only the fields the page writes can be saved");
+
+            // A hole & tee CSV lands on the layouts in the page, in the face the web editor writes:
+            // pad colour words and basket letters. Lengths are not in that CSV, so they stay as they are.
+            form.ChooseLayoutVariant("red-b");
+            Check(form.ImportLayoutCsv("pos,hole,pad,pin,par\n3,,blue,c,2\n") == 1, "a CSV row lands on the layout shown");
+            Check(form.LayoutCellText(3, "tee") == "Blue" && form.LayoutCellText(3, "pin") == "C" && form.LayoutCellText(3, "par") == "2",
+                "the imported pad, pin and par read back on the row", $"{form.LayoutCellText(3, "tee")}/{form.LayoutCellText(3, "pin")}/{form.LayoutCellText(3, "par")}");
+            var jsonAfterCsv = form.LayoutJsonForChecks().Replace(" ", "").Replace("`n", "");
+            Check(jsonAfterCsv.Contains("\"teeVariant\":\"Blue\"") && jsonAfterCsv.Contains("\"pinVariant\":\"Red\""),
+                "the imported pad and pin are written as variant names, not colours and letters", jsonAfterCsv.Substring(0, Math.Min(160, jsonAfterCsv.Length)));
+            Check(form.ImportLayoutCsv("pos,hole,pad,pin,par\n1,,green,a,3\n") == 1, "a level with no game pad still lands on the hole");
+            Check(form.LayoutCellText(1, "tee") == "White", "and the pad it plays stays the pad it played", form.LayoutCellText(1, "tee"));
+            Check(form.ImportLayoutCsv("pos,hole,pad,pin,par\n1,,blue,z,3\n") == 0, "a pin that is not A-E is refused", form.LayoutCellText(1, "pin"));
+            Check(form.ImportLayoutCsv("pos,hole,pad,pin,par\n19,,blue,c,3\n") == 0, "a hole the course does not have is reported");
+            form.ChooseLayoutVariant("white-a");
+            Check(form.LayoutCellText(1, "tee") == "White", "White A's hole 1 plays the course's base pad", form.LayoutCellText(1, "tee"));
+            Check(form.ImportLayoutCsv("layout,pos,hole,pad,pin,par\nwhite-a,1,,red,c,3\n") == 1, "a row naming another layout lands on that layout");
+            Check(form.LayoutCellText(1, "tee") == "Red", "the layout named in the CSV got the red tee", form.LayoutCellText(1, "tee"));
+            Check(form.ImportLayoutCsv("layout,pos,hole,pad,pin,par\nnobody-here,1,,red,c,3\n") == 0, "a row naming a layout this course does not have is reported");
         }
         finally
         {

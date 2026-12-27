@@ -38,7 +38,15 @@ A course whose map bundle is missing says which file is missing.
 **Layouts** edits the tee-and-pin variants of a course that is already installed. Pick the course, and the
 page shows the course's own base holes first; every layout the course defines is listed beside it. The hole
 table shows the variant you selected, so you can change a hole's par, length, tee pad or pin for that layout
-only - a field you leave alone keeps the course's base value. **Add layout** copies the variant you are looking
+only - a field you leave alone keeps the course's base value. The length column follows the unit the header bar
+picked: with **feet** a hole the file holds as 61 metres reads 200 ft, and with **meters** the metres the file
+holds. The tee pad column lists pad colours (**White**, **Blue**, **Red**, **Yellow**, **Black**) and the pin
+column lists basket letters (**A**-**E**), the same two columns the browser editor's Hole & tee table uses; the
+course file is still written with the variant names the loader's baskets answer to. **Export CSV** writes the
+hole & tee table as the CSV the editor reads back - `pos,hole,pad,pin,par`, with a leading `layout` column when
+the course has several layouts - and **Import CSV** reads such a CSV onto the layouts in this page: rows naming
+a layout land on that layout, rows without one land on the layout shown, and rows the course cannot use are
+reported rather than guessed. That CSV carries no length, so lengths stay as they are. **Add layout** copies the variant you are looking
 at to a new id, **Make this the default** picks the layout the game opens on, **Remove this layout** drops one,
 and **Reload from the course file** reads the course back if you edited it elsewhere. Nothing reaches the
 course until **Save layouts to the course**: the save stages a new course JSON, the loader's own schema reads

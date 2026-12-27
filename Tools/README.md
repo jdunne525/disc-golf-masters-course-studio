@@ -153,7 +153,12 @@ explicit `-Overwrite`.
 
 `CourseStudioManager.exe --set-layouts <course-id> <layouts.json>` runs this script and then reads the
 staged JSON through the loader's own schema (`CourseDefinition.Read`), installing it only if the loader
-accepts it and restoring the backup if it does not. The window's **Layouts** page is the same path.
+accepts it and restoring the backup if it does not. The window's **Course layouts** page is the same path.
+That page shows tee pads as pad colours and pins as basket letters, and its **Export CSV** / **Import CSV**
+buttons move the same holes through the repo's hole & tee CSV - `pos,hole,pad,pin,par`, with a leading
+`layout` column when the course carries several layouts - the file `Tools/CourseLayouts.cjs csv-out/csv-in`
+and the browser editor's Hole & tee table read and write. The CSV carries no length, so importing one leaves
+lengths alone.
 Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\Tools\TestSetCourseLayouts.ps1` for the offline
 checks against disposable folders: staging, the fields the course keeps, the backup, and every refusal above
 (26 checks).

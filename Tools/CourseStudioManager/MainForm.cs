@@ -1160,6 +1160,8 @@ public sealed class MainForm : Form
         row.Controls.Add(SmallButton("Add layout", (_, _) => AddLayoutVariant(_layoutId.Text, _layoutName.Text), "A new variant, starting as a copy of the one shown now. It is written when you save."));
         row.Controls.Add(SmallButton("Remove this layout", (_, _) => RemoveLayoutVariant(_layoutId.Text), "Drop the variant shown now. The course changes only when you save."));
         row.Controls.Add(SmallButton("Make this the default", (_, _) => MakeDefaultVariant(_layoutId.Text), "The variant the course opens on, and the one autostart resolves to."));
+        row.Controls.Add(SmallButton("Export CSV", (_, _) => SaveLayoutCsv(), "Write the hole & tee table as the CSV the Course Studio editor reads back: pad colours and basket letters, one block per layout when the course has several."));
+        row.Controls.Add(SmallButton("Import CSV", (_, _) => LoadLayoutCsv(), "Read a hole & tee table CSV onto the layouts in this page; rows that cannot be used are reported, not guessed. Lengths are not in that CSV, so they stay as they are."));
         body.Controls.Add(row, 0, 0);
 
         var naming = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
@@ -1197,7 +1199,8 @@ public sealed class MainForm : Form
         var note = new Label
         {
             Text = "Nothing here changes the course until Save. A course that uses autoLayout cannot carry layouts, and the "
-                + "game must be closed. Tee pads and pins are the names the game's baskets answer to: Default, Blue, Red, Yellow, Black.",
+                + "game must be closed. The tee pad column lists the pad colours the game plays - White, Blue, Red, Yellow, "
+                + "Black - and the pin column the basket letters A-E; the course file keeps the variant names behind them.",
             AutoSize = true,
             ForeColor = Color.DarkGreen,
         };
@@ -1321,6 +1324,30 @@ public sealed class MainForm : Form
     /// <summary>What the hole table says the length column is.</summary>
     string LengthHeader => UseFeet() ? "Length (ft)" : "Length (m)";
 
+    /// <summary>The unit a log line names a length in.</summary>
+    string LengthUnit => UseFeet() ? "ft" : "m";
+
+    /// <summary>A tee pad as the player reads it: the colour word, not the variant's internal name.</summary>
+    static string TeeWord(string variant)
+    {
+        var word = HolePlan.StudioWordForPad(variant);
+        if (string.IsNullOrEmpty(word)) return variant;
+        return char.ToUpperInvariant(word[0]) + word[1..];
+    }
+
+    /// <summary>A basket pin as the player reads it: the letter A-E, the same column the web editor's table uses.</summary>
+    static string PinLetter(string variant)
+    {
+        var letter = HolePlan.WordForPin(variant);
+        return string.IsNullOrEmpty(letter) ? variant : letter.ToUpperInvariant();
+    }
+
+    /// <summary>The pad a colour word plays; a name the file already carries is kept.</summary>
+    static string TeeVariantFromWord(string word) => HolePlan.PadFromWord(word) is { Length: > 0 } pad ? pad : word;
+
+    /// <summary>The pin a letter names; a name the file already carries is kept.</summary>
+    static string PinVariantFromLetter(string word) => HolePlan.PinForWord(word) is { Length: > 0 } pin ? pin : word;
+
     /// <summary>Show one variant's holes in the table, with the pad and pin names the game answers to.</summary>
     void ShowLayoutVariant()
     {
@@ -1330,12 +1357,22 @@ public sealed class MainForm : Form
         if (edit == null) return;
 
         // The list each drop-down offers is rebuilt, not appended: adding to it every time a variant was
-        // shown repeated Default, Blue, Red, Yellow and Black down the list many times over.
-        var names = new List<string> { "Default", "Blue", "Red", "Yellow", "Black" };
+        // shown repeated Default, Blue, Red, Yellow and Black down the list many times over. The tee column
+        // lists pad colours and the pin column lists basket letters, which is what a player sees in the
+        // web editor's hole & tee table - the variant names stay behind the scenes.
+        var teeNames = new List<string>();
+        foreach (var name in new[] { "White", "Blue", "Red", "Yellow", "Black" })
+            if (!teeNames.Contains(name)) teeNames.Add(name);
         foreach (var hole in edit.Values)
         {
-            if (!names.Contains(hole.Tee)) names.Add(hole.Tee);
-            if (!names.Contains(hole.Pin)) names.Add(hole.Pin);
+            var word = TeeWord(hole.Tee);
+            if (!teeNames.Contains(word)) teeNames.Add(word);
+        }
+        var pinNames = new List<string> { "A", "B", "C", "D", "E" };
+        foreach (var hole in edit.Values)
+        {
+            var letter = PinLetter(hole.Pin);
+            if (!pinNames.Contains(letter)) pinNames.Add(letter);
         }
         foreach (DataGridViewColumn column in _layoutTable.Columns)
         {
@@ -1343,13 +1380,17 @@ public sealed class MainForm : Form
             {
                 var combo = (DataGridViewComboBoxColumn)column;
                 combo.Items.Clear();
-                foreach (var name in names) combo.Items.Add(name);
+                foreach (var name in column.Name == "tee" ? teeNames : pinNames) combo.Items.Add(name);
             }
         }
 
         // Rows come after their cells' list exists, so a value the file carries is never shown against a
         // drop-down that does not hold it - that is what a click on the pin cell ended in.
-        foreach (var hole in edit.Values) _layoutTable.Rows.Add(hole.Hole, hole.Par, DisplayLength(hole.LengthMeters), hole.Tee, hole.Pin);
+        foreach (var hole in edit.Values) _layoutTable.Rows.Add(hole.Hole, hole.Par, DisplayLength(hole.LengthMeters), TeeWord(hole.Tee), PinLetter(hole.Pin));
+        // The log says what the table shows, in the words a player reads: pad colour and basket letter.
+        // A grid cell carries no UIA name for its value, so this line is what a check and a person can read.
+        WriteLine("shows " + edit.Name + ": " + string.Join("; ", edit.Values.Select(hole =>
+            $"hole {hole.Hole} par {hole.Par} {DisplayLength(hole.LengthMeters)} {LengthUnit} tee {TeeWord(hole.Tee)} pin {PinLetter(hole.Pin)}")));
 
         _layoutName.Text = edit.Id.Length == 0 ? "" : edit.Name;
         _layoutId.Text = edit.Id;
@@ -1391,6 +1432,13 @@ public sealed class MainForm : Form
     /// <summary>How many entries a hole drop-down offers - one per name, never a name repeated.</summary>
     internal int LayoutDropDownCount(string column) => ((DataGridViewComboBoxColumn)_layoutTable.Columns[column]).Items.Count;
 
+    /// <summary>Whether a hole drop-down offers this name.</summary>
+    internal bool LayoutDropDownHas(string column, string name) => ((DataGridViewComboBoxColumn)_layoutTable.Columns[column]).Items.Contains(name);
+
+    /// <summary>What a hole drop-down offers, in order.</summary>
+    internal IReadOnlyList<string> LayoutDropDownItems(string column) =>
+        ((DataGridViewComboBoxColumn)_layoutTable.Columns[column]).Items.Cast<object>().Select(item => item.ToString() ?? "").ToList();
+
     /// <summary>The unit the length column says it is in.</summary>
     internal string LayoutLengthHeader() => _layoutTable.Columns["length"].HeaderText;
 
@@ -1431,13 +1479,135 @@ public sealed class MainForm : Form
         if (row.Cells["par"].Value != null && int.TryParse(row.Cells["par"].Value.ToString(), out var parsedPar) && parsedPar is >= 1 and <= 8) par = parsedPar;
         int length = hole.LengthMeters;
         if (row.Cells["length"].Value != null && int.TryParse(row.Cells["length"].Value.ToString(), out var parsedLength) && parsedLength is >= 1 and <= 2000) length = StoredLength(parsedLength);
-        var tee = row.Cells["tee"].Value?.ToString() ?? hole.Tee;
-        var pin = row.Cells["pin"].Value?.ToString() ?? hole.Pin;
+        // The cells read pad colours and basket letters; the variant name the course file holds is put back
+        // here, so the saved JSON still names what the game's baskets answer to.
+        var tee = TeeVariantFromWord(row.Cells["tee"].Value?.ToString() ?? TeeWord(hole.Tee));
+        var pin = PinVariantFromLetter(row.Cells["pin"].Value?.ToString() ?? PinLetter(hole.Pin));
         edit.Values[rowIndex] = (hole.Hole, par, length, tee, pin);
         // The row is left standing - the drop-down the person just used is still open. Only the count is
         // recomputed, and the cell keeps showing the number in the unit the header chose.
         row.Cells["length"].Value = DisplayLength(length);
+        WriteLine($"hole {hole.Hole}: par {par} {DisplayLength(length)} {LengthUnit} tee {TeeWord(tee)} pin {PinLetter(pin)}");
         UpdateLayoutSummary();
+    }
+
+    /// <summary>
+    /// The layouts in this page as the repo's hole &amp; tee CSV - the same face the web editor's table and
+    /// `Tools/CourseLayouts.cjs csv-out` write: pad colour words, basket letters A-E, par. Several layouts
+    /// get the leading `layout` column; one layout, or a course with none yet, is written without it.
+    /// </summary>
+    internal string LayoutCsvText()
+    {
+        var defined = _layoutEdits.Where(edit => edit.Id.Length > 0).ToList();
+        var shown = _layoutVariantPick.SelectedItem as LayoutEdit;
+        var blocks = defined.Count > 1 ? defined : new List<LayoutEdit> { shown ?? defined.FirstOrDefault()! };
+        var multi = blocks.Count > 1;
+        var lines = new List<string> { multi ? "layout,pos,hole,pad,pin,par" : "pos,hole,pad,pin,par" };
+        foreach (var edit in blocks)
+        {
+            var label = multi ? (edit.Id.Length > 0 ? edit.Id : edit.Name) : "";
+            foreach (var hole in edit.Values)
+            {
+                var parts = new List<string>
+                {
+                    hole.Hole.ToString(),
+                    "",
+                    TeeWord(hole.Tee).ToLowerInvariant(),
+                    PinLetter(hole.Pin).ToLowerInvariant(),
+                    hole.Par.ToString(),
+                };
+                if (multi) parts.Insert(0, label);
+                lines.Add(string.Join(",", parts));
+            }
+        }
+        return string.Join("\n", lines) + "\n";
+    }
+
+    /// <summary>
+    /// Read the repo's hole &amp; tee CSV onto the layouts in this page. Rows carrying a layout label land on
+    /// the layout of that id or name; rows without one land on the layout shown. A tee level the game has no
+    /// pad for and a row for a hole the course does not have are reported, not guessed.
+    /// </summary>
+    internal int ImportLayoutCsv(string text)
+    {
+        var shown = _layoutVariantPick.SelectedItem as LayoutEdit;
+        var plan = HolePlan.ParseCsv(text, shown?.Id ?? "");
+        foreach (var problem in plan.Problems) WriteLine("that CSV: " + problem);
+        if (plan.Holes.Count == 0 && plan.Layouts.Count == 0)
+        {
+            WriteLine("that CSV held no rows this course can use");
+            return 0;
+        }
+
+        int applied = 0;
+        if (plan.Holes.Count > 0 && shown != null) applied += ApplyCsvRows(shown, plan);
+        foreach (var other in plan.Layouts)
+        {
+            var edit = _layoutEdits.FirstOrDefault(value =>
+                value.Id.Equals(other.LayoutId, StringComparison.OrdinalIgnoreCase)
+                || value.Name.Equals(other.LayoutId, StringComparison.OrdinalIgnoreCase));
+            if (edit is null)
+            {
+                WriteLine($"no layout named '{other.LayoutId}' on this course - its rows were not applied");
+                continue;
+            }
+            applied += ApplyCsvRows(edit, other);
+        }
+        WriteLine(applied > 0 ? $"{applied} hole(s) read from the CSV onto this course's layouts; Save writes them" : "nothing was applied");
+        ShowLayoutVariant();
+        return applied;
+    }
+
+    /// <summary>One layout's rows from a parsed CSV. Lengths are not in that CSV, so they stay as they are.</summary>
+    int ApplyCsvRows(LayoutEdit target, HolePlan plan)
+    {
+        int applied = 0;
+        foreach (var entry in plan.Holes)
+        {
+            int index = entry.Key - 1;
+            if (index < 0 || index >= target.Values.Count)
+            {
+                WriteLine($"hole {entry.Key} is not on this course - its row was not applied");
+                continue;
+            }
+            var hole = target.Values[index];
+            var tee = hole.Tee;
+            if (entry.Value.PadChoice.Length > 0) tee = entry.Value.PadChoice;
+            else if (entry.Value.TeeLevel.Length > 0)
+                WriteLine($"hole {entry.Key}: tee level '{entry.Value.TeeLevel}' has no pad the game plays - its pad stayed {TeeWord(hole.Tee)}");
+            var pin = entry.Value.PinWord.Length > 0 ? PinVariantFromLetter(entry.Value.PinWord) : hole.Pin;
+            target.Values[index] = (hole.Hole, entry.Value.Par ?? hole.Par, hole.LengthMeters, tee, pin);
+            applied++;
+        }
+        return applied;
+    }
+
+    void SaveLayoutCsv()
+    {
+        var course = _layoutCourse;
+        var dialog = new SaveFileDialog
+        {
+            FileName = (course?.Id ?? "course") + "-layouts.csv",
+            Filter = "Hole & tee table CSV (*.csv)|*.csv|All files (*.*)|*.*",
+            Title = "Save the layouts as a hole & tee table",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        File.WriteAllText(dialog.FileName, LayoutCsvText());
+        WriteLine($"wrote {dialog.FileName}");
+    }
+
+    void LoadLayoutCsv()
+    {
+        var dialog = new OpenFileDialog { Filter = "Hole & tee table CSV (*.csv)|*.csv|All files (*.*)|*.*", Title = "Load a hole & tee table onto this course's layouts" };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            ImportLayoutCsv(File.ReadAllText(dialog.FileName));
+        }
+        catch (Exception error)
+        {
+            WriteLine("That CSV was not read: " + error.Message);
+        }
     }
 
     internal bool AddLayoutVariant(string id, string name)
