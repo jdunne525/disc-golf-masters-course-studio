@@ -24,12 +24,18 @@ public sealed class MainForm : Form
     Button _folders = null!;
 
     TabControl _tabs = null!;
+    TabPage _coursesPage = null!;
+    TabPage _mapsPage = null!;
     Label _coursesSummary = null!;
     TextBox _findCourse = null!;
     ComboBox _showCourses = null!;
     FlowLayoutPanel _courseRows = null!;
+    RowScrollPanel _courseScroll = null!;
+    readonly List<Panel> _courseRowPanels = new();
     Label _mapsSummary = null!;
     FlowLayoutPanel _mapRows = null!;
+    RowScrollPanel _mapScroll = null!;
+    readonly List<Panel> _mapRowPanels = new();
     /// <summary>The last read of the library, reused by both lists so one refresh parses the course JSON once.</summary>
     List<CourseEntry> _courses = new();
     List<MapEntry> _maps = new();
@@ -131,6 +137,10 @@ public sealed class MainForm : Form
         _studioPanel.AllowDrop = true;
         _studioPanel.DragEnter += OnDragEnter;
         _studioPanel.DragDrop += OnDragDrop;
+        // The wheel scrolls the Courses and Maps pages. Windows gives the wheel message to the control that
+        // has focus, which is rarely a row page, so the delta is aimed at the page under the cursor instead.
+        WireRowScrolling(_tabs);
+        WireRowScrolling(this);
         ApplyTooltips();
 
         // The right edge is placed when the window first has a real width, not in the constructor, and
@@ -177,6 +187,165 @@ public sealed class MainForm : Form
         foreach (var (control, reserveWidth, reserveHeight) in _fit)
             control.Size = new Size(Math.Max(300, (control.Parent?.ClientSize.Width ?? ClientSize.Width) - reserveWidth),
                 Math.Max(120, (control.Parent?.ClientSize.Height ?? 760) - reserveHeight));
+        SizeRowPages();
+    }
+
+    /// <summary>
+    /// The Courses and Maps pages scroll. Their rows sit in a panel inside an AutoScroll panel, and the
+    /// page's own height is the sum of the rows - docked rows inside a layout row are cut off at that row's
+    /// height and give nobody a way down, which is what a person hit with twelve courses and three maps.
+    /// The width is the scroll panel's client width with room for its vertical bar left out, so a page that
+    /// grows a scrollbar never grows a horizontal one too.
+    /// </summary>
+    void SizeRowPages()
+    {
+        foreach (var (flow, rows, scroll) in new[]
+        {
+            (_courseRows, _courseRowPanels, _courseScroll),
+            (_mapRows, _mapRowPanels, _mapScroll),
+        })
+        {
+            if (flow is null || scroll is null) return;
+            var width = Math.Max(320, scroll.ClientSize.Width - scroll.Padding.Horizontal - 24);
+            flow.Width = width;
+            var height = flow.Padding.Vertical;
+            foreach (var row in rows)
+            {
+                row.Width = width;
+                height += row.Height + row.Margin.Vertical;
+            }
+            flow.Height = Math.Max(1, height);
+        }
+    }
+
+    /// <summary>
+    /// The wheel scrolls whichever row page the cursor is over. Windows hands WM_MOUSEWHEEL to the control
+    /// that has focus, and that control is a tab strip, a label or nothing at all - so the delta is taken
+    /// here, on the tab control and on the window, and aimed at the page under the cursor by hit test.
+    /// </summary>
+    void ScrollRowAtCursor(int wheelDelta)
+    {
+        var cursor = Cursor.Position;
+        foreach (var scroll in new[] { _courseScroll, _mapScroll })
+        {
+            if (scroll is not null && scroll.Visible && scroll.HoldsScreenPoint(cursor))
+            {
+                scroll.ScrollWheel(wheelDelta);
+                return;
+            }
+        }
+    }
+
+    /// <summary>Wheel over a row page scrolls it; the page also takes focus so arrow keys scroll it too.</summary>
+    void WireRowScrolling(Control host)
+    {
+        host.MouseWheel += (_, e) => ScrollRowAtCursor(e.Delta);
+        if (host is TabControl tabs)
+            tabs.Selected += (_, e) => FocusRowPage(e.TabPage);
+    }
+
+    void FocusRowPage(TabPage page)
+    {
+        if (page is null) return;
+        var scroll = ReferenceEquals(page, _coursesPage) ? _courseScroll : ReferenceEquals(page, _mapsPage) ? _mapScroll : null;
+        if (scroll is not null) scroll.Focus();
+    }
+
+    /// <summary>The row page of the tab now open, or nothing when the Import tab is open.</summary>
+    RowScrollPanel ActiveRowPage()
+    {
+        if (ReferenceEquals(_tabs?.SelectedTab, _coursesPage)) return _courseScroll;
+        if (ReferenceEquals(_tabs?.SelectedTab, _mapsPage)) return _mapScroll;
+        return null;
+    }
+
+    /// <summary>
+    /// Which page and rows belong to the tab now open. The tab page's own children hold a layout panel,
+    /// and the scroll panel sits inside that, so a Contains test on the page never finds it - the pages are
+    /// compared by identity instead.
+    /// </summary>
+    List<Panel> SelectedRows()
+    {
+        var selected = _tabs?.SelectedTab;
+        if (ReferenceEquals(selected, _coursesPage)) return _courseRowPanels;
+        if (ReferenceEquals(selected, _mapsPage)) return _mapRowPanels;
+        return new List<Panel>();
+    }
+
+    FlowLayoutPanel? ActiveRowFlow()
+    {
+        var selected = _tabs?.SelectedTab;
+        if (ReferenceEquals(selected, _coursesPage)) return _courseRows;
+        if (ReferenceEquals(selected, _mapsPage)) return _mapRows;
+        return null;
+    }
+
+    // Test seams. The scroll offset is not visible to UI Automation, so the self test reads the page
+    // directly: how tall its rows are, how tall the page is, and where the content sits.
+    internal int ActiveRowScrollOffsetY => ActiveRowPage()?.AutoScrollPosition.Y ?? 0;
+    internal int ActiveRowContentHeight => ActiveRowFlow()?.Height ?? 0;
+    internal int ActiveRowPageHeight => ActiveRowPage()?.ClientSize.Height ?? 0;
+
+    /// <summary>How many rows the tab now open holds.</summary>
+    internal int ActiveRowCount => SelectedRows().Count;
+
+    /// <summary>Open one of the tabs by name, so a test can ask about a page without a window being shown.</summary>
+    internal bool SelectTab(string name)
+    {
+        foreach (TabPage page in _tabs.TabPages)
+            if (page.Text == name)
+            {
+                _tabs.SelectedTab = page;
+                return true;
+            }
+        return false;
+    }
+
+    /// <summary>The library this window is reading, for the self test's debug line.</summary>
+    internal string ActiveLibrary => _state.ContentRoot + " (" + _state.ContentSource + ")";
+
+    /// <summary>Lay the open row page out to its rows' height. The window does this at Load and on resize;
+    /// a test has no Load, so it asks directly.</summary>
+    internal void LayoutRowPages() => SizeRowPages();
+
+    /// <summary>Scroll the page of the tab now open by a wheel notch; false when no row page is open.</summary>
+    internal bool ScrollActiveRowPage(int wheelDelta)
+    {
+        var page = ActiveRowPage();
+        if (page is null) return false;
+        page.ScrollWheel(wheelDelta);
+        return true;
+    }
+
+    /// <summary>Scroll the page of the tab now open by a key; false when no row page is open or the key is not a scroll key.</summary>
+    internal bool ScrollActiveRowPageKey(Keys key)
+    {
+        var page = ActiveRowPage();
+        return page is not null && page.ScrollKey(key);
+    }
+
+    /// <summary>The bold name line of one row of the tab now open, for the self test to read.</summary>
+    internal string RowNameLabel(int index)
+    {
+        var rows = SelectedRows();
+        if (index < 0 || index >= rows.Count) return "";
+        foreach (var child in rows[index].Controls)
+            if (child is Label label && label.Font.Bold) return label.Text;
+        return "";
+    }
+
+    /// <summary>
+    /// Arrow, Page and Home/End keys scroll the row page of the tab now open. The page does not have to
+    /// hold focus for this: a person clicking a row's button leaves focus elsewhere, and the keys should
+    /// still reach the rows below the fold.
+    /// </summary>
+    protected override bool ProcessKeyEventArgs(ref Message m)
+    {
+        var key = (Keys)m.WParam.ToInt32();
+        var page = ActiveRowPage();
+        if (page is not null && page.ScrollKey(key))
+            return true;
+        return base.ProcessKeyEventArgs(ref m);
     }
 
 
@@ -255,6 +424,8 @@ public sealed class MainForm : Form
         var courses = new TabPage("Courses");
         var maps = new TabPage("Maps");
         var import = new TabPage("Import");
+        _coursesPage = courses;
+        _mapsPage = maps;
         _tabs.TabPages.Add(courses);
         _tabs.TabPages.Add(maps);
         _tabs.TabPages.Add(import);
@@ -277,8 +448,17 @@ public sealed class MainForm : Form
         coursesTop.Controls.Add(_showCourses);
         coursesPanel.Controls.Add(coursesTop, 0, 0);
 
-        _courseRows = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Padding = new Padding(8) };
-        coursesPanel.Controls.Add(_courseRows, 0, 1);
+        _courseScroll = new RowScrollPanel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(8) };
+        _courseRows = new FlowLayoutPanel
+        {
+            Location = new Point(0, 0),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left,
+            AutoSize = false,
+            WrapContents = true,
+            Padding = new Padding(2),
+        };
+        _courseScroll.Controls.Add(_courseRows);
+        coursesPanel.Controls.Add(_courseScroll, 0, 1);
         courses.Controls.Add(coursesPanel);
 
         // The map bundles the web editor's Map Explorer shows: what a course plays, and what is installed
@@ -297,8 +477,17 @@ public sealed class MainForm : Form
             ForeColor = Color.DarkGreen,
         });
         mapsPanel.Controls.Add(mapsTop, 0, 0);
-        _mapRows = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Padding = new Padding(8) };
-        mapsPanel.Controls.Add(_mapRows, 0, 1);
+        _mapScroll = new RowScrollPanel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(8) };
+        _mapRows = new FlowLayoutPanel
+        {
+            Location = new Point(0, 0),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left,
+            AutoSize = false,
+            WrapContents = true,
+            Padding = new Padding(2),
+        };
+        _mapScroll.Controls.Add(_mapRows);
+        mapsPanel.Controls.Add(_mapScroll, 0, 1);
         maps.Controls.Add(mapsPanel);
 
         var importPanel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
@@ -716,6 +905,7 @@ public sealed class MainForm : Form
             return;
         }
         _courseRows.Controls.Clear();
+        _courseRowPanels.Clear();
         var find = _findCourse.Text.Trim();
         var show = _showCourses.SelectedIndex;
         var shown = _courses.Where(entry =>
@@ -727,7 +917,13 @@ public sealed class MainForm : Form
                 _ => true,
             }).ToList();
         _coursesSummary.Text = $"Installed in {_state.ContentRoot} - {shown.Count} course(s) shown of {_courses.Count}";
-        foreach (var entry in shown) _courseRows.Controls.Add(BuildCourseRow(entry));
+        foreach (var entry in shown)
+        {
+            var row = BuildCourseRow(entry);
+            _courseRowPanels.Add(row);
+            _courseRows.Controls.Add(row);
+        }
+        SizeRowPages();
     }
 
     /// <summary>
@@ -742,11 +938,18 @@ public sealed class MainForm : Form
             return;
         }
         _mapRows.Controls.Clear();
+        _mapRowPanels.Clear();
         var find = _findCourse.Text.Trim();
         var shown = _maps.Where(map =>
             find.Length == 0 || map.Name.Contains(find, StringComparison.OrdinalIgnoreCase) || map.Id.Contains(find, StringComparison.OrdinalIgnoreCase)).ToList();
         _mapsSummary.Text = $"Installed in {_state.MapsFolder} - {shown.Count} map bundle(s) shown of {_maps.Count}";
-        foreach (var map in shown) _mapRows.Controls.Add(BuildMapRow(map));
+        foreach (var map in shown)
+        {
+            var row = BuildMapRow(map);
+            _mapRowPanels.Add(row);
+            _mapRows.Controls.Add(row);
+        }
+        SizeRowPages();
     }
 
     Panel BuildMapRow(MapEntry map)

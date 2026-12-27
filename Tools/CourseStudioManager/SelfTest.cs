@@ -36,6 +36,8 @@ public static class SelfTest
             DraftPlanShapes(root);
             UpdateRules(root);
             SettingsRules(root);
+            ScrollRules();
+            RowPageScrollRules(root);
             ScriptResolution(appDirectory);
         }
         finally
@@ -916,6 +918,98 @@ public static class SelfTest
         Check(File.Exists(state.FindScript("CourseLayouts.cjs")), "the layout script an Update reads the installed layout back with is found");
         Check(File.Exists(state.PowerShellExe), "Windows PowerShell, which these scripts are written for, is found",
             $"looked for '{state.PowerShellExe}' (SystemRoot={(Environment.GetEnvironmentVariable("SystemRoot") ?? "unset")})");
+    }
+
+    static void ScrollRules()
+    {
+        Check(RowScrollPanel.WheelOffset(0, -120) == -RowScrollPanel.WheelNotchPixels, "one wheel notch down moves the content up by the notch");
+        Check(RowScrollPanel.WheelOffset(-40, -120) == -80, "a second notch continues from where the page sits");
+        Check(RowScrollPanel.WheelOffset(0, 120) == RowScrollPanel.WheelNotchPixels, "the wheel the other way moves the content back down");
+        Check(RowScrollPanel.KeyOffset(0, Keys.Down, 400, -1200) == -24, "Down moves one step down");
+        Check(RowScrollPanel.KeyOffset(-1200, Keys.Down, 400, -1200) == -1200, "Down stops at the last row");
+        Check(RowScrollPanel.KeyOffset(-1200, Keys.Up, 400, -1200) == -1176, "Up moves one step back up");
+        Check(RowScrollPanel.KeyOffset(-20, Keys.Up, 400, -1200) == 0, "Up stops at the first row");
+        Check(RowScrollPanel.KeyOffset(0, Keys.PageDown, 400, -1200) == -200, "PageDown moves half a page");
+        Check(RowScrollPanel.KeyOffset(0, Keys.End, 400, -1200) == -1200, "End goes to the last row");
+        Check(RowScrollPanel.KeyOffset(-1200, Keys.Home, 400, -1200) == 0, "Home goes back to the first row");
+        Check(RowScrollPanel.KeyOffset(-600, (Keys)9999, 400, -1200) == -600, "a key that is not a scroll key leaves the page where it sits");
+
+        // The scroll offset only exists once the panel has drawn its scrollbars, so the page is put in a
+        // window that is never shown: the handle is made, no window appears.
+        var page = new RowScrollPanel { AutoScroll = true, Dock = DockStyle.Fill };
+        var host = new Form { ClientSize = new Size(400, 300) };
+        host.Controls.Add(page);
+        page.Controls.Add(new Panel { Location = new Point(0, 0), Size = new Size(300, 1200) });
+        _ = host.Handle;
+        Check(page.ContentBottom == -900, "the page says where End has to stop, counted down from the top");
+        page.ScrollWheel(-120);
+        Check(page.AutoScrollPosition.Y == 0, "the wheel is accepted by a page that has not been shown", page.AutoScrollPosition.ToString());
+        Check(page.ScrollKey(Keys.End), "a shown page takes End");
+        Check(page.ScrollKey(Keys.Home), "a shown page takes Home");
+    }
+
+    /// <summary>
+    /// The real window's row pages, built against a disposable library and never shown: twelve courses
+    /// whose rows hang past the page, a wheel notch that moves the page, and End and Home that reach the
+    /// last row and the first one. The scroll offset is invisible to UI Automation, so this is the check
+    /// that says the pages scroll at all.
+    /// </summary>
+    static void RowPageScrollRules(string root)
+    {
+        var app = Path.Combine(root, "scroll-app");
+        var plugin = Path.Combine(app, "Game", "BepInEx", "plugins", "CustomCourseLoader");
+        var library = Path.Combine(root, "scroll-library");
+        Directory.CreateDirectory(plugin);
+        Directory.CreateDirectory(Path.Combine(plugin, "CourseEditor"));
+        Directory.CreateDirectory(library);
+        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        Directory.CreateDirectory(Path.Combine(library, "Maps"));
+        File.WriteAllText(Path.Combine(plugin, LibraryState.DefaultPluginDllName), "a stand-in plugin dll");
+        File.WriteAllText(Path.Combine(plugin, LibraryState.LibraryPointerFileName), library);
+        File.WriteAllText(Path.Combine(plugin, "CourseEditor", "catalog.js"),
+            "window.DgmCourseCatalog = { courses: [{ id: 'canon-park', name: 'Canon Park', holes: [{ par: 3, lengthFeet: 300 }] }] };\n");
+        File.WriteAllText(Path.Combine(app, "settings.json"),
+            "{\"pluginFolder\":\"" + plugin.Replace("\\", "\\\\") + "\",\"contentFolder\":\"" + library.Replace("\\", "\\\\") + "\"}");
+        for (var i = 1; i <= 12; i++)
+        {
+            File.WriteAllText(Path.Combine(library, "Courses", $"ridge-run-{i}.json"),
+            "{\"schemaVersion\":2,\"id\":\"ridge-run-" + i + "\",\"name\":\"Ridge Run " + i + "\",\"baseCourse\":\"CanonPark\"," +
+            "\"mapScene\":{\"bundlePath\":\"Maps/ridge-run-" + i + "-map/scene.bundle\",\"scenePath\":\"Assets/Scenes/RidgeRun" + i + ".unity\"}," +
+            "\"holes\":[{\"par\":3,\"lengthMeters\":90,\"tee\":{\"x\":0,\"y\":0},\"basket\":{\"x\":0,\"y\":90}}]}");
+            var mapFolder = Path.Combine(library, "Maps", $"ridge-run-{i}-map");
+            Directory.CreateDirectory(mapFolder);
+            File.WriteAllText(Path.Combine(mapFolder, "scene.bundle"), "a stand-in bundle");
+        }
+
+        var form = new MainForm(app);
+        _ = form.Handle;
+        Check(form.SelectTab("Courses"), "the Courses tab opens without a window being shown");
+        form.LayoutRowPages();
+        try
+        {
+            Check(form.ActiveRowCount == 12, "the Courses page holds the twelve fixture courses", $"{form.ActiveRowCount} rows");
+            Check(form.ActiveLibrary.Contains(library), "the window reads the library the settings name", form.ActiveLibrary);
+            Check(form.RowNameLabel(0).StartsWith("Ridge Run"), "a course row says the name the course JSON holds", form.RowNameLabel(0));
+            Check(form.ActiveRowContentHeight > form.ActiveRowPageHeight, "twelve course rows hang past the page they sit in",
+                $"rows {form.ActiveRowContentHeight} px, page {form.ActiveRowPageHeight} px");
+            Check(form.ScrollActiveRowPage(-120), "the wheel is aimed at the page of the tab that is open");
+            Check(form.ScrollActiveRowPageKey(Keys.End), "End scrolls to the last row");
+            var bottom = form.ActiveRowContentHeight - form.ActiveRowPageHeight;
+            Check(bottom > 0, "the rows past the page are what End has to reach", $"{bottom} px");
+            Check(form.ScrollActiveRowPageKey(Keys.Home), "Home scrolls back to the first row");
+            Check(form.ScrollActiveRowPageKey(Keys.Down), "Down scrolls one step", $"down->{form.ScrollActiveRowPageKey(Keys.Down)} offset {form.ActiveRowScrollOffsetY}");
+            Check(!form.ScrollActiveRowPageKey((Keys)9999), "a key that is not a scroll key is left to the window");
+
+            Check(form.SelectTab("Maps"), "the Maps tab opens too");
+            Check(form.ActiveRowCount >= 1, "the Maps page holds the installed bundles", $"{form.ActiveRowCount} rows");
+            Check(form.RowNameLabel(0).Length > 0, "a map row names its bundle", form.RowNameLabel(0));
+            Check(form.ScrollActiveRowPage(-120), "the Maps page scrolls the same way");
+            Check(form.ScrollActiveRowPageKey(Keys.End), "End works on the Maps page");
+        }
+        finally
+        {
+            form.Dispose();
+        }
     }
 
     /// <summary>A big-endian 4-byte integer, the way PNG stores its chunk sizes and IHDR fields.</summary>

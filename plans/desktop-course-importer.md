@@ -110,6 +110,12 @@ what is missing — rather than disappearing.
 
 **Maps tab** — the installed bundles, named from the library the loader reads, not from the plugin folder.
 
+The Courses and Maps pages scroll. Rows sit in `RowScrollPanel`, which sizes itself to its own content so a
+library longer than the page reaches a vertical scroll bar instead of cutting the rows off, aims the mouse wheel
+at the page under the cursor (Windows sends the wheel message to the focused control, and a page of rows has
+none), and takes the arrow, PageUp/PageDown, Home and End keys for the tab that is open without needing focus.
+A notch moves 40 px, a key step 24 px, Page half the page; Home and End stop at the first and last row.
+
 ```
 Installed in C:\Games\DiscGolfMasters_Courses\Maps — 3 map bundles shown of 3
 A bundle with no course yet is installed content: the Import page turns a document or a pallet into a course that names it.

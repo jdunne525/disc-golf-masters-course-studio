@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.5.119 candidate
+- **The Courses and Maps pages scroll.** Both pages were a `FlowLayoutPanel` docked inside a layout row, so
+  a library with more rows than the page fit cut off at the row that fell past it: nothing scrolled, and the
+  courses below the fold could not be reached at all. The rows now sit in a `RowScrollPanel` - an `AutoScroll`
+  panel that lays itself out to its own content height (`SizeRowPages`) and takes the mouse wheel and the
+  keyboard itself.
+  Windows hands the wheel message to the control that has focus, and a page of rows has none, so the delta is
+  aimed at the page under the cursor instead: `RowScrollPanel.HoldsScreenPoint` decides which page the wheel
+  belongs to. Arrow, PageUp/PageDown, Home and End scroll the page of the tab that is open without the page
+  needing focus - clicking a row's `Validate` button leaves focus on that button, and the keys should still
+  reach the rows below the fold. A wheel notch moves 40 px, a key step 24 px, Page half the page; Home and End
+  stop at the first and last row and nothing moves past either. `RowScrollPanel.cs` keeps the offset arithmetic
+  as static pure functions so `SelfTest` can check them without a screen, and the window's own pages are built
+  against a disposable library in `RowPageScrollRules` (207 checks, was 176): twelve rows hang past the page,
+  the wheel and the keys are aimed at the page of the tab that is open, and End has a bottom to stop at.
+  A containment test on a tab page's own children never finds the scroll panel, because it sits inside a layout
+  panel, so the pages are matched by identity (`_coursesPage`, `_mapsPage`) - keyboard scrolling did nothing
+  until that was fixed.
+  Against the live install the pages answer with the names the courses hold, not a stand-in: `The Canyons at
+  Dellwood (dellwood-disc-golf-disc-golf-course)`, `Knoch Knolls Park Disc Golf Course`, `Sample Meadow Nine`,
+  `Thunder Hollow`, and the Maps page names each bundle with its scene path, size and hole count.
+
 ## 0.5.118 candidate
 - **The pure C# material check compiles again.** The game-water work read the shader graph's inputs
   (`Shader.GetPropertyCount/GetPropertyName/GetPropertyType/GetPropertyDefaultVectorValue`) for the log, and

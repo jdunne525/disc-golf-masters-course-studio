@@ -317,15 +317,26 @@ test("a map file written by Tools/New-CourseModPackage.ps1 reads through the imp
 
     const libraryRoot = path.join(root, "library");
     fs.mkdirSync(path.join(libraryRoot, "Courses"), { recursive: true });
+    // The package names the version it needs, taken from Plugin.cs, so the fixture installs against that
+    // version and refuses an install older than it.
+    const pluginVersion = /PluginVersion\s*=\s*"([^"]+)"/.exec(fs.readFileSync(path.join(projectRoot, 'Plugin.cs'), 'utf8'))[1];
     const installed = packageImport.installMapPackage({
       zipPath: path.join(root, "packaged-fixture.zip"),
       contentRoot: libraryRoot,
       courseFiles: path.join(libraryRoot, "Courses"),
       overwrite: false,
-      currentVersion: "0.5.118",
+      currentVersion: pluginVersion,
     });
     assert.equal(installed.id, "packaged-fixture");
     assert.ok(fs.existsSync(path.join(libraryRoot, "Courses", "packaged-fixture.json")));
+
+    assert.throws(() => packageImport.installMapPackage({
+      zipPath: path.join(root, "packaged-fixture.zip"),
+      contentRoot: libraryRoot,
+      courseFiles: path.join(libraryRoot, "Courses"),
+      overwrite: false,
+      currentVersion: '0.0.1',
+    }), /Update Course Studio first/, 'an install older than the package asks for must be refused');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
