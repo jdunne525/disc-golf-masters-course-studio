@@ -8,7 +8,7 @@ Course Studio adds a **custom course loader** and a browser-based **course edito
 2. Open [GitHub Releases](https://github.com/josesantosdigital/disc-golf-masters-course-studio/releases) and download the newest `DiscGolfMasters-CourseStudio-Setup-…-BETA.exe` asset. Run it. The installer is unsigned.
 3. Setup looks for the Steam installation. If asked, select the **game's folder**: the folder containing `Disc Golf Masters.exe`, not the `steamapps` folder. To find it in Steam, right-click Disc Golf Masters in your library, choose **Manage → Browse local files**, and copy the folder location.
 4. When setup finishes, start the game and open the **offline course selector** once. This lets the loader prepare built-in course information and previews. The first launch after a fresh BepInEx installation may take longer.
-5. Use the **Course Studio** shortcut on your desktop. It opens the **Course Studio Manager** window, which lists your courses and does the importing; the browser editor opens from a button inside it. **Courses** lists the courses; **Maps** lists every map bundle in the library, including one that is installed but has no course naming it yet; **Import** is where a GlideLine document or a BONELAB pallet becomes a course. **Courses** and **Maps** scroll: the mouse wheel over the list moves it, and the arrow keys, PageUp/PageDown, Home and End scroll the list of whichever tab you are on - Home back to the first entry, End to the last - so a library with more entries than fit on the page is still reachable. The header names the library the game reads - the folder the `course-library.txt` file beside the plugin names, or the plugin folder when there is no such file - and how many courses and map bundles it holds. **Folders…** names the course library, plugin folder, Unity project, Unity editor and GlideLine checkout when nothing beside the program records them; **Enter** saves the panel. A path you type that is not a folder is never used - the header says which folder the window works on instead.
+5. Use the **Course Studio** shortcut on your desktop. It opens the **Course Studio Manager** window, which lists your courses and does the importing; the browser editor opens from a button inside it. **Courses** lists the courses; **Maps** lists every map bundle in the library, including one that is installed but has no course naming it yet; **Layouts** edits the tee-and-pin variants of a course already installed; **Import** is where a GlideLine document or a BONELAB pallet becomes a course. **Courses** and **Maps** scroll: the mouse wheel over the list moves it, and the arrow keys, PageUp/PageDown, Home and End scroll the list of whichever tab you are on - Home back to the first entry, End to the last - so a library with more entries than fit on the page is still reachable. The header names the library the game reads - the folder the `course-library.txt` file beside the plugin names, or the plugin folder when there is no such file - and how many courses and map bundles it holds. **Folders…** names the course library, plugin folder, Unity project, Unity editor and GlideLine checkout when nothing beside the program records them; **Enter** saves the panel. A path you type that is not a folder is never used - the header says which folder the window works on instead.
 
 Setup installs the loader and editor, uses an existing BepInEx installation where possible, and downloads the pinned BepInEx 6 IL2CPP and Node.js from their official sources when needed; downloads are checksum-verified. Internet is needed if a dependency is missing. If it finds an incomplete BepInEx installation or conflicting files, it stops and reports the problem. Existing courses, maps, generated previews and personal-best data are preserved on update. Close the game before updating.
 
@@ -26,7 +26,7 @@ Course Studio keeps player content - the course JSON and card images under `Cour
 
 ## 2. Open the Course Studio window
 
-The window has two tabs and needs no command line.
+The window has three tabs and needs no command line.
 
 **Courses** lists every course in your library with where it came from (**GLIDELINE** or **BONELAB**, or
 nothing for a course you made in Course Studio or the shipped sample), how many holes and layouts it
@@ -34,6 +34,21 @@ plays, its tee pads and map bundle, and whether it plays. Each row has **Validat
 **Export as map file** and **Remove**; **Install map file…** at the top installs a course ZIP someone
 built. A BONELAB row has no export button, because its bundle is someone else's packed pallet content.
 A course whose map bundle is missing says which file is missing.
+
+**Layouts** edits the tee-and-pin variants of a course that is already installed. Pick the course, and the
+page shows the course's own base holes first; every layout the course defines is listed beside it. The hole
+table shows the variant you selected, so you can change a hole's par, length, tee pad or pin for that layout
+only - a field you leave alone keeps the course's base value. **Add layout** copies the variant you are looking
+at to a new id, **Make this the default** picks the layout the game opens on, **Remove this layout** drops one,
+and **Reload from the course file** reads the course back if you edited it elsewhere. Nothing reaches the
+course until **Save layouts to the course**: the save stages a new course JSON, the loader's own schema reads
+it, and only then the course is replaced. The course JSON it replaced is kept in the library's
+`_layout-backups` folder with the course id and a time stamp. A layout id already used, a tee pad the game's
+baskets do not answer to, two default layouts, or a course that uses `autoLayout` are refused and the course is
+left as it was. A course whose layouts move a tee or basket by its map position, yaw or offset cannot be saved
+here - the page only carries par, length, tee pad and pin, and writing would drop the positions the file already
+has - so **Save** stays closed on that course and the summary says to use the browser editor instead. A course
+with layouts plays them in the game's hole chooser; the browser editor can do the same work with more art tools.
 
 **Import** takes one of three things:
 
@@ -51,7 +66,9 @@ A course whose map bundle is missing says which file is missing.
 
 Nothing is written while the game is running; the window says so and waits. Every action runs the same
 script the command line runs, and its output streams into the window's log pane, with **Cancel**
-killable mid-run. Installs are recorded in `import-ledger.json` beside the library, and anything the
+killable mid-run. The log is also kept in `dgm-course-studio-manager.log` beside the other temporary files,
+so a run that closed can still be read - that is the file to paste when something went wrong. Installs are
+recorded in `import-ledger.json` beside the library, and anything the
 window replaces is backed up in the library's `backups` folder first. The finer work — dragging tees,
 drawing OB, card art, lighting — stays in the browser editor.
 

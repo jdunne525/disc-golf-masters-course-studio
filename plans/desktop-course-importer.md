@@ -170,6 +170,11 @@ most people change nothing. Layouts sit on the main path beside the hole table, 
 colours and pins is the thing a GlideLine person expects to set. A `.zip` picked in step 1 skips steps 3-5 and
 goes straight to Install, since a finished map file already carries its own course JSON and layouts.
 
+Step 4 describes **the document being imported**. The variants of a course that is already installed are edited
+on their own **Layouts** tab instead — pick the course, pick the variant, change that variant's holes, and
+save; the Import page says so on its own step. Keeping the two apart means a layout edit never looks like an
+import, and a course can be retuned without a Studio document.
+
 The **hole #** column is the hole the game hole gets its tee, basket and distance from, numbered the way the
 game numbers holes; Studio's labels like `6a` never appear. Par
 starts at what the document says, or at GlideLine's own rule for that tee and distance where the document

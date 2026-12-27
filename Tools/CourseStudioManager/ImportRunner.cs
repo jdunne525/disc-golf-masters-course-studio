@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using DgmCustomCourses;
 
 namespace DgmCourseStudioManager;
 
@@ -248,6 +249,74 @@ public sealed class ImportRunner
         entry.Validated = result.ExitCode == 0;
         entry.Problem = entry.Validated ? "" : SummarizeFailure(result);
         return entry.Validated;
+    }
+
+    /// <summary>
+    /// Write a layout list onto an installed course. Set-CourseLayouts.ps1 holds the rules and stages the
+    /// new JSON outside the library; the staged file is then read back through the loader's own schema,
+    /// because "what the game would reject" is the loader's answer. Only when that passes does the course
+    /// file change; anything rejected puts the backup copy back, and the backup stays in the library's
+    /// _layout-backups folder for the person.
+    /// </summary>
+    public bool SetCourseLayouts(CourseEntry entry, string layoutsJsonPath)
+    {
+        RequireGameClosed();
+        var script = State.FindScript("Set-CourseLayouts.ps1");
+        if (!File.Exists(script))
+        {
+            Say("Set-CourseLayouts.ps1 is not installed, so layouts cannot be written onto a course.");
+            return false;
+        }
+        if (!File.Exists(layoutsJsonPath))
+        {
+            Say("No layout table to write.");
+            return false;
+        }
+
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        var backup = Path.Combine(State.ContentRoot, "_layout-backups", $"{entry.Id}-{stamp}.json");
+        var staged = Path.Combine(StagingRoot, $"{entry.Id}-layouts.json");
+        Directory.CreateDirectory(StagingRoot);
+        try
+        {
+            RunScript(script,
+                new[]
+                {
+                    "-CoursePath", entry.FilePath,
+                    "-LayoutsPath", layoutsJsonPath,
+                    "-StagingPath", staged,
+                    "-BackupPath", backup,
+                    "-Overwrite",
+                },
+                "writing the layouts");
+        }
+        catch (Exception error)
+        {
+            Say(error.Message);
+            return false;
+        }
+
+        // The loader's schema is the test: this is the same read the plugin performs on the course file.
+        try
+        {
+            var definition = CourseDefinition.Read(staged);
+            Say($"The loader accepts the new course: {definition.Name} ({definition.Id}), {definition.Holes.Count} hole(s), {definition.DefinedLayouts.Count} layout(s).");
+        }
+        catch (Exception error)
+        {
+            Say($"The loader would reject the new course: {error.Message}");
+            if (File.Exists(backup))
+            {
+                File.Copy(backup, entry.FilePath, true);
+                Say("The course is as it was before this attempt.");
+            }
+            return false;
+        }
+
+        File.Copy(staged, entry.FilePath, true);
+        File.Delete(staged);
+        Say($"Layouts written onto '{entry.Id}'. The previous course JSON is at {backup}.");
+        return true;
     }
 
     static string SummarizeFailure(ScriptResult result)

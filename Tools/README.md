@@ -127,6 +127,36 @@ The web editor's Hole & tee table, this script and the manager write and read th
 `node --test .\Tools\TestCourseLayouts.cjs` and `node --test .\Tools\TestCourseLayoutTable.cjs` for the
 plan file, the CSV, the legacy three-column form and the generator's use of the plan.
 
+## Layout variants on an installed course
+
+`Tools/Set-CourseLayouts.ps1` writes a layout table onto one installed course JSON. It never touches the
+course itself: the new JSON is written to `-StagingPath` and the course's current JSON is copied to
+`-BackupPath` first.
+
+~~~powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Tools\Set-CourseLayouts.ps1 `
+  -CoursePath <installed course json> -LayoutsPath <layouts json> `
+  -StagingPath <where the staged course goes> -BackupPath <where the old course is kept> [-Overwrite]
+~~~
+
+The layout file is `{ "layouts": [ { "id", "name", "default", "holes": { "<hole number>":
+{ "par", "lengthMeters", "teeVariant", "pinVariant" } } } ] }`: only the fields a variant changes are
+written, and a hole the variant leaves alone keeps the course's base value. The script refuses an empty
+layout list, more than twelve layouts, a repeated or malformed id, two default layouts, a hole number past
+the course, a par or length outside the loader's limits, a tee or pin variant the game's baskets do not
+answer to (`Default`, `Blue`, `Red`, `Yellow`, `Black`), a course that uses `autoLayout`, a hole row that
+overrides nothing, and a hole row carrying a field this script does not write - `mapTeePosition`,
+`mapBasketPosition`, `teeOffset`, `basketOffset`, `teeYawDegrees`, `basketYawDegrees` are refused rather than
+quietly dropped, since the browser editor owns the geometry. Replacing layouts a course already carries needs
+explicit `-Overwrite`.
+
+`CourseStudioManager.exe --set-layouts <course-id> <layouts.json>` runs this script and then reads the
+staged JSON through the loader's own schema (`CourseDefinition.Read`), installing it only if the loader
+accepts it and restoring the backup if it does not. The window's **Layouts** page is the same path.
+Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\Tools\TestSetCourseLayouts.ps1` for the offline
+checks against disposable folders: staging, the fields the course keeps, the backup, and every refusal above
+(26 checks).
+
 ## Normalized course-layout converter
 
 `ConvertCourseLayoutJson.ps1` converts a portable layout description to DGM course JSON. It handles either local offsets on a built-in DGM course (`courseOffsets`) or absolute Unity coordinates on an already-installed imported scene (`unityWorld`). Any source game can use this path if its exporter or a separate mapping step can produce the documented interchange JSON; the converter does not parse proprietary formats itself.

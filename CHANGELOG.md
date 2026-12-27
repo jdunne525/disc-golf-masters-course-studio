@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.5.120 candidate
+- **Layouts are edited on their own page.** The window now has three tabs: **Courses** (the courses the game
+  plays), **Maps** (the scene bundles installed in the library), **Layouts** (the tee-and-pin variants an
+  installed course offers), and **Import** for the document or pallet being imported. Layout variants belong
+  to a course that is already in the library, so they are edited there rather than in the Import page, whose
+  hole table describes only the document being imported; the Import page says so.
+  The Layouts page reads the course's base holes and every layout it defines, shows the selected variant in a
+  hole table, and keeps the edited variant's *effective* holes in memory - a field you leave alone keeps the
+  course's base value, and only the fields a variant changes are ever written. Nothing reaches the course until
+  **Save layouts to the course**: the save stages a new course JSON, reads it through the loader's own schema
+  (`CourseDefinition.Read`, the same read the plugin performs), installs it only if the loader accepts it, and
+  restores the backup if it does not. The course JSON it replaced is kept in the library's `_layout-backups`
+  folder with the course id and a time stamp. **Add layout** copies the variant you are looking at, **Make this
+  the default** picks the layout the game opens on, **Remove this layout** drops one, and **Reload from the
+  course file** reads the course back.
+- **`Tools/Set-CourseLayouts.ps1` writes a layout table onto an installed course** (staged JSON, kept backup,
+  never the course itself) and refuses an empty layout list, more than twelve layouts, a repeated or malformed
+  id, two default layouts, a hole past the course, a par or length outside the loader's limits, a tee or pin
+  variant the game's baskets do not answer to (`Default`, `Blue`, `Red`, `Yellow`, `Black`), a hole row that
+  overrides nothing, a hole row carrying a field the script does not write (`mapTeePosition`,
+  `mapBasketPosition`, `teeOffset`, `basketOffset`, `teeYawDegrees`, `basketYawDegrees` - refused rather than
+  quietly dropped, since the browser editor owns the geometry), a course that uses
+  `autoLayout`, and replacing layouts a course already carries without explicit `-Overwrite`. `Tools/TestSetCourseLayouts.ps1`
+  checks all of it against disposable folders (26 checks), and `CourseStudioManager.exe --set-layouts
+  <course-id> <layouts.json>` runs the script and the loader read-back from a command line. The page keeps the
+  same rule: a course whose layouts move a tee or basket by map position shows why and keeps **Save** closed,
+  so a real imported course such as Dellwood - whose layouts move tees by map position - is edited in the
+  browser editor instead of losing its positions here.
+- **Validate no longer crashes the window.** The log line travelled to the UI thread as
+  `BeginInvoke(new Action<string>(WriteLine))` with no argument array, so `DynamicInvoke` handed a
+  one-parameter method zero arguments and threw `TargetParameterCountException` the moment a row's **Validate**
+  button ran; the line now travels with the delegate. `SelfTest.SourceGuardRules` reads the manager's own
+  source and refuses any `BeginInvoke(new Action<…>)` that has no `new object[]`, so the shape cannot come
+  back. A UI-thread exception is written to `dgm-manager-crash.txt` in the temporary folder instead of reaching
+  the runtime's dialog.
+- **The window's log is kept in a file.** Every log line is mirrored to
+  `%TEMP%\dgm-course-studio-manager.log`, so a run that closed can still be read; it is the file to paste when
+  something went wrong. The UI checks read it there: UIA caches an Edit's value until the app reports a change,
+  and `GetWindowText` does not report a multiline WinForms TextBox.
+- The offline self test is 237 checks (was 207): the Layouts page is built against a disposable library - the
+  tab opens, the course is named by its own JSON, the base holes come first, the defined layouts are listed, the
+  default is marked, the override count is the number of holes that differ, the JSON carries layout ids and
+  overrides only where a variant changed, base holes are never written, adding, removing, making default and
+  editing a hole behave, and a course whose layouts move a tee by map position is named with Save closed on it -
+  plus the source guard above. Driving the live window is 124 UI checks (was 94): the
+  Layouts page is driven end to end, a typed id and name add a variant, a second add of the same id is refused,
+  and the save writes the layout onto the course through the staging script with the loader's read-back, keeping
+  the previous JSON in `_layout-backups` and leaving the course untouched until the save.
+
 ## 0.5.119 candidate
 - **The Courses and Maps pages scroll.** Both pages were a `FlowLayoutPanel` docked inside a layout row, so
   a library with more rows than the page fit cut off at the row that fell past it: nothing scrolled, and the

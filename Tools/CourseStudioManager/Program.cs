@@ -73,6 +73,15 @@ public static class Program
                     runner.RemoveCourse(FindCourse(runner.State, id));
                     return 0;
                 });
+            case "--set-layouts":
+                // The layout table onto an installed course, the same path the Layouts page uses: staged,
+                // read back through the loader's schema, then installed, with the previous JSON kept.
+                return RunCommand(appDirectory, runner =>
+                {
+                    var id = Require(args, 1, "a course id");
+                    var entry = FindCourse(runner.State, id);
+                    return runner.SetCourseLayouts(entry, Require(args, 2, "a layout table JSON")) ? 0 : 1;
+                });
             case "--export-zip":
                 return RunCommand(appDirectory, runner =>
                 {
@@ -139,7 +148,16 @@ public static class Program
                     return 2;
                 }
                 ApplicationConfiguration.Initialize();
-                Application.Run(new MainForm(appDirectory));
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                try
+                {
+                    Application.Run(new MainForm(appDirectory));
+                }
+                catch (Exception error)
+                {
+                    File.WriteAllText(Path.Combine(Path.GetTempPath(), "dgm-manager-crash.txt"), error.ToString());
+                    return 1;
+                }
                 return 0;
         }
     }
@@ -172,6 +190,8 @@ public static class Program
         "  CourseStudioManager.exe --install-zip <map-file.zip> [--overwrite]",
         "  CourseStudioManager.exe --validate <course-id>",
         "  CourseStudioManager.exe --remove-course <course-id>",
+        "  CourseStudioManager.exe --set-layouts <course-id> <layouts.json>",
+        "      writes the layout table onto an installed course; the previous course JSON is kept",
         "  CourseStudioManager.exe --export-zip <course-id> [--out <zip>] [--permission <url or written permission>]",
         "  CourseStudioManager.exe --import-doc <document.dgcourse.json> [same switches]",
         "      builds the GlideLine map when Unity and its project are here, ports the layout when they are not",

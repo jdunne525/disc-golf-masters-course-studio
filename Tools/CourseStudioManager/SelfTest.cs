@@ -38,7 +38,9 @@ public static class SelfTest
             SettingsRules(root);
             ScrollRules();
             RowPageScrollRules(root);
+            LayoutRules(root);
             ScriptResolution(appDirectory);
+            SourceGuardRules(appDirectory);
         }
         finally
         {
@@ -1010,6 +1012,128 @@ public static class SelfTest
         {
             form.Dispose();
         }
+    }
+
+    /// <summary>
+    /// The Layouts page against a disposable library: the course is named by its own JSON, the variants
+    /// come from the layouts the course carries, the base holes are the first entry, and the file the page
+    /// writes holds an override only where a variant differs from the base. Nothing is written to the
+    /// course here - that is Set-CourseLayouts.ps1's job, checked by Tools/TestSetCourseLayouts.ps1.
+    /// </summary>
+    static void LayoutRules(string root)
+    {
+        var app = Path.Combine(root, "layout-app");
+        var plugin = Path.Combine(app, "Game", "BepInEx", "plugins", "CustomCourseLoader");
+        var library = Path.Combine(root, "layout-library");
+        Directory.CreateDirectory(plugin);
+        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        File.WriteAllText(Path.Combine(plugin, LibraryState.DefaultPluginDllName), "a stand-in plugin dll");
+        File.WriteAllText(Path.Combine(plugin, LibraryState.LibraryPointerFileName), library);
+        File.WriteAllText(Path.Combine(app, "settings.json"),
+            "{\"pluginFolder\":\"" + plugin.Replace("\\", "\\\\") + "\",\"contentFolder\":\"" + library.Replace("\\", "\\\\") + "\"}");
+        File.WriteAllText(Path.Combine(library, "Courses", "ridge.json"), """
+        {"schemaVersion":2,"id":"ridge","name":"Ridge Run","baseCourse":"CanonPark",
+         "holes":[{"par":3,"lengthMeters":60},{"par":3,"lengthMeters":70},{"par":4,"lengthMeters":80}],
+         "layouts":[
+           {"id":"white-a","name":"White A","default":true},
+           {"id":"red-b","name":"Red B","holes":[{"hole":2,"par":4,"teeVariant":"Red"}]}]}
+        """);
+        File.WriteAllText(Path.Combine(library, "Courses", "moved-tees.json"), """
+        {"schemaVersion":2,"id":"moved-tees","name":"Moved Tees","baseCourse":"CanonPark",
+         "mapScene":{"scenePath":"Assets/Scenes/MovedTees.unity","bundlePath":"Maps/moved-tees-map/scene.bundle"},
+         "holes":[{"par":3,"lengthMeters":60,"mapTeePosition":{"x":100,"y":8,"z":0},"mapBasketPosition":{"x":200,"y":11,"z":0}},
+                   {"par":3,"lengthMeters":70,"mapTeePosition":{"x":100,"y":8,"z":60},"mapBasketPosition":{"x":200,"y":11,"z":60}}],
+         "layouts":[
+           {"id":"white-a","name":"White A","default":true},
+           {"id":"blue-a","name":"Blue A","holes":[{"hole":1,"lengthMeters":87,"mapTeePosition":{"x":406.0,"y":8.4,"z":266.8}}]}]}
+        """);
+
+        var form = new MainForm(app);
+        _ = form.Handle;
+        try
+        {
+            Check(form.SelectTab("Layouts"), "the Layouts tab opens without a window being shown");
+            Check(form.LayoutCourseNames().Contains("Ridge Run"), "the Layouts page names the course, not a stand-in",
+                string.Join(", ", form.LayoutCourseNames()));
+
+            var variants = form.LayoutVariantNames();
+            Check(variants[0].StartsWith("Base holes"), "the base holes come first, because every layout falls back to them", variants[0]);
+            Check(variants.Count == 3, "the course's own layouts are listed", $"{variants.Count}: {string.Join(", ", variants)}");
+            Check(variants.Any(line => line.Contains("White A") && line.Contains("default")), "the default layout is marked on the picker", string.Join(", ", variants));
+
+            form.ChooseLayoutCourse("ridge");
+            Check(form.LayoutCourseNames().Contains("Moved Tees"), "both courses in the library are offered", string.Join(", ", form.LayoutCourseNames()));
+            form.ChooseLayoutVariant("red-b");
+            var rows = form.LayoutEditRows();
+            Check(rows.Any(row => row.Id == "red-b" && row.Overrides == 1), "Red B reads as one overridden hole - the moved par and the red tee sit on it",
+                string.Join(", ", rows.Select(row => $"{row.Id}:{row.Overrides}")));
+
+            var json = form.LayoutJsonForChecks().Replace(" ", "").Replace("`n", "");
+            Check(json.Contains("\"id\":\"white-a\"") && json.Contains("\"id\":\"red-b\""), "both layouts are written", json);
+            Check(json.Contains("\"teeVariant\":\"Red\""), "the red tee is written as an override", json);
+            Check(json.Contains("\"2\""), "the override names the hole it changes", json);
+            Check(!json.Contains("\"lengthMeters\""), "a hole the layout does not change carries no override", json);
+
+            form.ChooseLayoutVariant("");
+            Check(form.LayoutJsonForChecks().Replace(" ", "").Replace("`n", "").Contains("\"id\":\"white-a\""), "the base holes are shown but never written as a layout");
+
+            Check(form.AddLayoutVariant("blue-c", "Blue C"), "a new variant is added as a copy of the one shown");
+            Check(form.LayoutEditRows().Count == 3, "the added variant counts as a layout");
+            Check(!form.AddLayoutVariant("blue-c", "Another Blue C"), "a second layout with the same id is refused");
+            Check(!form.AddLayoutVariant("Blue C!", "Shouted"), "an id the loader would refuse is refused before anything is written");
+
+            Check(form.MakeDefaultVariant("blue-c"), "a variant can be made the default");
+            var defaults = form.LayoutEditRows().Count(row => row.IsDefault);
+            Check(defaults == 1, "only one layout is marked default", $"{defaults} marked");
+            Check(form.LayoutJsonForChecks().Replace(" ", "").Replace("`n", "").Contains("\"id\":\"blue-c\""), "the new variant is in the file the page would write");
+
+            Check(form.SetLayoutHole(2, 5, null, null, null), "a hole can be edited on the variant shown");
+            Check(form.LayoutJsonForChecks().Replace(" ", "").Replace("`n", "").Contains("\"par\":5"), "the edited par is written as an override");
+
+            Check(form.RemoveLayoutVariant("red-b"), "a variant can be dropped from the page");
+            Check(!form.LayoutJsonForChecks().Replace(" ", "").Replace("`n", "").Contains("\"red-b\""), "the dropped variant is gone from the file the page would write");
+            Check(!form.RemoveLayoutVariant(""), "the base holes are not a layout and stay");
+
+            // A course whose layouts move a tee by map position cannot be written here: the page only
+            // carries par, length, pad and pin, so saving would drop the position the file already has.
+            form.ChooseLayoutCourse("moved-tees");
+            Check(form.LayoutUnsupportedFields().Contains("mapTeePosition"), "a layout that moves a tee by map position is named", string.Join(", ", form.LayoutUnsupportedFields()));
+            Check(!form.LayoutSaveAllowed(), "Save is closed for a course whose layouts carry positions the page cannot write");
+            Check(form.LayoutVariantNames().Count == 3, "its layouts are still listed for reading", string.Join(", ", form.LayoutVariantNames()));
+            Check(!form.LayoutJsonForChecks().Replace(" ", "").Replace("`n", "").Contains("mapTeePosition"), "the page never writes a map position it cannot hold");
+            form.ChooseLayoutCourse("ridge");
+            Check(form.LayoutSaveAllowed(), "a course with only the fields the page writes can be saved");
+        }
+        finally
+        {
+            form.Dispose();
+        }
+    }
+    /// <summary>
+    /// A marshalled call that takes parameters must pass them: Control.BeginInvoke(delegate) with no
+    /// argument array hands DynamicInvoke zero arguments for a one-parameter method, which threw
+    /// TargetParameterCountException on the window's thread while a Validate run streamed its log. The
+    /// source tree is checked when it is beside the program; an installed copy has none.
+    /// </summary>
+    static void SourceGuardRules(string appDirectory)
+    {
+        var repoRoot = "";
+        foreach (var root in LibraryState.AncestorRoots(appDirectory))
+        {
+            if (File.Exists(Path.Combine(root, "CustomCourseLoader.csproj"))) { repoRoot = root; break; }
+        }
+        if (string.IsNullOrEmpty(repoRoot))
+        {
+            Check(true, "the source guard is skipped when no source tree is beside the program");
+            return;
+        }
+        var source = File.ReadAllText(Path.Combine(repoRoot, "Tools", "CourseStudioManager", "MainForm.cs"));
+        var offenders = source.Split('\n')
+            .Where(line => line.Contains("BeginInvoke(new Action<"))
+            .Where(line => !line.Contains("new object[]"))
+            .ToList();
+        Check(offenders.Count == 0, "a marshalled call with parameters carries its arguments",
+            string.Join(" | ", offenders.Select(line => line.Trim())));
     }
 
     /// <summary>A big-endian 4-byte integer, the way PNG stores its chunk sizes and IHDR fields.</summary>
