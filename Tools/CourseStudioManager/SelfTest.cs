@@ -929,7 +929,7 @@ public static class SelfTest
             Check(form.SelectTab("Maps installed in the library"), "the maps tab opens");
             var geometry = form.MapRowGeometry();
             Check(geometry.Count >= 1, "the map row is listed", $"{geometry.Count} row(s)");
-            Check(geometry.All(row => row.ButtonsTop >= 96), "the buttons sit below every line of text, not beside it",
+            Check(geometry.All(row => row.ButtonsTop > row.LowestTextBottom), "the buttons sit under every line of text, not beside or over it",
                 string.Join(" | ", geometry.Select(row => row.Text)));
 
             Check(form.SelectTab("Import new content"), "the import tab opens");
@@ -937,12 +937,70 @@ public static class SelfTest
             Check(importText.Any(text => text.Contains("Import card PNG")), "the Import page can take a card picture", string.Join(" | ", importText));
             Check(importText.Any(text => text.Contains("Credit note")), "the permission field is named as credit", string.Join(" | ", importText));
             Check(importText.Any(text => text.Contains("Build the GlideLine map")), "the build choice is still offered");
-            Check(importText.Any(text => text.Contains("1. Unity editor")), "the build needs are numbered", string.Join(" | ", importText));
             Check(importText.Any(text => text.Contains("started by the build")), "the dev servers are said to be started for you", string.Join(" | ", importText));
+            Check(importText.Any(text => text.Contains("Course name")) && importText.Any(text => text.Contains("Course id")),
+                "the name and id boxes carry their own labels", string.Join(" | ", importText));
+            Check(importText.Any(text => text.Contains("Recommended base course")), "the base course says what is recommended", string.Join(" | ", importText));
+            foreach (var title in new[] { "Unity editor", "Unity project", "Node.js", "GlideLine checkout", "npm install run in that checkout" })
+                Check(importText.Any(text => text.Contains(title)), $"'{title}' is its own block on the Import page", string.Join(" | ", importText));
+            foreach (var link in new[] { "Get Unity with Unity Hub", "Get Node.js", "Get GlideLine on GitHub", "About npm install" })
+                Check(importText.Any(text => text.Contains(link)), $"'{link}' says where to get it", string.Join(" | ", importText));
+            Check(importText.Count(text => text == "Point to it\u2026") == 3,
+                "each thing that can be named by hand has a Point to it button", $"{importText.Count(text => text == "Point to it\u2026")} button(s)");
+            // The checks answer from the same state the build runs on: found things name a path, missing
+            // ones say what to do, and the npm check waits for a checkout instead of claiming one is bare.
+            Check(form.PrereqState("unity").Found && form.PrereqState("unity").Located.EndsWith("Unity.exe"),
+                "the Unity editor check reads the found editor", form.PrereqState("unity").Located);
+            Check(form.PrereqState("node").Found, "the Node.js check reads the found node", form.PrereqState("node").Located);
+            Check(!form.PrereqState("unityProject").Found && form.PrereqState("unityProject").Detail.Contains("Point to it"),
+                "a missing Unity project is reported with what to do", form.PrereqState("unityProject").Detail);
+            Check(!form.PrereqState("studio").Found && form.PrereqState("studio").Detail.Contains("Clone"),
+                "a missing GlideLine checkout is reported with what to do", form.PrereqState("studio").Detail);
+            Check(!form.PrereqState("studioModules").Found && form.PrereqState("studioModules").State.Contains("nothing to check"),
+                "the npm check waits for a checkout rather than calling a missing one bare", form.PrereqState("studioModules").State);
             Check(!importText.Any(text => text.Contains("Install the bundled sample")), "the bundled sample button is gone", string.Join(" | ", importText));
             Check(!importText.Any(text => text.Contains("Export CSV")), "the CSV controls live on the Course layouts page only", string.Join(" | ", importText));
             Check(!importText.Any(text => text.Contains("Pad for")), "the pad-for-a-level column is gone with the import table", string.Join(" | ", importText));
             Check(!importText.Any(text => text.Contains("Studio hole")), "no hole table is duplicated on the Import page", string.Join(" | ", importText));
+
+            // A second window over a machine where everything is in place: the same checks read "in place",
+            // including the npm one, which a plain File.Exists test always got wrong.
+            var readyApp = Path.Combine(root, "ready-app");
+            var readyPlugin = Path.Combine(readyApp, "Game", "BepInEx", "plugins", "CustomCourseLoader");
+            var readyLibrary = Path.Combine(root, "ready-library");
+            var readyProject = Path.Combine(root, "ready-project");
+            var readyStudio = Path.Combine(root, "ready-glideline");
+            Directory.CreateDirectory(Path.Combine(readyPlugin, "CourseEditor", "runtime"));
+            Directory.CreateDirectory(Path.Combine(readyLibrary, "Courses"));
+            Directory.CreateDirectory(Path.Combine(readyProject, "Assets"));
+            Directory.CreateDirectory(Path.Combine(readyProject, "ProjectSettings"));
+            File.WriteAllText(Path.Combine(readyProject, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 6000.3.27f1\n");
+            Directory.CreateDirectory(readyStudio);
+            File.WriteAllText(Path.Combine(readyStudio, "package.json"), "{\"name\":\"glideline\",\"version\":\"1.2.3\"}");
+            Directory.CreateDirectory(Path.Combine(readyStudio, "node_modules", "vite"));
+            File.WriteAllText(Path.Combine(readyPlugin, LibraryState.DefaultPluginDllName), "a stand-in plugin dll");
+            File.WriteAllText(Path.Combine(readyPlugin, LibraryState.LibraryPointerFileName), readyLibrary);
+            File.WriteAllText(Path.Combine(readyApp, "settings.json"),
+                "{\"pluginFolder\":\"" + readyPlugin.Replace("\\", "\\\\") + "\",\"contentFolder\":\"" + readyLibrary.Replace("\\", "\\\\")
+                + "\",\"studioRoot\":\"" + readyStudio.Replace("\\", "\\\\") + "\",\"unityProject\":\"" + readyProject.Replace("\\", "\\\\") + "\"}");
+            var readyForm = new MainForm(readyApp);
+            _ = readyForm.Handle;
+            try
+            {
+                Check(readyForm.PrereqState("unityProject").Found && readyForm.PrereqState("unityProject").Located.Contains("ready-project"),
+                    "a Unity project named in settings is found", readyForm.PrereqState("unityProject").Located);
+                Check(readyForm.PrereqState("studio").Found && readyForm.PrereqState("studio").Located.Contains("ready-glideline"),
+                    "a GlideLine checkout named in settings is found", readyForm.PrereqState("studio").Located);
+                Check(readyForm.PrereqState("studioModules").Found,
+                    "a checkout with node_modules passes the npm check", readyForm.PrereqState("studioModules").Located);
+                Check(readyForm.PrereqState("node").Found, "the portable node beside the editor is found", readyForm.PrereqState("node").Located);
+                var recommendation = readyForm.RecommendBaseLine();
+                Check(recommendation.Contains("Recommended base course"), "the base course line answers even with no catalog", recommendation);
+            }
+            finally
+            {
+                readyForm.Dispose();
+            }
 
             Check(form.SelectTab("Course layouts"), "the layouts tab opens");
             var layoutText = form.LayoutPageText();

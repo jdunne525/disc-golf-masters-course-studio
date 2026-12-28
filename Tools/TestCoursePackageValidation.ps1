@@ -33,11 +33,20 @@ function Write-ValidFixture {
     $document
 }
 
-function Assert-ValidationFails([string]$ExpectedText) {
+function Get-ValidatorArguments([string]$TargetCourse, [string]$TargetPlugin, [hashtable]$ExtraArguments) {
+    # One hashtable for the whole call: mixing named arguments with a splatted array here binds the extra
+    # name as a positional argument and the validator answers "A positional parameter cannot be found".
+    $arguments = @{ CoursePath = $TargetCourse; PluginDirectory = $TargetPlugin }
+    foreach ($key in @($ExtraArguments.Keys)) { $arguments[$key] = $ExtraArguments[$key] }
+    return $arguments
+}
+
+function Assert-ValidationFails([string]$ExpectedText, [string]$TargetCourse = $coursePath, [string]$TargetPlugin = $pluginRoot, [hashtable]$ExtraArguments = @{}) {
+    $arguments = Get-ValidatorArguments $TargetCourse $TargetPlugin $ExtraArguments
     $failed = $false
     $output = @()
     try {
-        $output = @(& $validator -CoursePath $coursePath -PluginDirectory $pluginRoot 2>&1)
+        $output = @(& $validator @arguments 2>&1)
     }
     catch {
         $failed = $true
@@ -48,6 +57,21 @@ function Assert-ValidationFails([string]$ExpectedText) {
     if ($message -notmatch [regex]::Escape($ExpectedText)) {
         throw "Validation failed for an unexpected reason. Expected '$ExpectedText'; got: $message"
     }
+}
+
+function Assert-ValidationPasses([string]$TargetCourse = $coursePath, [string]$TargetPlugin = $pluginRoot, [hashtable]$ExtraArguments = @{}) {
+    # The validator says what it did with Write-Host, which lives in the information stream, so every
+    # stream is merged into one text here rather than reading only the success stream.
+    $arguments = Get-ValidatorArguments $TargetCourse $TargetPlugin $ExtraArguments
+    $output = ''
+    try {
+        $output = (& $validator @arguments *>&1 | Out-String)
+    }
+    catch {
+        throw "Validation was expected to pass and failed: $($_.Exception.Message)"
+    }
+    if ($output -notmatch 'Course package validation passed') { throw "Validation did not report a pass: $output" }
+    return $output
 }
 
 try {
@@ -148,7 +172,46 @@ try {
     [IO.File]::WriteAllText($duplicatePath, ($duplicate | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
     Assert-ValidationFails 'Duplicate course id'
 
-    Write-Output 'Course package validation smoke checks passed: valid, malformed JSON, missing bundle/dependency, invalid scene/dependency headers, missing image, unsafe paths, duplicate ID, layout tee/pin variant names.'
+    # A library named by course-library.txt: the loader reads a course's mapScene.bundlePath against the
+    # content root the pointer gives, not against the plugin folder, so validating a pointer library
+    # against the plugin folder reported every imported map in it as a missing bundle. The validator
+    # follows the same rule, and -PackageRoot names the root by hand for a package staged elsewhere.
+    $libraryRoot = Join-Path $testRoot 'library'
+    $libraryCourses = Join-Path $libraryRoot 'Courses'
+    $libraryMapDirectory = Join-Path $libraryRoot 'Maps\validation-library'
+    New-Item -ItemType Directory -Force -Path $libraryCourses, (Join-Path $libraryMapDirectory 'dependencies') | Out-Null
+    $valid = Write-ValidFixture
+    # The library's course names a map folder that only exists in the library, so a resolution against the
+    # plugin folder cannot pass by coincidence - the plugin folder still holds its own validation-smoke map.
+    $valid.mapScene.bundlePath = 'Maps/validation-library/scene.bundle'
+    $valid.mapScene.dependencyBundlePaths = @('Maps/validation-library/dependencies/dependency.bundle')
+    $libraryCoursePath = Join-Path $libraryCourses 'validation-library.json'
+    [IO.File]::WriteAllText($libraryCoursePath, ($valid | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $libraryMapDirectory 'scene.bundle'), 'UnityFS 2021.3.16f1 synthetic test bundle', [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText((Join-Path $libraryMapDirectory 'dependencies\dependency.bundle'), 'UnityFS 2021.3.16f1 synthetic dependency', [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllBytes((Join-Path $libraryCourses 'course-card.png'), [byte[]]@(1, 2, 3))
+    [IO.File]::WriteAllBytes((Join-Path $libraryCourses 'hole-card.png'), [byte[]]@(1, 2, 3))
+
+    $pointerPath = Join-Path $pluginRoot 'course-library.txt'
+    [IO.File]::WriteAllText($pointerPath, $libraryRoot)
+    $pointerOutput = Assert-ValidationPasses $libraryCoursePath $pluginRoot
+    # The console wraps a long temp path across lines inside the captured text, so the names are compared
+    # with whitespace removed rather than as literal substrings.
+    if (($pointerOutput -replace '\s', '') -notmatch [regex]::Escape(($libraryRoot -replace '\s', ''))) {
+        throw "The validator did not say it read the package paths against the pointed library: $pointerOutput"
+    }
+    # Naming the plugin folder by hand still reports the bundles missing, because they are not there:
+    # the override chooses the root, it does not invent files. A hashtable literal in an argument list is
+    # parsed as the splat operator here, so the overrides go through named variables.
+    $pluginRootOverride = @{ PackageRoot = $pluginRoot }
+    $libraryRootOverride = @{ PackageRoot = $libraryRoot }
+    Assert-ValidationFails 'mapScene.bundlePath file is missing' $libraryCoursePath $pluginRoot $pluginRootOverride
+
+    Remove-Item -LiteralPath $pointerPath
+    Assert-ValidationFails 'mapScene.bundlePath file is missing' $libraryCoursePath $pluginRoot
+    Assert-ValidationPasses $libraryCoursePath $pluginRoot $libraryRootOverride
+
+    Write-Output 'Course package validation smoke checks passed: valid, malformed JSON, missing bundle/dependency, invalid scene/dependency headers, missing image, unsafe paths, duplicate ID, layout tee/pin variant names, and the course-library.txt content root.'
 }
 finally {
     $testFullPath = [IO.Path]::GetFullPath($testRoot)

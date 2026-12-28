@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$CoursePath,
-    [Parameter(Mandatory = $true)][string]$PluginDirectory
+    [Parameter(Mandatory = $true)][string]$PluginDirectory,
+    [string]$PackageRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -12,8 +13,41 @@ $courseFullPath = (Resolve-Path -LiteralPath $CoursePath).Path
 $courseDirectory = Split-Path -Parent $courseFullPath
 $pluginRoot = [IO.Path]::GetFullPath($PluginDirectory).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
 
+# The loader resolves a course's mapScene.bundlePath against its content root, not against the plugin
+# folder: a course-library.txt pointer beside the dll moves player content into a library outside the
+# game, and the plugin folder then holds program files only. Validating against the plugin folder alone
+# reported every imported map in a pointer library as a missing bundle, so this follows the same rule as
+# DgmCustomCourses.ContentRoots - the pointer when it names an absolute folder, else the plugin folder.
 function Add-Error([string]$Message) { $script:errors.Add($Message) }
 function Add-Warning([string]$Message) { $script:warnings.Add($Message) }
+
+$contentRoot = $pluginRoot
+$contentRootSource = 'the plugin folder'
+# The root is named $PackageRoot, not $ContentRoot: PowerShell variable names are not case sensitive, so
+# a parameter called $ContentRoot would be the same variable as $contentRoot below and read back the value
+# this block had just written into it.
+if ($PackageRoot)
+{
+    $contentRoot = [IO.Path]::GetFullPath($PackageRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    $contentRootSource = 'the -PackageRoot given'
+}
+else
+{
+    $pointer = Join-Path $pluginRoot 'course-library.txt'
+    if (Test-Path -LiteralPath $pointer -PathType Leaf)
+    {
+        $pointed = ((Get-Content -LiteralPath $pointer -Raw) -split "`n")[0].Trim()
+        if ($pointed -and [IO.Path]::IsPathRooted($pointed))
+        {
+            $contentRoot = [IO.Path]::GetFullPath($pointed).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+            $contentRootSource = 'the course-library.txt pointer beside the dll'
+        }
+        else
+        {
+            Add-Warning "course-library.txt at '$pointer' names no absolute folder; package paths are read against the plugin folder."
+        }
+    }
+}
 function Test-Number($Value) {
     if ($null -eq $Value -or $Value -is [bool]) { return $false }
     [double]$parsed = 0
@@ -32,10 +66,10 @@ function Resolve-PackageFile([string]$RelativePath, [string]$Label) {
         Add-Error "$Label must be a safe relative path: $RelativePath"
         return $null
     }
-    $candidate = [IO.Path]::GetFullPath((Join-Path $pluginRoot ($RelativePath.Replace('/', [IO.Path]::DirectorySeparatorChar))))
-    $prefix = $pluginRoot + [IO.Path]::DirectorySeparatorChar
+    $candidate = [IO.Path]::GetFullPath((Join-Path $contentRoot ($RelativePath.Replace('/', [IO.Path]::DirectorySeparatorChar))))
+    $prefix = $contentRoot + [IO.Path]::DirectorySeparatorChar
     if (-not $candidate.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-        Add-Error "$Label escapes the plugin folder: $RelativePath"
+        Add-Error "$Label escapes the Course Studio content folder ($contentRoot): $RelativePath"
         return $null
     }
     if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
@@ -299,6 +333,7 @@ elseif (@($holes | Where-Object { $null -ne $_.mapTeePosition -or $null -ne $_.m
 
 Write-Host "Course: $($course.name) [$($course.id)]"
 Write-Host "Holes: $($holes.Count)"
+Write-Host "Package paths read against $contentRoot ($contentRootSource)."
 foreach ($warning in $warnings) { Write-Warning $warning }
 foreach ($message in $errors) { Write-Error $message -ErrorAction Continue }
 if ($errors.Count -gt 0) { throw "Course validation failed with $($errors.Count) error(s): $($errors -join ' | ')" }

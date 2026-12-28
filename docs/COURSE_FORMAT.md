@@ -230,6 +230,6 @@ When `repairTerrainMaterials` is enabled and `preserveLightmaps` is false, the l
 
 With `realtimeMapShadows` enabled, the loader records one additional shadow diagnostic after a throw completes; this does not add a per-frame polling loop.
 
-Run `Tools/ValidateCoursePackage.ps1 -CoursePath <file> -PluginDirectory <plugin-folder>` before sharing manually-authored JSON.
+Run `Tools/ValidateCoursePackage.ps1 -CoursePath <file> -PluginDirectory <plugin-folder>` before sharing manually-authored JSON. Bundle and image paths are resolved against the loader's content root: a `course-library.txt` pointer beside the plugin dll names the library folder that holds `Courses/` and `Maps/`, and `-PackageRoot <folder>` names that root by hand for a package staged elsewhere.
 
 For layouts coming from another game, see `Tools/Schemas/course-layout-interchange.schema.json` and `Tools/ConvertCourseLayoutJson.ps1`. The interchange format accepts coordinates already mapped to DGM local offsets or Unity world positions; native game exporters still need a game-specific mapping step.

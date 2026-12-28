@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.5.124 candidate
+- **The Import page's build needs are blocks that answer for themselves.** Each of the five things a map
+  build needs - the Unity editor, a Unity project, Node.js, the GlideLine checkout and `npm install` run in
+  that checkout - is now its own unbordered block on its own row, left aligned: the thing, whether this
+  machine has it, what it is for, the link for where to get it, and the folder it was found in. The three
+  a search can miss carry a **Point to it…** button that writes the chosen folder into `settings.json` and
+  re-reads the state, so a path that is not really there is never used as if it were. The answers come from
+  the same `LibraryState` the build itself runs on, including the `node_modules` test a plain file check
+  always got wrong, so a block reading *in place* is the answer the build would get.
+- **Every field on the Import page names itself above its box.** Course name, Course id, Base course and
+  the Credit note each carry a label over the box instead of a caption that ran into a neighbour, and the
+  line explaining what Install does wraps under the box rather than running off the window's edge.
+- **The recommended base course is said out loud.** Under the base-course picker a line names the game
+  course the document's holes would sit on and why - the built-in layout with the same hole count whose
+  per-hole distances sit closest to the document, which is the rule the converter uses - and says so even
+  before a document is chosen or when the game's catalog has not been written yet. A base course picked by
+  hand is never replaced by the recommendation.
+- **List rows are as wide as the window, so nothing is cut off.** Course and map rows lay their text lines
+  out to the page width and put the button band under the last line, which is what had the **Open folder**
+  button on the Maps page cut off under a long scene path. A button is as wide as its own caption, so
+  **Save layouts to the course** on the Course layouts page reads whole.
+- **The package validator reads a course's map from the folder the loader reads it from.**
+  `Tools/ValidateCoursePackage.ps1` resolved `mapScene.bundlePath` against the plugin folder it was given,
+  so every imported map in a library named by the `course-library.txt` pointer beside the dll reported a
+  missing scene bundle - four of this machine's five courses failed for a reason that was the tool's, not
+  the course's. It now follows `DgmCustomCourses.ContentRoots`: the pointer's library when one is present,
+  the plugin folder otherwise, and a new `-PackageRoot` names the root for a package staged somewhere
+  else. All five courses in the live library validate, and the smoke test covers the pointer, a root named
+  by hand, and a root named by hand that really does not hold the bundle.
+- 327 offline self-test checks and 177 fixture UI checks cover this, including the need blocks' titles,
+  links and shared left edge, the labels above their boxes, no line painted over a box or button and no
+  control past the window's right edge.
+
 ## 0.5.123 candidate
 - **The Installed courses rows no longer print a par line.** Which par a hole plays depends on the layout
   the game is on, so a fixed `par 3, 4, ...` line under a course was misleading. The rows keep what the

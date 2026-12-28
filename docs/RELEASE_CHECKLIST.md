@@ -236,6 +236,41 @@ The per-map items in this table are part of the single user-controlled acceptanc
   Live: 22 checks against the deployed window on the real library - tabs open, the courses read their own names with no par line, no map text overlaps a button, the Import page reads its card and credit controls and none of the removed ones, the Layouts page reads the hole count, trim and CSV controls, a pin drop-down click leaves the window alive with no crash file - with screenshots in `_sandbox/live-installed-courses-0.5.123.png`, `live-maps-0.5.123.png`, `live-import-0.5.123.png` and `live-course-layouts-0.5.123.png`.
   Package and install: `New-ReleasePackage.ps1 -Draft` built `dist\DiscGolfMasters-CourseStudio-0.5.123-DRAFT.zip` (SHA-256 `E8F9BD7AF3CD1E01DE2A2D58F3837AC9E95CADC965BD3D6BE4652DBA7D4DDB0F`), audit passed 403 entries, version 0.5.123, draft=True; `Tools/build-installer.ps1 -Version 0.5.123 -Draft` compiled a 35.1 MB setup; `Tools/TestCourseStudioInstaller.ps1 -ArchivePath` passed fresh install, update preservation, DRAFT refusal and extracted-archive install; `Tools/TestBuildInstall.ps1` passed its fresh and update cases; `Tools/TestLoaderIntegration.ps1` passed 109 checks, 0 failed; `Tools/TestReleasePreflight.ps1 -ReferenceGameRoot 'C:\Games\DiscGolfMasters_TechDiscMod' -DraftArchivePath <the draft>` passed.
   In game, with the deployed 0.5.123 dll: `Loading [Disc Golf Masters Custom Course Loader 0.5.123]`, `Loaded 4 custom course definition(s)`, `Installed custom course patches: 41 applied, 2 skipped`, and no Course Studio error in `ErrorLog.log`. The library's course files and `Maps` folders carry their original sizes and timestamps, and no `_layout-backups` folder appeared. That is a startup check with the selector not opened; a throw on an imported course is still open work.
+- [x] **Checked the 0.5.124 window and validator changes offline and live** (2026-12-27). Offline: the manager's
+  self test passes 327 checks, including the Import page's build-need blocks (each need named, its link named,
+  three **Point to it…** buttons, all five blocks sharing one left edge), the labels above the Course name,
+  Course id and Credit note boxes, and the **Recommended base course** line. `ui-check.ps1` passes 177 fixture
+  UI checks against a disposable install - the same window rules now run on every page, so a line painted over
+  a button, a picker or an edit is caught wherever it appears, and nothing sits past the window's right edge.
+  The package validator follows the loader's content root: `Tools/TestCoursePackageValidation.ps1` covers a
+  library named by `course-library.txt`, a root named with `-PackageRoot`, and a root named with `-PackageRoot`
+  that really does not hold the bundle; run the installed validator the way the release tools run it, all five
+  courses in this machine's library pass, including the three imported maps whose bundles sit in the library.
+  `node --test` over the layout, layout-table, map-catalog and package-import suites passes 30 tests,
+  `Tools/TestSetCourseLayouts.ps1` passes its 26 writer checks, and `Tools/TestCourseConverters.ps1` passes nine
+  scenarios.
+  Live: 47 checks against the deployed window on the real library - the four tabs open, the courses read their
+  own names with no par line, the map rows name their bundle and hold no text over a button, the Import page
+  reads its five need blocks in a single left-aligned column with labels above their boxes and none of the
+  removed controls, the base-course picker carries its recommendation, the Course layouts page reads the hole
+  count, trim and both CSV controls with `Length (ft)` and pad colours and basket letters in the cells, nothing
+  is cut off at the window's edge, and a pin drop-down click leaves the window running with no crash file - with
+  screenshots in `_sandbox/live-installed-courses-0.5.124.png`, `live-maps-0.5.124.png`,
+  `live-import-0.5.124.png` and `live-course-layouts-0.5.124.png`. UIA reports scrolled-out rows at their
+  unclipped rectangles, so the live probe compares only what sits above the log box; a row behind the panel is
+  not a painted-over row.
+  Package and install: `New-ReleasePackage.ps1 -Draft` built `dist\DiscGolfMasters-CourseStudio-0.5.124-DRAFT.zip`
+  (SHA-256 `90C45DDA8A8E6D769D57D75D8B90B58498551A3257EF49F3BFFBCB4E2CDBF403`), audit passed 403 entries, version
+  0.5.124, draft=True; `Tools/build-installer.ps1 -Version 0.5.124 -Draft` compiled a 35.1 MB setup;
+  `Tools/TestCourseStudioInstaller.ps1 -ArchivePath` passed fresh install, update preservation, DRAFT refusal and
+  extracted-archive install; `Tools/TestBuildInstall.ps1 -ReferenceGameRoot 'C:\Games\DiscGolfMasters_TechDiscMod'`
+  passed its fresh and update cases; `Tools/TestLoaderIntegration.ps1` passed 109 checks, 0 failed;
+  `Tools/TestReleasePreflight.ps1 -ReferenceGameRoot 'C:\Games\DiscGolfMasters_TechDiscMod' -DraftArchivePath <the draft>` passed.
+  In game, with the deployed 0.5.124 dll: `Loading [Disc Golf Masters Custom Course Loader 0.5.124]`,
+  `Course content root: C:\Games\DiscGolfMasters_Courses (course-library.txt).`,
+  `Parsed 5 custom course definition(s).`, `Installed custom course patches: 41 applied, 2 skipped.`, and no
+  Course Studio error in `ErrorLog.log`. Tree Land is back in the library beside the other four courses. That is
+  a startup check with the selector not opened; a throw on an imported course is still open work.
 - [x] Compare the map list with the web editor on the live install, read-only: `CourseStudioManager.exe --status` answers `Courses: C:\Games\DiscGolfMasters_Courses (from course-library.txt); 4 course(s)` and `Maps: C:\Games\DiscGolfMasters_Courses\Maps; 3 map bundle(s)`, and `--list-maps` names the same three ids, bundle paths, `.unity` scene paths and hole counts `CourseEditor/map-catalog.js` returns for the same library. Nothing was installed or changed by that read.
 - [x] **Installed the 0.5.119 draft on this machine** (2026-12-26, DGM closed, the loader's manager closed for the run):
   `installer\DiscGolfMasters-CourseStudio-Setup-0.5.119-DRAFT.exe` run silently into `C:\Games\DiscGolfMasters_CourseStudio`

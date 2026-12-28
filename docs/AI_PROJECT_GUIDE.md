@@ -101,7 +101,8 @@ $version = [regex]::Match((Get-Content .\Plugin.cs -Raw), 'PluginVersion\s*=\s*"
 # Test the exact archive's extraction and install behavior in a disposable game fixture.
 .\Tools\TestCourseStudioInstaller.ps1 -ArchivePath (Join-Path $reviewDirectory "DiscGolfMasters-CourseStudio-$version-DRAFT.zip")
 
-# Validate course packages before sharing.
+# Validate course packages before sharing. A course-library.txt pointer beside the plugin dll moves the
+# root the bundle paths are read against; -PackageRoot names that root by hand for a staged package.
 .\Tools\ValidateCoursePackage.ps1 -CoursePath .\Tools\Samples\SampleMeadowNine.json -PluginDirectory 'C:\Games\Disc Golf Masters\BepInEx\plugins\CustomCourseLoader'
 
 # Run isolated package-validation failure-path smoke checks.
