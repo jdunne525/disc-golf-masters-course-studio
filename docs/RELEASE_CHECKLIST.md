@@ -260,8 +260,9 @@ The per-map items in this table are part of the single user-controlled acceptanc
   unclipped rectangles, so the live probe compares only what sits above the log box; a row behind the panel is
   not a painted-over row.
   Package and install: `New-ReleasePackage.ps1 -Draft` built `dist\DiscGolfMasters-CourseStudio-0.5.124-DRAFT.zip`
-  (SHA-256 `90C45DDA8A8E6D769D57D75D8B90B58498551A3257EF49F3BFFBCB4E2CDBF403`), audit passed 403 entries, version
-  0.5.124, draft=True; `Tools/build-installer.ps1 -Version 0.5.124 -Draft` compiled a 35.1 MB setup;
+  (SHA-256 `5A4FF020B742012EB62CB02A5B6F2386E6B84D66DDA298922D0EE69EF14C44C0`), audit passed 403 entries, version
+  0.5.124, draft=True, and `Tools/TestReleasePackage.ps1 -ArchivePath <that zip> -ExpectedVersion 0.5.124 -Draft`
+  re-reads the same hash from the built archive; `Tools/build-installer.ps1 -Version 0.5.124 -Draft` compiled a 35.1 MB setup;
   `Tools/TestCourseStudioInstaller.ps1 -ArchivePath` passed fresh install, update preservation, DRAFT refusal and
   extracted-archive install; `Tools/TestBuildInstall.ps1 -ReferenceGameRoot 'C:\Games\DiscGolfMasters_TechDiscMod'`
   passed its fresh and update cases; `Tools/TestLoaderIntegration.ps1` passed 109 checks, 0 failed;
@@ -271,6 +272,27 @@ The per-map items in this table are part of the single user-controlled acceptanc
   `Parsed 5 custom course definition(s).`, `Installed custom course patches: 41 applied, 2 skipped.`, and no
   Course Studio error in `ErrorLog.log`. Tree Land is back in the library beside the other four courses. That is
   a startup check with the selector not opened; a throw on an imported course is still open work.
+- [x] **Installed the 0.5.124 draft on this machine** (2026-12-27, DGM closed, the loader's manager closed for the
+  run and restarted afterwards): `installer\DiscGolfMasters-CourseStudio-Setup-0.5.124-DRAFT.exe` run silently into
+  `C:\Games\DiscGolfMasters_CourseStudio` with the Steam game root named. `setup-install.log` records
+  `Installed Course Studio 0.5.124`, `registered coursestudio v0.5.124`, 16 editor files updated with course, map,
+  card, generated catalog, map preview and personal-best data preserved, the DRAFT redistribution warning, and
+  `Setup complete`. The first silent run stopped at `copy-loader-gui` because the loader's manager was still running
+  and held its exe - the plugin, editor and manager files landed, the mod's offer copy and the closing lines did
+  not; closing that manager and re-running the setup completed it. Installed `CustomCourseLoader.dll`, its offer
+  copy in `mods\coursestudio`, `CourseStudioManager.exe` and `.dll`, and the installed
+  `Tools\ValidateCoursePackage.ps1` each hash-match the fresh builds (dll `458270F3767107EB…`, exe
+  `AF2158B3D2F76265…`, manager dll `28D445DB69D5FF86…`, validator `CEF1F5AA04627A43…`). The library's course files
+  and four `Maps` folders carry their original sizes and timestamps (dellwood 10,982; knoch 12,387; sample 829;
+  thunder json 21,231 and card 119,045; treeland json 2,089 and card 70,689; map folders 42,519,338 /
+  26,974,828 / 74,556,633 / 361,433,515 bytes), `catalog.js` is unchanged at 61,872 bytes, and no
+  `_layout-backups` folder appeared.
+- [x] **Why 0.5.124 ships as a DRAFT, not a public package**: `New-ReleasePackage.ps1` without `-Draft` refuses
+  while the release checklist has open items, and two remain - the clean supported-install acceptance pass
+  (startup, original-course discovery, Course Studio create/edit/save/reopen/export, the imported-map matrix on a
+  BepInEx install that carries no other mod) and the qualified legal review of the LGPL-linked BepInEx and
+  Il2CppInterop builds. Neither is a build fact this repo can settle, so the offline and live evidence above is
+  what a DRAFT carries and the version stays a candidate.
 - [x] Compare the map list with the web editor on the live install, read-only: `CourseStudioManager.exe --status` answers `Courses: C:\Games\DiscGolfMasters_Courses (from course-library.txt); 4 course(s)` and `Maps: C:\Games\DiscGolfMasters_Courses\Maps; 3 map bundle(s)`, and `--list-maps` names the same three ids, bundle paths, `.unity` scene paths and hole counts `CourseEditor/map-catalog.js` returns for the same library. Nothing was installed or changed by that read.
 - [x] **Installed the 0.5.119 draft on this machine** (2026-12-26, DGM closed, the loader's manager closed for the run):
   `installer\DiscGolfMasters-CourseStudio-Setup-0.5.119-DRAFT.exe` run silently into `C:\Games\DiscGolfMasters_CourseStudio`
