@@ -45,19 +45,20 @@ builder recomputes per cell from the nearest bank within `REACH_FT`.
 
 **Bed.** The heightmap inside the outline is carved under that level so the water has real depth: the
 floor is `level - LIFT_FT - bedDepthFt(distance to the outline)`, floored at `BED_FLOOR_FT`. Texels
-within one texel step *past* the outline are pushed `BED_MIN_FT` under the level as well, because a
-heightmap texel is ~12.5 ft at Dellwood against a ~6 ft channel, and the mesh interpolating back up at
-the sheet's edge hides the sheet from a depth-based graph. The bake paints the bed as mud and silt and
+The sheet is inset by about a cell from the drawn edge, where the mesh interpolates from the bed up
+to the surveyed bank — the ground past the outline is not carved, so banks rise out of the water as
+they do in Studio. The bake paints the bed as mud and silt and
 leaves it out of the hillshade, so a trough does not read as a dry ditch.
 
-**The plane.** Each surface is brought down to `WATER_ANCHOR_FT` (1 ft above y 0), and the ground
-around it comes down with it, fading out over `WATER_BLEND_FT` (80 ft) from the outline. The area's
-banks and `uniformLevelFt` are lowered by the drop its *shoreline* needs, not by the bank's own
-distance, because the builder derives a cell's level from the nearest bank. Trees, tee pads, rocks,
-signs and flowers all sample the same terrain, so they come down with the ground; the albedo bake and
-every relative height are unchanged. A course whose water already sits near y 0 (Knoch Knolls) gets no
-drop at all. This is what fixed Dellwood: hole 2's channel went from sheet 5.9 m to sheet -0.2 m,
-ground -2.0 m.
+**The plane.** Each surface sits at `WATER_ANCHOR_FT` (1 ft above y 0), and only the bed *inside*
+the outline is carved below it (the anchor floor, `WATER_ANCHOR_FT - LIFT_FT - bedDepthFt`). The ground
+outside the outline is left exactly as surveyed: lowering the whole neighbourhood to match the sheet
+(the earlier datum drop, fading over `WATER_BLEND_FT`) made fairways and tees near a river sink
+several metres and changed the course around the water. The area's banks and `uniformLevelFt` are
+written as sheet-minus-lift, so the builder's `h + liftFt` lands the sheet on the anchor; the sheet is
+then inset by about a cell from the drawn edge, where the mesh interpolates from the bed up to the
+surveyed bank. This fixed Dellwood: hole 2's channel went from sheet 5.9 m to sheet -0.2 m, with the
+course outside the channel unchanged.
 
 ## Where the sheet actually ends
 
@@ -110,10 +111,10 @@ Things that still bite:
   easy to leave behind. Check the doc server actually serves the document you think it does.
 - **Unity can hand a batch build its cached import** of a data file the generator rewrote; the builder
   reads `Assets/Data/*.json` from disk for that reason.
-- **Water far above y 0 in the survey** becomes a local valley: the ground near it drops up to the
-  surface's own height, blending out over 80 ft. That moves tee pads near a river down with the ground.
-  It is a deliberate change to the world's height, not a cosmetic one — read a hole near the water once
-  after exporting a hilly course.
+- **Water far above y 0 in the survey** becomes a deep bed inside its own outline only: the sheet
+  sits at the anchor plane and the bed is carved below it, while the ground outside the outline stays
+  surveyed. Tee pads and baskets near a river keep their surveyed heights — read a hole near the
+  water once after exporting a hilly course to confirm the channel, not the fairway, is what moved.
 
 ## Proving it in game
 

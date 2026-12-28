@@ -332,18 +332,16 @@ texels take mud and silt, and they are left out of the hillshade and the turf sq
 real slopes. The draped mesh carries the water; what shows through it is the bottom, and a dark one
 made the carved trough read as a dry ditch - the "no water at all" report on Dellwood.
 
-Each surface is brought down to the plane the game's own water sits at, and the ground around it
-comes down with it. `Shader Graphs/WaterShader` paints a sheet near y 0 and discards one written high
+Each surface sits at the plane the game's own water sits at, and only the bed inside its outline is
+carved below it. `Shader Graphs/WaterShader` paints a sheet near y 0 and discards one written high
 above it: Knoch Knolls' river sits near y 0 and reads as reflective water, while Dellwood's channel
 written at the survey's height read as nothing over the same mesh its Lit material painted (5.8 m at
 hole 2), and the same channel brought down to about y 0 painted again. Read in game on 2026-12-26.
-`gen-unity-data.cjs` lowers each texel by how far its nearest surface sits above `WATER_ANCHOR_FT`
-(1 ft), fading that out over `WATER_BLEND_FT` (80 ft) from the outline, and lowers the area's banks
-and `uniformLevelFt` by the drop its shoreline needs - a bank is lowered by what the shore it belongs
-to needs, not by its own distance, because the builder works a cell's level out of the nearest bank.
-Trees, hole pads, rocks and signs sample the same terrain, so they come down with the ground; the
-albedo bake and every relative height are unchanged. A map whose water already sits near y 0 (Knoch
-Knolls) gets no drop at all.
+`gen-unity-data.cjs` writes the sheet at `WATER_ANCHOR_FT` (1 ft) and floors the bed inside each
+outline at `WATER_ANCHOR_FT - LIFT_FT - bedDepthFt`; the ground outside the outline stays surveyed,
+so trees, hole pads, rocks and signs keep their surveyed heights. The area's banks and `uniformLevelFt`
+are written as sheet-minus-lift, so the builder's `h + liftFt` lands the sheet on the anchor. A map
+whose water already sits near y 0 (Knoch Knolls) is barely changed at all.
 
 `water-manifest.json` carries each surface's outline (`{"surfaces":[{"name":"Water Surface 1",
 "outline":[[x,z],...]}]}`, scene metres) plus the depth the bed actually gave: `depthFt` over the

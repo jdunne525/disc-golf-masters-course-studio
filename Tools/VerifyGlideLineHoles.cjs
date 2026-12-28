@@ -17,7 +17,7 @@
 // its order are checked too. Exit code 1 on any mismatch beyond tolerance.
 const fs = require('fs');
 const path = require('path');
-const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, LIFT_FT, WATER_ANCHOR_FT, WATER_BLEND_FT } = require('./UnitySceneBuild/waterBed.cjs');
+const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, LIFT_FT, WATER_ANCHOR_FT } = require('./UnitySceneBuild/waterBed.cjs');
 
 const FT = 0.3048;
 const POS_TOL_M = 0.02;   // positions are stored rounded to centimetres
@@ -69,22 +69,8 @@ const sampledFt = (xf, yf) => {
 };
 const waterBedResult = withWaterBeds(heights, grid, { minX, maxX, minY, maxY }, waterPolygons(doc), sampledFt);
 heights = waterBedResult.heights;
-// The built ground also takes gen-unity-data's datum drop around each water outline (see
-// gen-course-json.cjs): expected heights must drop by the same amount, or every marker near
-// water is flagged against the JSON that correctly matches the built ground.
 const waterBeds = waterBedResult.beds;
 const bedEdges = waterBeds.map((b) => [...b.points, b.points[0]]);
-const sheetLevelFt = (bed, xf, yf) => bed.flows ? bed.level(xf, yf) + LIFT_FT : bed.uniform;
-const datumDropFt = (xf, yf) => {
-  let drop = 0;
-  for (let k = 0; k < waterBeds.length; k++) {
-    const d = distanceToPath({ x: xf, y: yf }, bedEdges[k]);
-    const w = pointInPolygon({ x: xf, y: yf }, waterBeds[k].points) ? 1 : Math.max(0, 1 - d / WATER_BLEND_FT);
-    if (w <= 0) continue;
-    drop = Math.max(drop, Math.max(0, sheetLevelFt(waterBeds[k], xf, yf) - WATER_ANCHOR_FT) * w);
-  }
-  return drop;
-};
 
 // Studio's terrainGrid.heightAt: bilinear over the plan grid, clamped at the edges.
 function heightAt(xf, yf) {
@@ -106,7 +92,13 @@ function heightAt(xf, yf) {
   };
   const h00 = read(cellX, cellY), h10 = read(cellX + grid, cellY);
   const h01 = read(cellX, cellY + grid), h11 = read(cellX + grid, cellY + grid);
-  return h00 * (1 - tx) * (1 - ty) + h10 * tx * (1 - ty) + h01 * (1 - tx) * ty + h11 * tx * ty - datumDropFt(xf, yf);
+  let h = h00 * (1 - tx) * (1 - ty) + h10 * tx * (1 - ty) + h01 * (1 - tx) * ty + h11 * tx * ty;
+  for (let k = 0; k < waterBeds.length; k++) {
+    if (!pointInPolygon({ x: xf, y: yf }, waterBeds[k].points)) continue;
+    const floor = WATER_ANCHOR_FT - LIFT_FT - bedDepthFt(distanceToPath({ x: xf, y: yf }, bedEdges[k]), true, waterBeds[k].flows);
+    if (h > floor) h = floor;
+  }
+  return h;
 }
 
 const plannedLayout = installedPlan && installedPlan.installedCourse

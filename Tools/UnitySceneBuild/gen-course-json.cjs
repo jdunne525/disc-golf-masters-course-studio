@@ -37,7 +37,7 @@
 // provenance parameters, and the creator toolchain passes it along).
 const fs = require('fs');
 const path = require('path');
-const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, LIFT_FT, WATER_ANCHOR_FT, WATER_BLEND_FT } = require('./waterBed.cjs');
+const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, LIFT_FT, WATER_ANCHOR_FT } = require('./waterBed.cjs');
 
 const FT = 0.3048;
 
@@ -141,25 +141,12 @@ const waterBedResult = withWaterBeds(heights, grid, { minX, maxX, minY, maxY }, 
         + read(cellX, cellY + grid) * (1 - tx) * ty + read(cellX + grid, cellY + grid) * tx * ty);
 });
 const bedHeights = waterBedResult.heights;
-// gen-unity-data lowers the ground around each water outline to the plane the game's water
-// paints at (datumDropFt, fading over WATER_BLEND_FT), so the built ground mesh - and every
-// object sampled from it - sits that much lower than the survey/bed height. A tee or basket
-// written at the undropped height floats above the built ground by the drop: on Dellwood the
-// hole 2 basket read 5.0 m and the hole 5 basket 5.9 m above the terrain the build wrote.
-// heightAt must take the same drop, or the JSON and the scene disagree wherever water is near.
 const waterBeds = waterBedResult.beds;
 const bedEdges = waterBeds.map((b) => [...b.points, b.points[0]]);
-const sheetLevelFt = (bed, xf, yf) => bed.flows ? bed.level(xf, yf) + LIFT_FT : bed.uniform;
-const datumDropFt = (xf, yf) => {
-    let drop = 0;
-    for (let k = 0; k < waterBeds.length; k++) {
-        const d = distanceToPath({ x: xf, y: yf }, bedEdges[k]);
-        const w = pointInPolygon({ x: xf, y: yf }, waterBeds[k].points) ? 1 : Math.max(0, 1 - d / WATER_BLEND_FT);
-        if (w <= 0) continue;
-        drop = Math.max(drop, Math.max(0, sheetLevelFt(waterBeds[k], xf, yf) - WATER_ANCHOR_FT) * w);
-    }
-    return drop;
-};
+// Ground outside a water outline is built exactly at the survey/bed height. Inside an
+// outline the heightmap carves the bed to the water's anchor floor, so heightAt applies
+// that same inside-only carve (min of the bedded height and the anchor floor) instead of
+// the bank-level bed the survey reads.
 function heightAt(xf, yf) {
     const gx = Math.min(Math.max((xf - minX) / grid, 0), (maxX - minX) / grid);
     const gy = Math.min(Math.max((yf - minY) / grid, 0), (maxY - minY) / grid);
@@ -179,7 +166,13 @@ function heightAt(xf, yf) {
     };
     const h00 = read(cellX, cellY), h10 = read(cellX + grid, cellY);
     const h01 = read(cellX, cellY + grid), h11 = read(cellX + grid, cellY + grid);
-    return (h00 * (1 - tx) * (1 - ty) + h10 * tx * (1 - ty) + h01 * (1 - tx) * ty + h11 * tx * ty - datumDropFt(xf, yf)) * FT;
+    let h = h00 * (1 - tx) * (1 - ty) + h10 * tx * (1 - ty) + h01 * (1 - tx) * ty + h11 * tx * ty;
+    for (let k = 0; k < waterBeds.length; k++) {
+        if (!pointInPolygon({ x: xf, y: yf }, waterBeds[k].points)) continue;
+        const floor = WATER_ANCHOR_FT - LIFT_FT - bedDepthFt(distanceToPath({ x: xf, y: yf }, bedEdges[k]), true, waterBeds[k].flows);
+        if (h > floor) h = floor;
+    }
+    return h * FT;
 }
 let hMin = Infinity, hMax = -Infinity;
 for (const v of Object.values(heights)) { if (v < hMin) hMin = v; if (v > hMax) hMax = v; }
@@ -281,7 +274,8 @@ function holeSelection(layout, pos) {
     };
 }
 // A version 2 entry that says how many holes this layout plays makes the course's hole list the
-// file's, not the document's; a version 1 file keeps the behaviour every course had before.
+// file's, not the document's; a version 1 file keeps the document's hole-order/fallback rules,
+// while its selected pad and pin are still written.
 function mappingEntry(layout) {
     const entry = fileEntry(layout);
     return layoutFileSchema >= 2 && entry && Number.isInteger(entry.holeCount) ? entry : null;
@@ -506,16 +500,14 @@ function buildMergedCourse() {
                 && Math.abs(pairing.mapBasketPosition.y - base.mapBasketPosition.y) < 0.005
                 && Math.abs(pairing.mapBasketPosition.z - base.mapBasketPosition.z) < 0.005;
             if (!sameBasket) override.mapBasketPosition = pairing.mapBasketPosition;
-            if (!layoutFilePath || layoutFileSchema >= 2) {
-                // Ordinary document layouts need these overrides too: without them every variant
-                // inherits the base hole's White/A pad and pin even though its geometry moved.
-                // A layout may move par as well as its tee, pad and pin.
-                if (pairing.par !== base.par) override.par = pairing.par;
-                const teeVariant = pairing.teeVariant || 'Default';
-                if (teeVariant !== base.teeVariant) override.teeVariant = teeVariant;
-                const pinVariant = pairing.pinVariant || 'Default';
-                if (pinVariant !== base.pinVariant) override.pinVariant = pinVariant;
-            }
+            // Every layout needs these overrides: without them every variant inherits the base
+            // hole's White/A pad and pin even though its geometry moved. A layout may move par as
+            // well as its tee, pad and pin, including when the plan is an older version-1 file.
+            if (pairing.par !== base.par) override.par = pairing.par;
+            const teeVariant = pairing.teeVariant || 'Default';
+            if (teeVariant !== base.teeVariant) override.teeVariant = teeVariant;
+            const pinVariant = pairing.pinVariant || 'Default';
+            if (pinVariant !== base.pinVariant) override.pinVariant = pinVariant;
             overrides.push(override);
         }
         if (!overrides.length) {

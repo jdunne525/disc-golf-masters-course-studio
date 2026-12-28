@@ -532,13 +532,14 @@ test("the heightmap keeps the drawn ground under a narrow sheet below the water'
     assert.strictEqual(outside, 0, `the lowered ground stays within ${envelopeFt} ft of the outline; ${outside} texels were lowered further off`);
 }));
 
-// A tee or basket near water must be written at the datum-dropped height the built ground
-// mesh sits at, not at the surveyed/bed height: on Dellwood the hole 2 basket came out 5.0 m
-// and the hole 5 basket 5.9 m above the terrain the build wrote, because gen-unity-data
-// lowers the ground around the water outlines while gen-course-json did not. This moves the
-// fixture's hole 1 basket into the water outline and asserts every generated marker height
-// matches the terrain.json the build actually writes, and that the verifier agrees.
-test("course JSON heights follow the datum drop around water, matching the built terrain", () => withTempDir((dir) => {
+// A tee or basket inside a water outline must be written at the carved bed height the built
+// ground mesh sits at, not at the bank-level bed the survey reads: the heightmap carves the bed
+// inside an outline down to the water's anchor floor, and heightAt must apply the same
+// inside-only carve. Ground outside an outline stays surveyed, so markers near water keep
+// their surveyed heights. This moves the fixture's hole 1 basket into the water outline and
+// asserts every generated marker height matches the terrain.json the build actually writes,
+// and that the verifier agrees.
+test("course JSON heights follow the water carve inside the outline, matching the built terrain", () => withTempDir((dir) => {
     const doc = readFixture();
     for (let x = 0; x <= 600; x += 20) for (let y = 0; y <= 900; y += 20) doc.terrainHeights[`${x},${y}`] = 30;
     const basketA = doc.items.find((i) => i.type === "basket" && i.position === "A" && i.holeId === doc.holes[0].id);

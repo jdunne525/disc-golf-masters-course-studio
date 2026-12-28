@@ -22,7 +22,7 @@ const path = require('path');
 const DOC = process.argv[2] || 'G:/work/git/DiscGolfMasters_CourseStudio/maps/thunder-hollow.dgcourse (1).json';
 const OUT = process.argv[3] || 'G:/work/git/DiscGolfMasters_CourseStudio/_sandbox/thunder-unity/Assets/Data';
 const FT = 0.3048;
-const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, REACH_FT, LIFT_FT, SHORE_FT, BED_MIN_FT, WATER_ANCHOR_FT, WATER_BLEND_FT } = require('./waterBed.cjs');
+const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, REACH_FT, LIFT_FT, SHORE_FT, WATER_ANCHOR_FT } = require('./waterBed.cjs');
 
 const doc = JSON.parse(fs.readFileSync(DOC, 'utf8'));
 const grid = doc.gridSize; // 13 ft
@@ -92,77 +92,29 @@ let hMin = Infinity, hMax = -Infinity;
 // back up to the survey, and the draped sheet then sits over ground that is not below the water's
 // level - the thin-strip report. Every texel inside an outline gets its shelf, floored.
 //
-// The texels just outside an outline are carved to lie a little under the water's level too. Dellwood
-// read on 2026-12-26: the sheet was placed exactly where the map draws it, its Lit material drew fine,
-// and the game's water graph drew nothing over the same mesh - the graph is depth-based, so a sheet the
-// opaque ground mesh still stands over is discarded. The heightmap is ~3.8 ft per texel and Dellwood's
-// channel is ~6 ft wide, so the outline alone leaves the mesh interpolated back up at the sheet's edge;
-// texels within two texel steps of the outline are kept BED_MIN_FT under the level. The survey beyond
-// that is left alone, so the banks rise out of the water as they do in Studio.
+// The game's water shader graph paints a sheet near the plane its own water sits at (about y 0),
+// not at any height: Knoch Knolls' river, which sits near y 0, reads as reflective water, while
+// Dellwood's channel written at the survey's height (5.8 m at hole 2) reads as nothing over the same
+// mesh that its Lit material painted, and the same channel brought down to about y 0.2 m painted
+// again. Read in game on 2026-12-26. So the sheet itself sits at WATER_ANCHOR_FT, and the bed
+// inside the outline is carved below it - but the ground outside the outline is left exactly as
+// surveyed. Lowering the whole neighbourhood to match the sheet (the earlier datum drop) made
+// fairways and tees near a river sink several metres; confining the drop to the water's own
+// footprint keeps the course's shape while the game shader still paints the sheet. The sheet is
+// then inset by about a cell from the drawn edge, where the mesh interpolates from the bed up to
+// the surveyed bank, instead of running over the bank.
 const bedEdges = waterBeds.map((b) => [...b.points, b.points[0]]);
-const texelStepFt = Math.max((maxX - minX) / (N - 1), (maxY - minY) / (N - 1));
-const shorePadFt = texelStepFt;
-// The game's water shader graph paints a sheet near the plane its own water sits at (about y 0), not
-// at any height: Knoch Knolls' river, which sits near y 0, reads as reflective water, while Dellwood's
-// channel written at the survey's height (5.8 m at hole 2) reads as nothing over the same mesh that its
-// Lit material painted, and the same channel lowered to about y 0.2 m painted again. Read in game on
-// 2026-12-26. So each surface is brought down to that plane locally: the ground around an outline is
-// lowered to match, fading out over WATER_BLEND_FT, and the surface's own banks and level are lowered
-// by the same amount. Relative shape, the albedo bake and everything sitting on the ground follow.
-// The game's water shader graph paints a sheet near the plane its own water sits at (about y 0), not at
-// any height: Knoch Knolls' river, which sits near y 0, reads as reflective water, while Dellwood's
-// channel written at the survey's height (5.8 m at hole 2) reads as nothing over the same mesh that its
-// Lit material painted, and the same channel brought down to about y 0 painted again. Read in game on
-// 2026-12-26. So each surface is brought down to that plane locally: the ground around an outline is
-// lowered to match, fading out over WATER_BLEND_FT, and the surface's own banks and level are lowered
-// by the same amount. Relative shape, the albedo bake and everything sitting on the ground follow.
-// The sheet's level at a point, in survey feet, lift included, as the scene builder will place it.
-const sheetLevelFt = (bed, xf, yf) => bed.flows ? bed.level(xf, yf) + LIFT_FT : bed.uniform;
-// The nearest point of an outline, so a survey bank is lowered by what the shoreline it belongs to
-// needs, not by its own distance from it: the builder works a cell's level out of the nearest bank, so
-// a bank blended towards its own distance would leave the sheet a couple of feet above the plane.
-const nearestOnOutlineFt = (p, edges) => {
-  let best = null, bestD = Infinity;
-  for (let s = 0; s + 1 < edges.length; s++) {
-    const a = edges[s], b = edges[s + 1];
-    const vx = b.x - a.x, vy = b.y - a.y;
-    const len2 = vx * vx + vy * vy;
-    const t = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / len2)) : 0;
-    const qx = a.x + t * vx, qy = a.y + t * vy;
-    const d = Math.hypot(p.x - qx, p.y - qy);
-    if (d < bestD) { bestD = d; best = { x: qx, y: qy }; }
-  }
-  return best ?? p;
-};
-// How far this point has to come down to reach the water plane, blended across the shoreline.
-const datumDropFt = (xf, yf) => {
-  let drop = 0;
-  for (let k = 0; k < waterBeds.length; k++) {
-    const bed = waterBeds[k];
-    const d = distanceToPath({ x: xf, y: yf }, bedEdges[k]);
-    const w = pointInPolygon({ x: xf, y: yf }, bed.points) ? 1 : Math.max(0, 1 - d / WATER_BLEND_FT);
-    if (w <= 0) continue;
-    drop = Math.max(drop, Math.max(0, sheetLevelFt(bed, xf, yf) - WATER_ANCHOR_FT) * w);
-  }
-  return drop;
-};
+const sheetLevelFt = () => WATER_ANCHOR_FT;
 for (let j = 0; j < N; j++) {
   const yf = minY + (j / (N - 1)) * (maxY - minY);
   for (let i = 0; i < N; i++) {
     const xf = mirrorX(minX + (i / (N - 1)) * (maxX - minX));
-    // The whole neighbourhood comes down with the surface, so the banks stay above the sheet.
-    let h = sampleFt(xf, yf) - datumDropFt(xf, yf);
+    let h = sampleFt(xf, yf);
     for (let k = 0; k < waterBeds.length; k++) {
       const bed = waterBeds[k];
+      if (!pointInPolygon({ x: xf, y: yf }, bed.points)) continue;
       const d = distanceToPath({ x: xf, y: yf }, bedEdges[k]);
-      const sheet = sheetLevelFt(bed, xf, yf);
-      if (pointInPolygon({ x: xf, y: yf }, bed.points)) {
-        const floor = sheet - datumDropFt(xf, yf) - LIFT_FT - bedDepthFt(d, true, bed.flows);
-        if (h > floor) h = floor;
-        continue;
-      }
-      if (d > shorePadFt) continue;
-      const floor = sheet - datumDropFt(xf, yf) - LIFT_FT - BED_MIN_FT;
+      const floor = sheetLevelFt() - LIFT_FT - bedDepthFt(d, true, bed.flows);
       if (h > floor) h = floor;
     }
     raw[j * N + i] = h;
@@ -502,11 +454,11 @@ for (let wi = 0; wi < waterBeds.length; wi++) {
     alpha: AREA_DEFAULTS.water.fill,
     points: bed.points.map(pt),
     flowing: bed.flows,
-    // The level comes down with the ground it sits on, so the sheet rests near the plane the game's
-    // water graph paints (see datumDropFt above). A river's uniform level is the fallback used where
-    // no bank is nearby, so it takes the deepest drop along the outline.
-    uniformLevelFt: Math.round((bed.uniform !== null ? bed.uniform : Math.min(...bed.banks.map((b) => b.h)) + LIFT_FT
-      - Math.max(...bed.points.map((p) => datumDropFt(p.x, p.y)))) * 100) / 100,
+    // The sheet sits at WATER_ANCHOR_FT, the plane the game's water graph paints, whatever the
+    // survey height. The builder adds liftFt to bank heights and to uniformLevelFt, so both are
+    // written as sheet-minus-lift; the ground outside the outline stays surveyed, so a bank's
+    // own surveyed height no longer matters here.
+    uniformLevelFt: Math.round((WATER_ANCHOR_FT - LIFT_FT) * 100) / 100,
     reachFt: REACH_FT,
     liftFt: LIFT_FT,
     shoreFt: SHORE_FT,
@@ -515,11 +467,8 @@ for (let wi = 0; wi < waterBeds.length; wi++) {
     // quads along the bank - a handful of single water tiles at Knoch Knolls, and nothing continuous at
     // Dellwood - because a 6 ft drawn stroke spans less than two grid cells. The bed is still carved
     // inside the outline only, so the band stays shallow and the banks still rise out of it.
-    banks: bed.flows ? bed.banks.map((b) => {
-      const shore = nearestOnOutlineFt(b, edges);
-      const drop = Math.max(0, sheetLevelFt(bed, shore.x, shore.y) - WATER_ANCHOR_FT);
-      return { x: Math.round(mirrorX(b.x) * 100) / 100, y: Math.round(b.y * 100) / 100, h: Math.round((b.h - drop) * 100) / 100 };
-    }) : [],
+    banks: bed.flows ? bed.banks.map((b) =>
+      ({ x: Math.round(mirrorX(b.x) * 100) / 100, y: Math.round(b.y * 100) / 100, h: Math.round((WATER_ANCHOR_FT - LIFT_FT) * 100) / 100 })) : [],
   });
 }
 // Painted ground squares: one texel per painted square, as Studio's ground paint. The document's
