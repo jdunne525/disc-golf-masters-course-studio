@@ -9,6 +9,13 @@
   re-reads the state, so a path that is not really there is never used as if it were. The answers come from
   the same `LibraryState` the build itself runs on, including the `node_modules` test a plain file check
   always got wrong, so a block reading *in place* is the answer the build would get.
+- **The Unity project guidance is an action in the window, not a generic help link.** The old Unity help-page
+  link is replaced by a **What the build project is** button that writes the project layout, the source-checkout
+  sandbox location and the **Point to it…** / **Folders…** choice into the manager log. **How it plays** now opens
+  on **Build the GlideLine map** when the editor, project, Node.js, GlideLine checkout and its `node_modules` are
+  all present; otherwise it opens on **Play on a game course**, the layout-only path. An installed manager searches
+  its own ancestor folders, so a source checkout's `_sandbox\thunder-unity` is not found automatically there; the
+  person names that project with **Point to it…** or **Folders…**, and `settings.json` keeps the choice.
 - **Every field on the Import page names itself above its box.** Course name, Course id, Base course and
   the Credit note each carry a label over the box instead of a caption that ran into a neighbour, and the
   line explaining what Install does wraps under the box rather than running off the window's edge.
@@ -29,9 +36,10 @@
   the plugin folder otherwise, and a new `-PackageRoot` names the root for a package staged somewhere
   else. All five courses in the live library validate, and the smoke test covers the pointer, a root named
   by hand, and a root named by hand that really does not hold the bundle.
-- 327 offline self-test checks and 177 fixture UI checks cover this, including the need blocks' titles,
+- 331 offline self-test checks and 177 fixture UI checks cover this, including the need blocks' titles,
   links and shared left edge, the labels above their boxes, no line painted over a box or button and no
-  control past the window's right edge.
+  control past the window's right edge. The Unity-project guide button is also invoked directly through
+  UIA, and 47 live UI checks pass against the deployed window.
 
 ## 0.5.123 candidate
 - **The Installed courses rows no longer print a par line.** Which par a hole plays depends on the layout

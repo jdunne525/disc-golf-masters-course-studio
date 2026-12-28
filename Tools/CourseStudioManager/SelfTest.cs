@@ -952,8 +952,15 @@ public static class SelfTest
             Check(form.PrereqState("unity").Found && form.PrereqState("unity").Located.EndsWith("Unity.exe"),
                 "the Unity editor check reads the found editor", form.PrereqState("unity").Located);
             Check(form.PrereqState("node").Found, "the Node.js check reads the found node", form.PrereqState("node").Located);
-            Check(!form.PrereqState("unityProject").Found && form.PrereqState("unityProject").Detail.Contains("Point to it"),
-                "a missing Unity project is reported with what to do", form.PrereqState("unityProject").Detail);
+            Check(!form.PrereqState("unityProject").Found && form.PrereqState("unityProject").Detail.Contains("Point to it")
+                && form.PrereqState("unityProject").Detail.Contains("What the build project is"),
+                "a missing Unity project is reported with what to do and where it looked", form.PrereqState("unityProject").Detail);
+            Check(!form.MapBuildChosen && !form.MapBuildReady(),
+                "a machine with no project opens on Play on a game course", $"ready={form.MapBuildReady()} chosen={form.MapBuildChosen}");
+            Check(importText.Any(text => text.Contains("What the build project is")) && !importText.Any(text => text.Contains("About Unity projects")),
+                "the Unity project block answers in the window, not at a generic Unity page", string.Join(" | ", importText));
+            Check(MainForm.UnityProjectGuide.Contains("_sandbox\\thunder-unity") && MainForm.UnityProjectGuide.Contains("build\\scene"),
+                "the guide names the scratch project and where the bundle comes from", MainForm.UnityProjectGuide);
             Check(!form.PrereqState("studio").Found && form.PrereqState("studio").Detail.Contains("Clone"),
                 "a missing GlideLine checkout is reported with what to do", form.PrereqState("studio").Detail);
             Check(!form.PrereqState("studioModules").Found && form.PrereqState("studioModules").State.Contains("nothing to check"),
@@ -994,6 +1001,11 @@ public static class SelfTest
                 Check(readyForm.PrereqState("studioModules").Found,
                     "a checkout with node_modules passes the npm check", readyForm.PrereqState("studioModules").Located);
                 Check(readyForm.PrereqState("node").Found, "the portable node beside the editor is found", readyForm.PrereqState("node").Located);
+                // This window has the editor, a project, node, a checkout and its node_modules - every
+                // thing a built map needs - so it opens on Build the GlideLine map, the way this machine's
+                // courses were built, not on the port.
+                Check(readyForm.MapBuildReady() && readyForm.MapBuildChosen,
+                    "a machine that can build opens on Build the GlideLine map", $"ready={readyForm.MapBuildReady()} chosen={readyForm.MapBuildChosen}");
                 var recommendation = readyForm.RecommendBaseLine();
                 Check(recommendation.Contains("Recommended base course"), "the base course line answers even with no catalog", recommendation);
             }

@@ -721,16 +721,21 @@ public sealed class MainForm : Form
         _baseRecommend = new Label { AutoSize = true, ForeColor = Color.DarkGreen };
         AddLabel(_baseRecommend);
 
-        // 4 · How it plays, one choice per row.
+        // 4 · How it plays, one choice per row. The choice the page opens on is the one this machine can
+        // actually carry out: a machine with the editor, a project, node and a checkout starts on the built
+        // map, because that is the map the library's courses are. Without them only the port can run.
         AddCaption("4 · How it plays");
         _playBuild = new RadioButton { Text = "Build the GlideLine map - a real scene built in Unity", AutoSize = true, Margin = new Padding(16, 2, 12, 2) };
-        _playOnBase = new RadioButton { Text = "Play on a game course - no Unity build", AutoSize = true, Checked = true, Margin = new Padding(16, 2, 12, 2) };
+        _playOnBase = new RadioButton { Text = "Play on a game course - the document's holes on a shipped course, no scene built", AutoSize = true, Margin = new Padding(16, 2, 12, 2) };
         _playBuild.CheckedChanged += (_, _) => { if (_playBuild.Checked) _playOnBase.Checked = false; RefreshImportControls(); };
         _playOnBase.CheckedChanged += (_, _) => { if (_playOnBase.Checked) _playBuild.Checked = false; RefreshImportControls(); };
         steps.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         steps.Controls.Add(_playBuild);
         steps.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         steps.Controls.Add(_playOnBase);
+        // The opening choice is set after the whole page exists: RefreshImportControls, which a radio's
+        // change runs, walks the prereq blocks and the hint labels, and they are built below this.
+        _playBuild.Tag = MapBuildReady();
 
         // 5 · What the map build needs. Each thing is its own block, unbordered: whether this machine has it,
         // what it is for, where to get it, and where it was found. A block says "missing" with the reason
@@ -755,7 +760,7 @@ public sealed class MainForm : Form
         steps.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         steps.Controls.Add(_needPanel);
 
-        void AddPrereq(string key, string title, string purpose, string url, string urlText, string? pickTip)
+        void AddPrereq(string key, string title, string purpose, string? url, string urlText, string? pickTip, string? guide = null)
         {
             var block = new TableLayoutPanel
             {
@@ -781,8 +786,23 @@ public sealed class MainForm : Form
             });
             var state = new Label { AutoSize = true, Margin = new Padding(0, 4, 10, 0) };
             head.Controls.Add(state);
-            var link = new LinkLabel { Text = urlText, AutoSize = true, Margin = new Padding(0, 4, 10, 0) };
-            link.LinkClicked += (_, _) => OpenLink(url, title);
+            Control link;
+            if (string.IsNullOrEmpty(url))
+            {
+                // A repo-specific answer belongs in this window, not at a generic Unity help page.
+                // A button also gives UIA an InvokePattern, so the guide can be driven without a mouse.
+                link = SmallButton(urlText, (_, _) =>
+                {
+                    foreach (var line in (guide ?? string.Empty).Split('\n')) WriteLine(line.Trim());
+                }, "Shows what the scene-build project is and how to name it.");
+            }
+            else
+            {
+                var linkLabel = new LinkLabel { Text = urlText, AutoSize = true, Margin = new Padding(0, 4, 10, 0) };
+                linkLabel.Links.Add(0, linkLabel.Text.Length);
+                linkLabel.Click += (_, _) => OpenLink(url, title);
+                link = linkLabel;
+            }
             head.Controls.Add(link);
             if (pickTip != null) head.Controls.Add(SmallButton("Point to it…", (_, _) => PickPrereq(key), pickTip));
             var why = new Label { Text = purpose, AutoSize = true, Margin = new Padding(0, 2, 12, 0), ForeColor = Color.DarkGray };
@@ -805,8 +825,8 @@ public sealed class MainForm : Form
             "https://unity.com/download", "Get Unity with Unity Hub", "Choose the Editor folder that holds Unity.exe.");
         AddPrereq("unityProject", "Unity project",
             "The project the scene is built in. It names the Unity version the build asks for.",
-            "https://docs.unity3d.com/manual/Unity/Create-project.html", "About Unity projects",
-            "Choose the project folder that holds Assets and ProjectSettings.");
+            null, "What the build project is",
+            "Choose the project folder that holds Assets and ProjectSettings.", UnityProjectGuide);
         AddPrereq("node", "Node.js",
             "Runs the tree export that turns the document into the Unity data files.",
             "https://nodejs.org/en/download", "Get Node.js", null);
@@ -854,6 +874,7 @@ public sealed class MainForm : Form
             AutoSize = true,
             ForeColor = Color.DarkGreen,
         });
+        ApplyOpeningPlayChoice();
         return panel;
     }
     Panel BuildPalletPage()
@@ -2554,9 +2575,11 @@ public sealed class MainForm : Form
         }
 
         _needPanel.Visible = _radioStudio.Checked;
+        // The radios may be switched off until a document is chosen, but their opening choice is already
+        // made, and a switch here would undo it: keep the checked one, not the other.
         _playBuild.Enabled = hasDocument && canBuild;
         _playOnBase.Enabled = hasDocument;
-        if (!canBuild && _playBuild.Checked) _playOnBase.Checked = true;
+        if (hasDocument && !canBuild && _playBuild.Checked) _playOnBase.Checked = true;
         _installButton.Text = hasDocument && File.Exists(Path.Combine(_state.CoursesFolder, _draft.DefaultCourseId() + ".json"))
             ? "Update\u2026" : "Install";
         _installButton.Enabled = hasDocument && hasBase;
@@ -2570,6 +2593,38 @@ public sealed class MainForm : Form
     bool StudioModulesReady()
         => _state.StudioRoot.Length > 0 && Directory.Exists(Path.Combine(_state.StudioRoot, "node_modules"));
 
+    /// <summary>The opening choice is applied once the page exists, because a radio's change runs the refresh.</summary>
+    internal void ApplyOpeningPlayChoice()
+    {
+        _playBuild.Checked = _playBuild.Tag is bool b && b;
+        if (!_playBuild.Checked) _playOnBase.Checked = true;
+    }
+
+    /// <summary>
+    /// Whether the built-map path can run on this machine. It reads the same five answers the Import page
+    /// shows, so the choice the page opens on is a choice the machine can carry out.
+    /// </summary>
+    internal bool MapBuildReady()
+        => PrereqState("unity").Found && PrereqState("unityProject").Found && PrereqState("node").Found
+            && PrereqState("studio").Found && PrereqState("studioModules").Found;
+
+    /// <summary>Which of the two play modes the page is on, for the self test.</summary>
+    internal bool MapBuildChosen => _playBuild?.Checked ?? false;
+
+    /// <summary>
+    /// What the Unity project block answers when its link is pressed: the folder the build wants, what it
+    /// holds, where the one in this library's maps came from, and what happens with none of it.
+    /// </summary>
+    internal const string UnityProjectGuide =
+        "The map build runs inside a Unity project - a folder holding Assets and ProjectSettings\\ProjectVersion.txt. "
+        + "The build writes the document's data into Assets\\Data, runs the scene builder in Assets\\Editor, and takes "
+        + "the finished bundle from build\\scene."
+        + "\nA source checkout keeps a scratch project at _sandbox\\thunder-unity, and that is the project the built "
+        + "maps in a library like this one were built in. Nothing here installs Unity or a project for you."
+        + "\nPoint to it… names a project, Folders… does the same, and settings.json keeps the choice. With no project "
+        + "the build cannot run, so the page opens on Play on a game course: the document's holes, tees and pins on a "
+        + "shipped course, with no scene built.";
+
     /// <summary>
     /// One prerequisite as the Import page says it: what the check found, where it looked, and what to do
     /// when nothing was found. Every answer comes from LibraryState, which is what the build itself runs on,
@@ -2582,7 +2637,9 @@ public sealed class MainForm : Form
             : ("missing", "", "No Unity.exe under C:\\UnityEditors or C:\\Program Files\\Unity\\Hub\\Editor, and none named in Folders. Install it with Unity Hub, or press Point to it…", false),
         "unityProject" => _state.UnityProject.Length > 0
             ? ("in place", _state.UnityProject + (_state.UnityVersion.Length > 0 ? $" - it names Unity {_state.UnityVersion}" : ""), "", true)
-            : ("missing", "", "No project with an Assets folder beside the library folders, and none named in Folders. Point to the build project with Point to it…, or choose Play on a game course, which needs no Unity at all", false),
+            : ("missing", "", "No project with an Assets folder in the folders this window searches, and none named in Folders. "
+                + "Point to the build project with Point to it…, or press What the build project is. "
+                + "Play on a game course needs no Unity at all", false),
         "node" => _state.NodeExe.Length > 0
             ? ("in place", _state.NodeExe, "", true)
             : ("missing", "", "No node.exe in the Course Editor's own runtime folder and none on PATH. Install Node.js, then press Refresh.", false),

@@ -237,7 +237,7 @@ The per-map items in this table are part of the single user-controlled acceptanc
   Package and install: `New-ReleasePackage.ps1 -Draft` built `dist\DiscGolfMasters-CourseStudio-0.5.123-DRAFT.zip` (SHA-256 `E8F9BD7AF3CD1E01DE2A2D58F3837AC9E95CADC965BD3D6BE4652DBA7D4DDB0F`), audit passed 403 entries, version 0.5.123, draft=True; `Tools/build-installer.ps1 -Version 0.5.123 -Draft` compiled a 35.1 MB setup; `Tools/TestCourseStudioInstaller.ps1 -ArchivePath` passed fresh install, update preservation, DRAFT refusal and extracted-archive install; `Tools/TestBuildInstall.ps1` passed its fresh and update cases; `Tools/TestLoaderIntegration.ps1` passed 109 checks, 0 failed; `Tools/TestReleasePreflight.ps1 -ReferenceGameRoot 'C:\Games\DiscGolfMasters_TechDiscMod' -DraftArchivePath <the draft>` passed.
   In game, with the deployed 0.5.123 dll: `Loading [Disc Golf Masters Custom Course Loader 0.5.123]`, `Loaded 4 custom course definition(s)`, `Installed custom course patches: 41 applied, 2 skipped`, and no Course Studio error in `ErrorLog.log`. The library's course files and `Maps` folders carry their original sizes and timestamps, and no `_layout-backups` folder appeared. That is a startup check with the selector not opened; a throw on an imported course is still open work.
 - [x] **Checked the 0.5.124 window and validator changes offline and live** (2026-12-27). Offline: the manager's
-  self test passes 327 checks, including the Import page's build-need blocks (each need named, its link named,
+  self test passes 331 checks, including the Import page's build-need blocks (each need named, its link named,
   three **Point to it…** buttons, all five blocks sharing one left edge), the labels above the Course name,
   Course id and Credit note boxes, and the **Recommended base course** line. `ui-check.ps1` passes 177 fixture
   UI checks against a disposable install - the same window rules now run on every page, so a line painted over
@@ -287,6 +287,19 @@ The per-map items in this table are part of the single user-controlled acceptanc
   thunder json 21,231 and card 119,045; treeland json 2,089 and card 70,689; map folders 42,519,338 /
   26,974,828 / 74,556,633 / 361,433,515 bytes), `catalog.js` is unchanged at 61,872 bytes, and no
   `_layout-backups` folder appeared.
+- [x] **Rebuilt and reinstalled the 0.5.124 DRAFT with actionable Unity-project guidance** (2026-12-28, DGM
+  and the loader manager closed for the setup; the loader manager restarted afterwards). The previous archive
+  is preserved as `_sandbox\DiscGolfMasters-CourseStudio-0.5.124-DRAFT-previous.zip`. The new archive is
+  `dist\DiscGolfMasters-CourseStudio-0.5.124-DRAFT.zip`, SHA-256 `414EAD87179DF36D719D87DE6378F2A64AFBB726C674E6461E03F74009156A1A`;
+  `Tools/TestReleasePackage.ps1` passes its 403-entry audit, `Tools/TestCourseStudioInstaller.ps1 -ArchivePath`
+  passes fresh install, update preservation and DRAFT refusal, and `Tools/TestReleasePreflight.ps1` passes. The
+  matching setup is `installer\DiscGolfMasters-CourseStudio-Setup-0.5.124-DRAFT.exe`, SHA-256
+  `EF7A6F3035CB5F9845E792EB146769C5DFE3EBA8E649925FBFA64C7E275DA7C8` (36,765,402 bytes). The setup exits 0 and preserves the library's course, map, card, catalog, preview and personal-best data. The
+  installed manager exe and dll hash-match the fresh build. The **What the build project is** button writes the
+  guide to `%TEMP%\dgm-course-studio-manager.log` when invoked through UIA; 177 fixture UI checks and 47 live UI
+  checks pass. The source build finds `G:\work\git\DiscGolfMasters_CourseStudio\_sandbox\thunder-unity`; the
+  installed manager searches only its own `C:\Games` ancestor folders, so its `Unity project: not found` is
+  expected until **Point to it…** or **Folders…** names that project and saves `settings.json`.
 - [x] **Why 0.5.124 ships as a DRAFT, not a public package**: `New-ReleasePackage.ps1` without `-Draft` refuses
   while the release checklist has open items, and two remain - the clean supported-install acceptance pass
   (startup, original-course discovery, Course Studio create/edit/save/reopen/export, the imported-map matrix on a
