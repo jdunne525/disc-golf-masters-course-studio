@@ -531,3 +531,41 @@ test("the heightmap keeps the drawn ground under a narrow sheet below the water'
     }
     assert.strictEqual(outside, 0, `the lowered ground stays within ${envelopeFt} ft of the outline; ${outside} texels were lowered further off`);
 }));
+
+// A tee or basket near water must be written at the datum-dropped height the built ground
+// mesh sits at, not at the surveyed/bed height: on Dellwood the hole 2 basket came out 5.0 m
+// and the hole 5 basket 5.9 m above the terrain the build wrote, because gen-unity-data
+// lowers the ground around the water outlines while gen-course-json did not. This moves the
+// fixture's hole 1 basket into the water outline and asserts every generated marker height
+// matches the terrain.json the build actually writes, and that the verifier agrees.
+test("course JSON heights follow the datum drop around water, matching the built terrain", () => withTempDir((dir) => {
+    const doc = readFixture();
+    for (let x = 0; x <= 600; x += 20) for (let y = 0; y <= 900; y += 20) doc.terrainHeights[`${x},${y}`] = 30;
+    const basketA = doc.items.find((i) => i.type === "basket" && i.position === "A" && i.holeId === doc.holes[0].id);
+    basketA.x = 270; basketA.y = 230;
+    const file = writeDoc(dir, doc, "water-drop.dgcourse.json");
+    const dataDir = path.join(dir, "data");
+    assert.strictEqual(run("UnitySceneBuild/gen-unity-data.cjs", [file, dataDir]).status, 0);
+    assert.strictEqual(run("UnitySceneBuild/gen-course-json.cjs", [file, "--base-course", "MinokaSprings", "--out", dir]).status, 0);
+    const terrain = JSON.parse(fs.readFileSync(path.join(dataDir, "terrain.json"), "utf8"));
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const key of Object.keys(doc.terrainHeights)) { const [x, y] = key.split(',').map(Number); if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+    const range = Math.max(terrain.maxHeightMeters - terrain.minHeightMeters, 1);
+    const terrainY = (xf, yf) => {
+        const fi = ((minX + maxX - xf) - minX) / (maxX - minX) * (terrain.sizeX - 1);
+        const fj = (yf - minY) / (maxY - minY) * (terrain.sizeZ - 1);
+        const i0 = Math.floor(fi), j0 = Math.floor(fj), tx = fi - i0, ty = fj - j0;
+        const get = (i, j) => terrain.heights[j * terrain.sizeX + i] || 0;
+        return terrain.minHeightMeters + (get(i0, j0) * (1 - tx) * (1 - ty) + get(i0 + 1, j0) * tx * (1 - ty) + get(i0, j0 + 1) * (1 - tx) * ty + get(i0 + 1, j0 + 1) * tx * ty) * range;
+    };
+    const course = JSON.parse(fs.readFileSync(path.join(dir, "synthetic-hollow-three.json"), "utf8"));
+    for (const hole of course.holes) {
+        for (const [kind, pos] of [["tee", hole.mapTeePosition], ["basket", hole.mapBasketPosition]]) {
+            const expected = terrainY(pos.x / FT, pos.z / FT);
+            assert.ok(Math.abs(pos.y - expected) < 0.05, `${kind} height ${pos.y.toFixed(2)} m against built terrain ${expected.toFixed(2)} m`);
+        }
+    }
+    assert.ok(course.holes[0].mapBasketPosition.y < 30 * FT - 1, "the basket inside the water outline is written below the surveyed height, not floating on it");
+    const verify = run("VerifyGlideLineHoles.cjs", [file, path.join(dir, "synthetic-hollow-three.json"), path.join(dataDir, "trees.json")]);
+    assert.strictEqual(verify.status, 0, verify.stdout + verify.stderr);
+}));

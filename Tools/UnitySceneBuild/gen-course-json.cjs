@@ -37,7 +37,7 @@
 // provenance parameters, and the creator toolchain passes it along).
 const fs = require('fs');
 const path = require('path');
-const { waterPolygons, withWaterBeds } = require('./waterBed.cjs');
+const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, LIFT_FT, WATER_ANCHOR_FT, WATER_BLEND_FT } = require('./waterBed.cjs');
 
 const FT = 0.3048;
 
@@ -141,6 +141,25 @@ const waterBedResult = withWaterBeds(heights, grid, { minX, maxX, minY, maxY }, 
         + read(cellX, cellY + grid) * (1 - tx) * ty + read(cellX + grid, cellY + grid) * tx * ty);
 });
 const bedHeights = waterBedResult.heights;
+// gen-unity-data lowers the ground around each water outline to the plane the game's water
+// paints at (datumDropFt, fading over WATER_BLEND_FT), so the built ground mesh - and every
+// object sampled from it - sits that much lower than the survey/bed height. A tee or basket
+// written at the undropped height floats above the built ground by the drop: on Dellwood the
+// hole 2 basket read 5.0 m and the hole 5 basket 5.9 m above the terrain the build wrote.
+// heightAt must take the same drop, or the JSON and the scene disagree wherever water is near.
+const waterBeds = waterBedResult.beds;
+const bedEdges = waterBeds.map((b) => [...b.points, b.points[0]]);
+const sheetLevelFt = (bed, xf, yf) => bed.flows ? bed.level(xf, yf) + LIFT_FT : bed.uniform;
+const datumDropFt = (xf, yf) => {
+    let drop = 0;
+    for (let k = 0; k < waterBeds.length; k++) {
+        const d = distanceToPath({ x: xf, y: yf }, bedEdges[k]);
+        const w = pointInPolygon({ x: xf, y: yf }, waterBeds[k].points) ? 1 : Math.max(0, 1 - d / WATER_BLEND_FT);
+        if (w <= 0) continue;
+        drop = Math.max(drop, Math.max(0, sheetLevelFt(waterBeds[k], xf, yf) - WATER_ANCHOR_FT) * w);
+    }
+    return drop;
+};
 function heightAt(xf, yf) {
     const gx = Math.min(Math.max((xf - minX) / grid, 0), (maxX - minX) / grid);
     const gy = Math.min(Math.max((yf - minY) / grid, 0), (maxY - minY) / grid);
@@ -160,7 +179,7 @@ function heightAt(xf, yf) {
     };
     const h00 = read(cellX, cellY), h10 = read(cellX + grid, cellY);
     const h01 = read(cellX, cellY + grid), h11 = read(cellX + grid, cellY + grid);
-    return (h00 * (1 - tx) * (1 - ty) + h10 * tx * (1 - ty) + h01 * (1 - tx) * ty + h11 * tx * ty) * FT;
+    return (h00 * (1 - tx) * (1 - ty) + h10 * tx * (1 - ty) + h01 * (1 - tx) * ty + h11 * tx * ty - datumDropFt(xf, yf)) * FT;
 }
 let hMin = Infinity, hMax = -Infinity;
 for (const v of Object.values(heights)) { if (v < hMin) hMin = v; if (v > hMax) hMax = v; }
