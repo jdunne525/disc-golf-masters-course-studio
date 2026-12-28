@@ -41,6 +41,8 @@ public sealed class ConversionDraft
 
     public List<string> LayoutIdsToConvert(StudioDocument document)
     {
+        if (LayoutPlans.Values.Any(plan => plan.InstalledCourse))
+            return LayoutPlans.Keys.ToList();
         var ids = ConvertAllLayouts
             ? document.Layouts.Select(layout => layout.Id).ToList()
             : new List<string> { EditedLayoutId };
@@ -69,7 +71,7 @@ public sealed class ConversionDraft
         {
             var plan = PlanFor(id);
             var layout = document.Layouts.FirstOrDefault(candidate => candidate.Id == id);
-            if (layout != null)
+            if (!plan.InstalledCourse && layout != null)
             {
                 plan.LayoutId = id;
                 plan.LayoutName = layout.Name;
@@ -90,6 +92,9 @@ public sealed class ConversionDraft
         var plans = OrderedPlans(document);
         if (plans.Count == 0) throw new InvalidOperationException("No layout selected to convert.");
         var edited = PlanFor(string.IsNullOrEmpty(EditedLayoutId) ? plans[0].LayoutId : EditedLayoutId);
+
+        if (plans.Any(plan => plan.InstalledCourse) && OneLayoutPerGameHole)
+            throw new InvalidOperationException("An installed-course layout plan cannot be split one layout per game hole.");
 
         if (OneLayoutPerGameHole)
         {
@@ -124,10 +129,17 @@ public sealed class ConversionDraft
             return merged;
         }
 
-        var file = new HolePlan { CourseId = CourseId, Layouts = plans };
+        var installedPlan = plans.FirstOrDefault(plan => plan.InstalledCourse);
+        var file = new HolePlan
+        {
+            CourseId = CourseId,
+            Layouts = plans,
+            InstalledCourse = installedPlan != null,
+            CourseHasLayouts = installedPlan?.CourseHasLayouts ?? true,
+        };
         var defaultId = string.IsNullOrEmpty(EditedLayoutId) ? plans[0].LayoutId : EditedLayoutId;
         file.LayoutId = defaultId;
-        file.LayoutName = document.Layouts.FirstOrDefault(layout => layout.Id == defaultId)?.Name ?? plans[0].LayoutName;
+        file.LayoutName = PlanFor(defaultId).LayoutName;
         file.Tee = PlanFor(defaultId).Tee;
         file.Pin = PlanFor(defaultId).Pin;
         foreach (var plan in plans) plan.NormalizeLevels(document);
@@ -680,7 +692,15 @@ public sealed class ImportRunner
     public CourseEntry PortLayout(ConversionDraft draft)
     {
         RequireGameClosed();
+        if (draft.LayoutPlans.Values.Any(plan => plan.InstalledCourse))
+            throw new InvalidOperationException("Keeping every installed layout is only safe on a built-map update. Use the document's layouts for a layout-only port, or choose Build the GlideLine map.");
         var document = StudioDocument.Read(draft.DocumentPath);
+        foreach (var plan in draft.OrderedPlans(document))
+        {
+            var problems = plan.ValidateAgainst(document);
+            if (problems.Count > 0)
+                throw new InvalidOperationException($"Layout '{plan.LayoutId}' is not playable: {string.Join(" ", problems)}");
+        }
         var planPath = draft.WritePlanFile(StagingRoot);
         var layoutPath = Path.Combine(StagingRoot, "course-layout.json");
         var courseId = draft.DefaultCourseId();
@@ -750,6 +770,12 @@ public sealed class ImportRunner
                     State.FindScript("ImportStudioCourse.ps1"),
                     new[] { "-DocumentPath", draft.DocumentPath, "-CourseId", draft.DefaultCourseId(), "-StudioRoot", "<the Studio checkout>" }));
         var document = StudioDocument.Read(draft.DocumentPath);
+        foreach (var plan in draft.OrderedPlans(document))
+        {
+            var problems = plan.ValidateAgainst(document);
+            if (problems.Count > 0)
+                throw new InvalidOperationException($"Layout '{plan.LayoutId}' is not playable: {string.Join(" ", problems)}");
+        }
         var planPath = draft.WritePlanFile(StagingRoot);
         var courseId = draft.DefaultCourseId();
         var output = Path.Combine(StagingRoot, "output");
@@ -966,11 +992,10 @@ public sealed class ImportRunner
     }
 
     /// <summary>
-    /// The installed course's own layout, read back with <c>CourseLayouts.cjs export --document … --course …</c>
-    /// so an Update can keep the holes, pads, pins and pars the person set. The document named is the one
-    /// the course was built from, from the ledger, falling back to the document being imported when the
-    /// ledger has no record. Whatever the export fell back on is carried in Report and printed; nothing
-    /// here guesses a hole.
+    /// Every installed course layout, read back with <c>CourseLayouts.cjs export --document … --course …</c>
+    /// so an Update can keep custom ids, hole remaps, pads, pins, pars and lengths. The map's saved
+    /// hole plan disambiguates tee levels that share a position. The document named is the one the
+    /// course was built from, from the ledger, falling back to the document being imported.
     /// </summary>
     public RecoveredLayout? RecoverInstalledLayout(string courseId, string documentPath)
     {
@@ -995,16 +1020,44 @@ public sealed class ImportRunner
         }
         Directory.CreateDirectory(StagingRoot);
         var outPath = Path.Combine(StagingRoot, "keep-layout.json");
-        var result = Scripts.Run(node, new[] { script, "export", "--document", document, "--course", installed, "--out", outPath });
+        var args = new List<string> { script, "export", "--document", document, "--course", installed, "--out", outPath };
+        var record = ImportLedger.Find(State, courseId);
+        var savedPlan = record?.HolePlanPath ?? "";
+        if (string.IsNullOrEmpty(savedPlan))
+        {
+            // Older libraries may not have a ledger record. The course's own mapScene still names
+            // the map folder, so read its saved plan without changing any player data.
+            try
+            {
+                var courseJson = JsonNode.Parse(File.ReadAllText(installed));
+                var bundlePath = courseJson?["mapScene"]?["bundlePath"]?.GetValue<string>() ?? "";
+                if (!string.IsNullOrEmpty(bundlePath))
+                {
+                    var bundle = Path.GetFullPath(Path.Combine(State.ContentRoot, bundlePath.Replace('/', Path.DirectorySeparatorChar)));
+                    var mapPlan = Path.Combine(Path.GetDirectoryName(bundle) ?? "", "hole-plan.json");
+                    if (File.Exists(mapPlan)) savedPlan = mapPlan;
+                }
+            }
+            catch
+            {
+                // A malformed course is left to the normal validator; recovery remains a refusal.
+            }
+        }
+        if (!string.IsNullOrEmpty(savedPlan))
+        {
+            var fullPlan = Path.IsPathRooted(savedPlan) ? savedPlan : Path.Combine(State.CoursesFolder, savedPlan);
+            if (File.Exists(fullPlan)) args.AddRange(new[] { "--plan", fullPlan });
+            else Say($"The map's saved hole plan '{fullPlan}' is missing; ambiguous tee positions will be refused.");
+        }
+        else Say("No saved hole plan was found; ambiguous tee positions will be refused.");
+        var result = Scripts.Run(node, args);
         if (!result.RanClean || !File.Exists(outPath))
         {
-            Say("The installed course carries no layout the export could read.");
+            Say("The installed course's layouts could not all be read back. " + (result.LastLine.Length > 0 ? result.LastLine : "Choose Use the document's layouts."));
             return null;
         }
-        var plan = HolePlan.ParseJson(File.ReadAllText(outPath)).DefaultLayout();
-        var report = result.OutputLines
-            .Where(line => line.Contains("fall back") || line.Contains("fell back") || line.Contains("fallback"))
-            .ToList();
+        var plan = HolePlan.ParseJson(File.ReadAllText(outPath));
+        var report = result.OutputLines.ToList();
         report.AddRange(plan.Problems);
         return new RecoveredLayout { Plan = plan, Report = report };
     }

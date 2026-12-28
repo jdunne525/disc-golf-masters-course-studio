@@ -87,6 +87,7 @@ public sealed class MainForm : Form
     Label _baseHint = null!;
     RadioButton _playBuild = null!;
     RadioButton _playOnBase = null!;
+    CheckBox _includeDocumentLayouts = null!;
     TableLayoutPanel _needPanel = null!;
     Label _needIntro = null!;
     Label _baseRecommend = null!;
@@ -733,6 +734,22 @@ public sealed class MainForm : Form
         steps.Controls.Add(_playBuild);
         steps.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         steps.Controls.Add(_playOnBase);
+        _includeDocumentLayouts = new CheckBox
+        {
+            Text = "Include every layout in the document",
+            AutoSize = true,
+            Checked = true,
+            Margin = new Padding(16, 2, 12, 2),
+        };
+        steps.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        steps.Controls.Add(_includeDocumentLayouts);
+        AddLabel(new Label
+        {
+            Text = "Checked installs every document layout into one course. Uncheck to install only the active layout; "
+                + "the Course layouts tab can then edit the installed variants.",
+            AutoSize = true,
+            ForeColor = Color.DarkGreen,
+        });
         // The opening choice is set after the whole page exists: RefreshImportControls, which a radio's
         // change runs, walks the prereq blocks and the hint labels, and they are built below this.
         _playBuild.Tag = MapBuildReady();
@@ -1741,6 +1758,16 @@ public sealed class MainForm : Form
     /// <summary>The tab texts, in order.</summary>
     internal IReadOnlyList<string> TabCaptions() => _tabs.TabPages.Cast<TabPage>().Select(page => page.Text).ToList();
 
+    // Test seam for the Import page's document-layout choice. It calls the same seed method as
+    // LoadDocument, including the checkbox state, rather than maintaining a second layout list.
+    internal void PlanDocumentForChecks(StudioDocument document, bool includeAll)
+    {
+        _includeDocumentLayouts.Checked = includeAll;
+        PlanFromDocument(document);
+    }
+
+    internal IReadOnlyList<string> ImportDraftLayoutIds() => _draft.LayoutPlans.Keys.ToList();
+
     /// <summary>Re-show the variant on the table, the way picking it again does.</summary>
     internal void RefreshLayoutView() => ShowLayoutVariant();
 
@@ -2294,15 +2321,11 @@ public sealed class MainForm : Form
         if (_courseId.Text.Length == 0) _courseId.Text = document.DocumentId.Length > 0 ? document.DocumentId : Path.GetFileNameWithoutExtension(path);
         if (_courseName.Text.Length == 0) _courseName.Text = document.Name;
         _draft.DocumentPath = path;
-        _draft.LayoutPlans.Clear();
         _cardImage = "";
         // The document's own holes are installed as they are - game hole N plays Studio hole N, each with
-        // the tee, pin, length and par the document carries. Pars, pads and pins are edited afterwards on
-        // the Course layouts page.
-        var baseLayout = document.Layouts.FirstOrDefault(layout => layout.Id == document.ActiveLayout) ?? document.Layouts.FirstOrDefault();
-        var plan = HolePlan.FromDocument(document, baseLayout?.Id ?? "", document.Holes.Count);
-        _draft.LayoutPlans[plan.LayoutId] = plan;
-        _draft.EditedLayoutId = plan.LayoutId;
+        // the tee, pin, length and par the document carries. The layout choice includes every document
+        // layout unless the person explicitly asks for only the active one.
+        PlanFromDocument(document);
         DrawPreview();
         RefreshImportControls();
     }
@@ -2391,6 +2414,7 @@ public sealed class MainForm : Form
         }
         var courseId = _draft.DefaultCourseId();
         var exists = File.Exists(Path.Combine(_state.CoursesFolder, courseId + ".json"));
+        var keepLayouts = false;
         if (exists)
         {
             var choice = AskUpdate(courseId);
@@ -2399,16 +2423,32 @@ public sealed class MainForm : Form
                 WriteLine("Nothing was changed.");
                 return;
             }
-            if (choice.NewId.Length > 0) _courseId.Text = choice.NewId;
-            if (choice.KeepLayouts) RecoverInstalledLayouts(courseId, document);
-            else PlanFromDocument(document);
+            if (choice.NewId.Length > 0)
+            {
+                if (File.Exists(Path.Combine(_state.CoursesFolder, choice.NewId + ".json")))
+                {
+                    WriteLine($"'{choice.NewId}' is already installed; choose another id or cancel the update.");
+                    return;
+                }
+                _courseId.Text = choice.NewId;
+            }
+            keepLayouts = choice.KeepLayouts;
+            if (keepLayouts && !RecoverInstalledLayouts(courseId, document)) return;
+            if (!keepLayouts) PlanFromDocument(document);
         }
         DraftFromWindow();
-        var plan = _draft.PlanFor(_draft.EditedLayoutId);
-        var problems = plan.ValidateAgainst(document);
-        if (problems.Count > 0)
+        foreach (var plan in _draft.OrderedPlans(document))
         {
-            foreach (var line in problems) WriteLine("The plan is not playable: " + line);
+            var problems = plan.ValidateAgainst(document);
+            if (problems.Count > 0)
+            {
+                foreach (var line in problems) WriteLine($"Layout '{plan.LayoutId}' is not playable: " + line);
+                return;
+            }
+        }
+        if (keepLayouts && _draft.LayoutPlans.Values.Any(plan => plan.InstalledCourse))
+        {
+            WriteLine("Keeping every installed layout is only safe on a built-map update. Choose Build the GlideLine map, or Use the document's layouts for this port.");
             return;
         }
         Run(exists ? "updating the course's holes, tee pads, pins, card and par" : "installing the course's layout", () =>
@@ -2427,32 +2467,52 @@ public sealed class MainForm : Form
     void PlanFromDocument(StudioDocument document)
     {
         var baseLayout = document.Layouts.FirstOrDefault(layout => layout.Id == document.ActiveLayout) ?? document.Layouts.FirstOrDefault();
-        var plan = HolePlan.FromDocument(document, baseLayout?.Id ?? "", document.Holes.Count);
+        var includeAll = _includeDocumentLayouts.Checked;
+        var ids = includeAll
+            ? document.Layouts.Select(layout => layout.Id).ToList()
+            : new List<string> { baseLayout?.Id ?? "" };
         _draft.LayoutPlans.Clear();
-        _draft.LayoutPlans[plan.LayoutId] = plan;
-        _draft.EditedLayoutId = plan.LayoutId;
+        foreach (var id in ids.Where(id => !string.IsNullOrEmpty(id)))
+            _draft.LayoutPlans[id] = HolePlan.FromDocument(document, id, document.Holes.Count);
+        _draft.EditedLayoutId = baseLayout?.Id ?? _draft.LayoutPlans.Keys.FirstOrDefault() ?? "";
+        _draft.ConvertAllLayouts = includeAll && document.Layouts.Count > 1;
     }
 
     /// <summary>
-    /// Keep your current layouts: the installed course's own layout is read back with
-    /// CourseLayouts.cjs export and re-applied to the new document, with the holes remapped where the
-    /// document changed. Anything the export fell back on is reported, not guessed.
+    /// Keep your current layouts: every installed layout is read back with CourseLayouts.cjs export
+    /// and re-applied to the new document. Custom ids and remaps stay; anything the new document
+    /// cannot supply stops the update instead of replacing it with a guessed fallback.
     /// </summary>
-    void RecoverInstalledLayouts(string courseId, StudioDocument document)
+    bool RecoverInstalledLayouts(string courseId, StudioDocument document)
     {
         var recovered = _runner.RecoverInstalledLayout(courseId, _documentPath.Text);
         if (recovered == null)
         {
-            WriteLine("The installed course's layouts could not be read back; choose Use the document's layouts.");
-            PlanFromDocument(document);
-            return;
+            WriteLine("The installed course's layouts could not all be read back; choose Use the document's layouts. Nothing was changed.");
+            return false;
         }
-        var notes = new List<string>();
-        recovered.Plan.RemapOnto(document, notes);
         foreach (var line in recovered.Report) WriteLine("layout read back: " + line);
-        foreach (var line in notes) WriteLine("layout re-applied: " + line);
-        _draft.LayoutPlans[recovered.Plan.LayoutId] = recovered.Plan;
-        _draft.EditedLayoutId = recovered.Plan.LayoutId;
+        var plans = recovered.Plan.Layouts.Count > 0 ? recovered.Plan.Layouts : new List<HolePlan> { recovered.Plan };
+        var blocked = new List<string>();
+        foreach (var plan in plans)
+        {
+            var notes = new List<string>();
+            plan.RemapOnto(document, notes);
+            foreach (var line in notes)
+            {
+                WriteLine($"layout {plan.LayoutId} re-applied: " + line);
+                if (line.Contains("must be stopped") || line.Contains("cannot be played")) blocked.Add(line);
+            }
+        }
+        if (blocked.Count > 0)
+        {
+            WriteLine("The new document cannot supply every installed layout; choose Use the document's layouts. Nothing was changed.");
+            return false;
+        }
+        _draft.LayoutPlans.Clear();
+        foreach (var plan in plans) _draft.LayoutPlans[plan.LayoutId] = plan;
+        _draft.EditedLayoutId = recovered.Plan.LayoutId.Length > 0 ? recovered.Plan.LayoutId : plans[0].LayoutId;
+        return true;
     }
 
     /// <summary>The Update question: which layouts to play, and whether to keep the id.</summary>
@@ -2510,8 +2570,39 @@ public sealed class MainForm : Form
             WriteLine("Choose a GlideLine course file first.");
             return;
         }
-        if (!_ConfirmLong(document)) return;
+        var courseId = _draft.DefaultCourseId();
+        var exists = File.Exists(Path.Combine(_state.CoursesFolder, courseId + ".json"));
+        if (exists)
+        {
+            var choice = AskUpdate(courseId);
+            if (choice == null)
+            {
+                WriteLine("Nothing was changed.");
+                return;
+            }
+            if (choice.NewId.Length > 0)
+            {
+                if (File.Exists(Path.Combine(_state.CoursesFolder, choice.NewId + ".json")))
+                {
+                    WriteLine($"'{choice.NewId}' is already installed; choose another id or cancel the update.");
+                    return;
+                }
+                _courseId.Text = choice.NewId;
+            }
+            if (choice.KeepLayouts && !RecoverInstalledLayouts(courseId, document)) return;
+            if (!choice.KeepLayouts) PlanFromDocument(document);
+        }
         DraftFromWindow();
+        foreach (var plan in _draft.OrderedPlans(document))
+        {
+            var problems = plan.ValidateAgainst(document);
+            if (problems.Count > 0)
+            {
+                foreach (var line in problems) WriteLine($"Layout '{plan.LayoutId}' is not playable: " + line);
+                return;
+            }
+        }
+        if (!_ConfirmLong(document)) return;
         Run("building the scene (asset vendor, tree export, Unity build)", () =>
         {
             var entry = _runner.BuildMap(_draft);

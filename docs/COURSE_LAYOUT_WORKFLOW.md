@@ -27,16 +27,23 @@ Studio tee and which pin each in-game hole plays:
   `tee` and/or `pin` override for that hole inside this layout. This is how one layout splits a
   hole differently from its own uniform selection — hole 8 playing white-to-B here while the
   layout as a whole says red-to-A.
-- A hole whose selected tee or pin the document does not carry is not an error: the hole keeps its
-  base (default layout) tee and basket. `check` prints exactly where that fallback happens.
+- An ordinary layout hole whose selected tee or pin the document does not carry keeps its base
+  (default layout) tee and basket. An explicit per-hole row that names a missing tee or pin is
+  refused by the generator instead of being silently discarded. `check` reports both cases.
 - The file never carries positions. Positions come from the document at import time, so a layout
-  file stays valid when the map's geometry moves.
+  file stays valid when the map's geometry moves. Schema 2 can additionally carry the game's `pad`
+  and `pinVariant`, a per-hole `length`, and the source/hole-count mapping; these are choices, not
+  Unity positions.
 
 `export` writes **schemaVersion 2** from then on: each hole entry also carries `source`, the Studio
 hole that game hole plays, and each layout carries `holeCount`, the number of holes the plan plays.
-That is the mapping an update needs when the newer document renumbers its holes, and it is import
-metadata — the course JSON the loader reads keeps no mapping field. A version 1 file still reads and
-keeps the behaviour it had.
+With `--course` it writes every installed layout, including custom ids and per-hole pad/pin/length
+choices. Pass the map's saved plan with `--plan <hole-plan.json>` when tee levels share a position;
+a schema-1 saved plan still supplies its uniform tee/pin even though it has no `holeCount` or source
+rows. That is the mapping an update needs when the newer document renumbers its holes, and it is
+import metadata — the course JSON the loader reads keeps no mapping field. A version 1 file still
+reads and keeps the behaviour it had; in particular, its generated base holes retain the historical
+`Default` pad/pin behavior.
 
 ## The CSV face of the same plan
 
@@ -79,11 +86,16 @@ back.
 2. **Export the layout file** from the document the installed course was built from, with the
    installed course JSON alongside it:
    `node Tools/CourseLayouts.cjs export --document "<old doc>" --course "<backup json>" --out layouts.json`
+   Add `--plan "<saved hole-plan.json>"` when the map folder has one; this disambiguates duplicate
+   tee positions and preserves custom layout ids and remaps. Review the recovered `pad`, `pinVariant`,
+   `par` and `length` values rather than assuming the document's names are the installed choices.
 3. **Re-import the newer document**, passing the layout file:
    `pwsh Tools/ImportStudioCourse.ps1 -DocumentPath "<new doc>" -BaseCourse <game course> -CourseId <id> -LayoutFile layouts.json`
    The document remains the source of geometry, trees and its own layouts; the layout file only
    pins the tee/pin selection per hole, so new tee pads and moved items flow in while the layout
-   setup stays.
+   setup stays. A plan marked `installedCourse` is for a full built-map update; a layout-only port
+   refuses it rather than pretending to preserve an installed map's layouts. Unsupported installed
+   hole customizations, including non-empty OB zones, stop the update rather than being dropped.
 4. **Check** the result against the new document:
    `node Tools/CourseLayouts.cjs check --document "<new doc>" --layout-file layouts.json`
    Every "keeps its base tee" line is a hole the new document cannot supply that layout's selection
@@ -93,9 +105,24 @@ back.
 
 The **Course Studio Manager** window drives this same workflow: the Import page runs the port or the
 built map with the plan the person edited, and **Update…** on an installed course runs steps 1-4 above
-itself — back up, read the installed layout back with `export --document … --course …` using the
-document the ledger recorded, then re-import — reporting every hole the new document cannot supply.
-It runs the scripts in `Tools/`; it implements none of them.
+itself — back up, read every installed layout back with `export --document … --course …` using the
+document the ledger recorded (and its saved plan when available), then re-import — reporting every
+hole the new document cannot supply. Without a ledger record, the manager also looks for the saved
+plan beside the bundle named by the installed course's `mapScene`. The Import page's **Include every layout in the document**
+choice is checked by default; uncheck it to install only the active layout. **Keep your current
+layouts** preserves the installed course's actual variants and customizations. **Use the document's
+layouts** discards those customizations and is also the explicit repair path for an old course whose
+legacy generator omitted pad/pin overrides. It runs the scripts in `Tools/`; it implements none of them.
+
+### Repairing an old White/A course
+
+Older version-1 plans intentionally generate `Default` pads and pins, and older ordinary-document
+imports could omit a layout's pad/pin override while moving its geometry. Keeping those installed
+values is correct when the choice is a real customization, but it does not repair that legacy omission.
+To repair it, either choose **Use the document's layouts** in the manager, or export a schema-2 plan,
+set the intended `pad`/`pinVariant` values explicitly, and run the full built-map re-import above.
+Never round a document's green or purple tee level onto a nearby game pad; name the level and choose
+the pad explicitly.
 
 ## How many holes a course can have
 

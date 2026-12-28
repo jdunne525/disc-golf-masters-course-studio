@@ -76,7 +76,7 @@ Each override names its `hole` (1-based position in the base `holes` list, uniqu
 
 In game the course appears as one card whose layout list offers every entry (the default first); a round on a variant plays that variant's tees, and personal bests are recorded per variant under `custom_<course-id>__<layout-id>` while the default keeps the plain `custom_<course-id>` ID existing courses already use. Autostart can name one layout with `course-id#layout-id` (or `course-id:layout-id`), where the layout part is the layout id or display name.
 
-The example [course-v2-multi-layout.example.json](../Tools/Samples/course-v2-multi-layout.example.json) shows a three-hole course with a red and a blue layout over white base tees. Course Studio's **Course layouts** panel creates and edits the same structure: select a layout, then move tees on the map or change pars and lengths; only the holes you move gain overrides.
+The example [course-v2-multi-layout.example.json](../Tools/Samples/course-v2-multi-layout.example.json) shows a three-hole course with a red and a blue layout over white base tees. Its layout overrides carry `teeVariant` and `pinVariant` whenever they differ from the base hole, so switching layouts changes the pad and pin as well as the geometry. Course Studio's GlideLine generator writes the active layout's choices on the base holes and writes differing choices on each override; a legacy version-1 layout file deliberately keeps its historical `Default` behavior. Course Studio's **Course layouts** panel creates and edits the same structure: select a layout, then move tees on the map or change pars and lengths; only the holes you move gain overrides.
 
 ## The hole plan CSV
 

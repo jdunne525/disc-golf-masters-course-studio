@@ -281,6 +281,17 @@ public static class Program
         {
             var text = File.ReadAllText(planPath);
             var plan = text.TrimStart().StartsWith("{") ? HolePlan.ParseJson(text) : HolePlan.ParseCsv(text, layoutId);
+            if (plan.InstalledCourse)
+            {
+                draft.EditedLayoutId = string.IsNullOrEmpty(plan.LayoutId) ? layoutId : plan.LayoutId;
+                draft.PlanLayoutId = draft.EditedLayoutId;
+                draft.LayoutPlans.Clear();
+                if (plan.Layouts.Count > 0)
+                    foreach (var entry in plan.Layouts) draft.LayoutPlans[entry.LayoutId] = entry;
+                else draft.LayoutPlans[draft.EditedLayoutId] = plan;
+                draft.ConvertAllLayouts = plan.Layouts.Count > 0;
+                return draft;
+            }
             draft.PlanFor(layoutId).Holes = plan.Holes;
             draft.PlanFor(layoutId).HoleCount = plan.HoleCount;
             draft.PlanFor(layoutId).Tee = plan.Tee;

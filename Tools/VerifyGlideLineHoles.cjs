@@ -43,6 +43,7 @@ if (!docPath || !coursePath) {
 
 const doc = JSON.parse(fs.readFileSync(docPath, 'utf8'));
 const course = JSON.parse(fs.readFileSync(coursePath, 'utf8'));
+const installedPlan = layoutFilePath ? JSON.parse(fs.readFileSync(layoutFilePath, 'utf8')) : null;
 
 const grid = doc.gridSize;
 let heights = doc.terrainHeights || {};
@@ -91,10 +92,13 @@ function heightAt(xf, yf) {
   return h00 * (1 - tx) * (1 - ty) + h10 * tx * (1 - ty) + h01 * (1 - tx) * ty + h11 * tx * ty;
 }
 
+const plannedLayout = installedPlan && installedPlan.installedCourse
+  ? (installedPlan.layouts || []).find((l) => l.id === layoutArg || l.name === layoutArg) : null;
 const layout = (layoutArg && (doc.layouts || []).find((l) => l.id === layoutArg || l.name === layoutArg))
+  || plannedLayout
   || (doc.layouts || []).find((l) => l.id === doc.activeLayout) || (doc.layouts || [])[0];
 if (!layout) { console.error('document has no layouts'); process.exit(1); }
-if (layoutArg && !doc.layouts.some((l) => l.id === layoutArg || l.name === layoutArg)) {
+if (layoutArg && !doc.layouts.some((l) => l.id === layoutArg || l.name === layoutArg) && !plannedLayout) {
   console.error(`document has no layout '${layoutArg}'`); process.exit(2);
 }
 
@@ -103,8 +107,10 @@ if (layoutArg && !doc.layouts.some((l) => l.id === layoutArg || l.name === layou
 const mergedLayouts = Array.isArray(course.layouts) && course.layouts.length ? course.layouts : null;
 const slugOf = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'course';
 const courseLayoutFor = (docLayout) => mergedLayouts && mergedLayouts.find((entry) =>
-  entry.id === slugOf(docLayout.name || docLayout.id) || String(entry.name || '').toLowerCase() === String(docLayout.name || docLayout.id).toLowerCase());
-if (mergedLayouts && !courseLayoutFor(layout)) {
+  (installedPlan && installedPlan.installedCourse
+    ? entry.id === docLayout.id || String(entry.name || '') === String(docLayout.name || '')
+    : entry.id === slugOf(docLayout.name || docLayout.id) || String(entry.name || '').toLowerCase() === String(docLayout.name || docLayout.id).toLowerCase()));
+if (mergedLayouts && !(installedPlan && installedPlan.installedCourse) && !courseLayoutFor(layout)) {
   console.error(`the course does not carry layout '${layout.name || layout.id}'; it declares ${mergedLayouts.map((l) => l.name || l.id).join(', ')}`); process.exit(2);
 }
 
@@ -117,8 +123,10 @@ const holes = (docHoles.every((h) => Number.isFinite(h.number))
 const items = doc.items || [];
 // A merged course's base holes are its DEFAULT entry's document layout (the generator uses the
 // document's active layout); --layout then picks which variant layout to check on top of it.
-const docLayoutById = (entry) => (doc.layouts || []).find((l) =>
-  slugOf(l.name || l.id) === entry.id || String(l.name || l.id).toLowerCase() === String(entry.name || '').toLowerCase());
+const docLayoutById = (entry) => installedPlan && installedPlan.installedCourse
+  ? (installedPlan.layouts || []).find((l) => l.id === entry.id || l.name === entry.name)
+  : (doc.layouts || []).find((l) =>
+    slugOf(l.name || l.id) === entry.id || String(l.name || l.id).toLowerCase() === String(entry.name || '').toLowerCase());
 const baseCourseEntry = mergedLayouts && (mergedLayouts.find((entry) => entry.default === true) || mergedLayouts[0]);
 const baseDocLayout = mergedLayouts ? docLayoutById(baseCourseEntry) : layout;
 if (mergedLayouts && !baseDocLayout) {
@@ -128,14 +136,22 @@ const teeOf = (holeId) => items.find((i) => i.type === 'tee' && i.holeId === hol
 const basketOf = (holeId) => items.find((i) => i.type === 'basket' && i.holeId === holeId && String(i.position || '').toLowerCase() === String(baseDocLayout.pin || '').toLowerCase());
 // A hole plan may name the tee and pin in either case; Studio writes levels lower case and pins upper.
 const teeFor = (holeId, level) => items.find((i) => i.type === 'tee' && i.holeId === holeId && (!level || !i.level || String(i.level).toLowerCase() === String(level).toLowerCase()));
-const basketFor = (holeId, pin) => items.find((i) => i.type === 'basket' && i.holeId === holeId && (!pin || !i.position || String(i.position).toLowerCase() === String(pin).toLowerCase()));
+const basketFor = (holeId, pin) => items.find((i) => i.type === 'basket'
+  && (i.holeId === holeId || (Array.isArray(i.alsoHoles) && i.alsoHoles.includes(holeId)))
+  && (!pin || !i.position || String(i.position).toLowerCase() === String(pin).toLowerCase()));
 
 // The hole plan (Tools/CourseLayouts.cjs schemaVersion 2): which Studio hole each game hole plays,
 // with the tee, pin and par it plays. A version 1 file names no Studio hole, so the document's own
 // order stays the course.
 const holesByNumber = new Map(holes.map((h) => [h.number, h]));
-const holePlan = layoutFilePath ? JSON.parse(fs.readFileSync(layoutFilePath, 'utf8')) : null;
+const holePlan = installedPlan;
+const LEVEL_TO_PAD = { white: 'Default', default: 'Default', blue: 'Blue', red: 'Red', gold: 'Yellow', yellow: 'Yellow', black: 'Black' };
+const variantForPad = (pad) => LEVEL_TO_PAD[String(pad || '').toLowerCase()] || '';
+const variantForPin = (pin) => ({ a: 'Default', b: 'Blue', c: 'Red', d: 'Yellow', e: 'Black' })[String(pin || '').toLowerCase()] || '';
 const planSchema = holePlan ? (Number(holePlan.schemaVersion) || 1) : 1;
+// Ordinary document layouts carry their own pad and pin too. Only the legacy version-1 plan
+// keeps the old Default behaviour; version 2 and installed-course plans carry the choices.
+const carryVariants = !holePlan || planSchema >= 2;
 const planEntries = holePlan ? (holePlan.layouts || []).map((entry) => ({
   id: entry.id,
   name: entry.name || entry.id,
@@ -148,11 +164,17 @@ const planEntries = holePlan ? (holePlan.layouts || []).map((entry) => ({
     tee: sel.tee || '',
     pin: sel.pin || '',
     par: Number.isFinite(sel.par) ? Math.round(sel.par) : null,
+    pad: String(sel.pad || '').toLowerCase(),
+    pinVariant: String(sel.pinVariant || '').toLowerCase(),
+    length: Number.isFinite(sel.length) ? Math.round(sel.length) : null,
   })).filter((row) => Number.isInteger(row.pos) && row.pos >= 1),
 })) : [];
 function planEntryFor(docLayout, options = {}) {
   if (!holePlan) return null;
   if (!docLayout) return planEntries.find((e) => e.id === holePlan.defaultLayout) || planEntries[0] || null;
+  if (holePlan.installedCourse) {
+    return planEntries.find((e) => e.id === docLayout.id || e.name === docLayout.name) || null;
+  }
   const own = planEntries.find((e) => e.id === docLayout.id)
     || planEntries.find((e) => e.name === docLayout.name)
     || planEntries.find((e) => slugOf(e.id || e.name) === slugOf(docLayout.name || docLayout.id));
@@ -171,7 +193,7 @@ const played = [];
 const planProblems = [];
 if (mapped) {
   for (let pos = 1; pos <= basePlanEntry.holeCount; pos++) {
-    const row = basePlanEntry.rows.find((r) => r.pos === pos) || { pos, source: pos, tee: '', pin: '', par: null };
+    const row = basePlanEntry.rows.find((r) => r.pos === pos) || { pos, source: pos, tee: '', pin: '', par: null, pad: '', pinVariant: '', length: null };
     const hole = holesByNumber.get(row.source);
     if (!hole) { planProblems.push(`hole plan: game hole ${pos} names Studio hole ${row.source}, which the document does not carry`); continue; }
     played.push({
@@ -180,6 +202,9 @@ if (mapped) {
       tee: row.tee || basePlanEntry.tee || baseDocLayout.tee,
       pin: row.pin || basePlanEntry.pin || baseDocLayout.pin,
       par: row.par,
+      pad: row.pad || '',
+      pinVariant: row.pinVariant || '',
+      length: row.length ?? null,
       named: Boolean(row.tee || row.pin),
     });
   }
@@ -230,6 +255,16 @@ played.forEach((entry) => {
   if (!tee) { note(`hole ${entry.pos} (Studio hole ${hole.number}): no ${entry.tee} tee item for ${hole.id}`); return; }
   if (!basket) { note(`hole ${entry.pos} (Studio hole ${hole.number}): no ${entry.pin} basket item for ${hole.id}`); return; }
   if (entry.par !== null && got.par !== entry.par) note(`hole ${entry.pos}: par ${got.par}, the hole plan says ${entry.par}`);
+  if (carryVariants) {
+    const expectedTeeVariant = variantForPad(entry.pad || entry.tee);
+    const expectedPinVariant = entry.pinVariant ? variantForPin(entry.pinVariant) : variantForPin(entry.pin);
+    if (expectedTeeVariant && got.teeVariant !== expectedTeeVariant)
+      note(`hole ${entry.pos}: tee pad ${got.teeVariant}, expected ${expectedTeeVariant}`);
+    if (expectedPinVariant && got.pinVariant !== expectedPinVariant)
+      note(`hole ${entry.pos}: pin ${got.pinVariant}, expected ${expectedPinVariant}`);
+  }
+  if (mapped && entry.length !== null && got.lengthMeters !== entry.length)
+    note(`hole ${entry.pos}: length ${got.lengthMeters}, the hole plan says ${entry.length}`);
 
   const expTee = { x: tee.x * FT, z: tee.y * FT, y: heightAt(tee.x, tee.y) * FT };
   const expBasket = { x: basket.x * FT, z: basket.y * FT, y: heightAt(basket.x, basket.y) * FT };
@@ -258,7 +293,9 @@ played.forEach((entry) => {
 // given) must match the document holes it overrides, and holes the document gives no pad of that
 // colour must stay unoverridden so the loader plays their base (white) tee.
 if (mergedLayouts) {
-  const wantLayout = layoutArg ? (doc.layouts || []).find((l) => l.id === layoutArg || l.name === layoutArg) : null;
+  const wantLayout = layoutArg
+    ? ((doc.layouts || []).find((l) => l.id === layoutArg || l.name === layoutArg) || plannedLayout)
+    : null;
   for (const entry of mergedLayouts) {
     if (entry === baseCourseEntry) continue;
     const docLayout = docLayoutById(entry);
@@ -281,7 +318,12 @@ if (mergedLayouts) {
       const teeLevel = (row && row.tee) || (variantPlanEntry && variantPlanEntry.tee) || docLayout.tee;
       const pinPos = (row && row.pin) || (variantPlanEntry && variantPlanEntry.pin) || docLayout.pin;
       const override = overrides.get(frame.pos);
-      const hole = frame.hole;
+      if (row && !holesByNumber.has(row.source)) {
+        note(`layout ${entry.id} hole ${frame.pos}: the hole plan names Studio hole ${row.source}, which the document does not carry`);
+        return;
+      }
+      const sourceHole = row && Number.isFinite(row.source) ? holesByNumber.get(row.source) : null;
+      const hole = sourceHole || frame.hole;
       const where = `hole ${frame.pos}${frame.pos !== hole.number ? ` (Studio hole ${hole.number})` : ''}`;
       const tee = teeFor(hole.id, teeLevel);
       const basket = basketFor(hole.id, pinPos);
@@ -311,10 +353,24 @@ if (mergedLayouts) {
         const line = [tee, ...(Array.isArray(hole.doglegs) ? hole.doglegs : []), basket];
         let playingM = 0;
         for (let i = 0; i + 1 < line.length; i++) playingM += Math.hypot(line[i + 1].x - line[i].x, line[i + 1].y - line[i].y) * FT;
-        if (Math.abs(override.lengthMeters - Math.min(Math.max(Math.round(playingM), 1), 2000)) > 1)
-          bad.push(`lengthMeters ${override.lengthMeters} vs document ${Math.round(playingM)}`);
+        const documentLength = Math.min(Math.max(Math.round(playingM), 1), 2000);
+        const expectedLength = row && row.length !== null ? row.length : documentLength;
+        if (override.lengthMeters !== expectedLength)
+          bad.push(`lengthMeters ${override.lengthMeters} vs the hole plan/document ${expectedLength}`);
       }
-      if (row && row.par !== null && override.par !== row.par) bad.push(`par ${override.par} vs the hole plan's ${row.par}`);
+      const baseHole = installed[frame.pos - 1] || {};
+      const effectivePar = override.par ?? baseHole.par;
+      if (row && row.par !== null && effectivePar !== row.par) bad.push(`par ${effectivePar} vs the hole plan's ${row.par}`);
+      if (carryVariants) {
+        const expectedTeeVariant = variantForPad((row && row.pad) || teeLevel);
+        const expectedPinVariant = row && row.pinVariant ? variantForPin(row.pinVariant) : variantForPin(pinPos);
+        const effectiveTeeVariant = override.teeVariant ?? baseHole.teeVariant;
+        const effectivePinVariant = override.pinVariant ?? baseHole.pinVariant;
+        if (expectedTeeVariant && effectiveTeeVariant !== expectedTeeVariant)
+          bad.push(`tee pad ${effectiveTeeVariant} vs expected ${expectedTeeVariant}`);
+        if (expectedPinVariant && effectivePinVariant !== expectedPinVariant)
+          bad.push(`pin ${effectivePinVariant} vs expected ${expectedPinVariant}`);
+      }
       if (bad.length) note(`layout ${entry.id} ${where}: ${bad.join('; ')}`);
       else checked++;
     });

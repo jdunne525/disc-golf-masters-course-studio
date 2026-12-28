@@ -87,7 +87,7 @@ const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').re
 const slugKey = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 // The document's tee levels and the game's tee pad variants; a level with no game equivalent is
 // named and asked for, never rounded to a nearby colour.
-const LEVEL_TO_PAD = { white: 'Default', blue: 'Blue', red: 'Red', gold: 'Yellow', black: 'Black' };
+const LEVEL_TO_PAD = { white: 'Default', default: 'Default', blue: 'Blue', red: 'Red', gold: 'Yellow', yellow: 'Yellow', black: 'Black' };
 const variantForPad = (pad) => LEVEL_TO_PAD[String(pad || '').toLowerCase()] || '';
 const variantForPin = (pin) => ({ a: 'Default', b: 'Blue', c: 'Red', d: 'Yellow', e: 'Black' })[String(pin || '').toLowerCase()] || '';
 // The document's own name carries whatever its author typed ("Dellwood Disc Golf Disc Golf
@@ -105,6 +105,8 @@ const bundlePath = `Maps/${bundleFolder}/scene.bundle`;
 
 // ---- Layout selection ----
 let selected = layouts;
+let installedLayoutFile = null;
+let installedCourseHasLayouts = true;
 const wanted = argAll('--layout');
 if (wanted.length) {
     selected = wanted.map((name) => {
@@ -191,6 +193,8 @@ let layoutFileSchema = 1;
 if (layoutFilePath) {
     const file = JSON.parse(fs.readFileSync(layoutFilePath, 'utf8'));
     layoutFileSchema = Number(file.schemaVersion) || 1;
+    installedLayoutFile = file.installedCourse === true ? file : null;
+    installedCourseHasLayouts = file.courseHasLayouts !== false;
     for (const entry of file.layouts || []) {
         const rows = new Map();
         for (const [holeNumber, sel] of Object.entries(entry.holes || {})) {
@@ -202,6 +206,8 @@ if (layoutFilePath) {
                 tee: sel.tee || '',
                 pin: sel.pin || '',
                 pad: String(sel.pad || '').toLowerCase(),
+                pinVariant: String(sel.pinVariant || '').toLowerCase(),
+                lengthMeters: Number.isFinite(sel.length) ? Math.round(sel.length) : null,
                 par: Number.isFinite(sel.par) ? Math.round(sel.par) : null,
             });
         }
@@ -212,6 +218,7 @@ if (layoutFilePath) {
             pin: entry.pin || '',
             holeCount: Number.isInteger(entry.holeCount) ? entry.holeCount : null,
             rows,
+            installed: installedLayoutFile !== null,
         };
         // The file's ids are the human-facing course layout ids; the document's are its own, so
         // register every spelling a layout may answer to.
@@ -221,6 +228,18 @@ if (layoutFilePath) {
         }
     }
 }
+if (installedLayoutFile) {
+    if (wanted.length) { console.error('--layout cannot be combined with an installed-course layout plan'); process.exit(2); }
+    selected = installedLayoutFile.layouts.map((entry) => ({
+        id: entry.id,
+        name: entry.name || entry.id,
+        tee: entry.tee || '',
+        pin: entry.pin || '',
+        installed: true,
+    }));
+    if (!selected.length) { console.error('the installed-course layout plan carries no layouts'); process.exit(1); }
+}
+
 const docByNumber = new Map(holes.map((h) => [h.number, h]));
 
 function fileEntry(layout) {
@@ -236,6 +255,8 @@ function holeSelection(layout, pos) {
         tee: (sel && sel.tee) || (entry && entry.tee) || layout.tee || '',
         pin: (sel && sel.pin) || (entry && entry.pin) || layout.pin || '',
         pad: (sel && sel.pad) || '',
+        pinVariant: (sel && sel.pinVariant) || '',
+        lengthMeters: sel && sel.lengthMeters !== null ? sel.lengthMeters : null,
         par: sel && sel.par !== null ? sel.par : null,
         source: sel && Number.isFinite(sel.source) ? sel.source : null,
     };
@@ -256,9 +277,12 @@ function layoutPairing(layout, hole, sel) {
     const wantLevel = String(sel.tee || '').toLowerCase();
     const wantPin = String(sel.pin || '').toLowerCase();
     const teeItems = (doc.items || []).filter((i) => i.type === 'tee' && (!wantLevel || !i.level || String(i.level).toLowerCase() === wantLevel));
-    const basketItems = (doc.items || []).filter((i) => i.type === 'basket' && (!wantPin || !i.position || String(i.position).toLowerCase() === wantPin));
+    const basketItems = (doc.items || []).filter((i) => i.type === 'basket'
+        && (!wantPin || !i.position || String(i.position).toLowerCase() === wantPin)
+        && (i.holeId === hole.id || (Array.isArray(i.alsoHoles) && i.alsoHoles.includes(hole.id))));
     const tee = teeItems.find((i) => i.holeId === hole.id);
-    const basket = basketItems.find((i) => i.holeId === hole.id);
+    const basket = basketItems.find((i) => i.holeId === hole.id
+        || (Array.isArray(i.alsoHoles) && i.alsoHoles.includes(hole.id)));
     if (!tee || !basket) return null;
     // Playing distance along the hole's own line: tee, dogleg turns, basket.
     const line = [tee, ...(Array.isArray(hole.doglegs) ? hole.doglegs : []), basket];
@@ -269,11 +293,13 @@ function layoutPairing(layout, hole, sel) {
     const docPar = Number.isFinite(hole.par) && hole.par >= 1 && hole.par <= 8 ? Math.round(hole.par) : 3;
     return {
         par: sel.par !== null ? Math.min(Math.max(sel.par, 1), 8) : docPar,
-        lengthMeters: Math.min(Math.max(Math.round(playingM), 1), 2000),
+        lengthMeters: sel.lengthMeters !== null
+            ? Math.min(Math.max(sel.lengthMeters, 1), 2000)
+            : Math.min(Math.max(Math.round(playingM), 1), 2000),
         mapTeePosition: { x: round2(tee.x * FT), y: round2(heightAt(tee.x, tee.y)), z: round2(tee.y * FT) },
         mapBasketPosition: { x: round2(basket.x * FT), y: round2(heightAt(basket.x, basket.y)), z: round2(basket.y * FT) },
         teeVariant: variantForPad(sel.pad || sel.tee),
-        pinVariant: variantForPin(sel.pin),
+        pinVariant: sel.pinVariant ? variantForPin(sel.pinVariant) : variantForPin(sel.pin),
     };
 }
 
@@ -335,16 +361,17 @@ function playedHoles(layout, mapped) {
 }
 
 function holeFields(pairing, mapped) {
+    // A normal multi-layout document also carries its pad and pin. The old version-1 layout file
+    // keeps its historical Default behaviour; version 2 and installed-course plans carry them too.
+    const carryVariants = !layoutFilePath || layoutFileSchema >= 2;
     return Object.assign(
         { par: pairing.par, lengthMeters: pairing.lengthMeters },
         baseHoleFields(),
         {
             mapTeePosition: pairing.mapTeePosition,
             mapBasketPosition: pairing.mapBasketPosition,
-            // A hole plan names the pad and pin the game plays, so the variant the loader picks up is
-            // the plan's; without a plan every hole plays the base course's Default pad.
-            teeVariant: mapped ? (pairing.teeVariant || 'Default') : 'Default',
-            pinVariant: mapped ? (pairing.pinVariant || 'Default') : 'Default',
+            teeVariant: carryVariants ? (pairing.teeVariant || 'Default') : 'Default',
+            pinVariant: carryVariants ? (pairing.pinVariant || 'Default') : 'Default',
         },
     );
 }
@@ -360,7 +387,7 @@ function buildCourseHoles(layout) {
 }
 
 const layoutEntryId = (layout) => {
-    const id = slug(layout.name || layout.id);
+    const id = layout.installed ? layout.id : slug(layout.name || layout.id);
     if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(id)) { console.error(`layout '${layout.name}' derives an unsafe layout id '${id}'`); process.exit(1); }
     return id;
 };
@@ -399,8 +426,14 @@ function buildSingleLayoutCourse(layout) {
 // One course, several selectable layouts: the active layout's holes are the base (and the default
 // variant), each other layout overrides the holes it moves, and holes it does not override - no
 // tee of its colour - keep the base (white) tee.
+function mergedBaseLayout() {
+    return installedLayoutFile
+        ? selected.find((l) => l.id === installedLayoutFile.defaultLayout) || selected[0]
+        : selected.find((l) => l.id === doc.activeLayout) || selected[0];
+}
+
 function buildMergedCourse() {
-    const active = selected.find((l) => l.id === doc.activeLayout) || selected[0];
+    const active = mergedBaseLayout();
     const mapped = mappingEntry(active);
     const base = playedHoles(active, mapped);
     const baseHoles = base.map(({ pairing }) => holeFields(pairing, mapped));
@@ -431,11 +464,15 @@ function buildMergedCourse() {
         // A hole plan gives each game hole its own Studio hole, tee, pin and par for this layout;
         // without one, the layout's uniform tee is tried on every Studio hole the base plays.
         const frames = variantMapped
-            ? base
+            ? playedHoles(layout, variantMapped)
             : holes.filter((hole) => baseIndexByHoleId.has(hole.id)).map((hole) => ({ pos: baseIndexByHoleId.get(hole.id) + 1, hole }));
+        if (variantMapped && frames.length !== baseHoles.length) {
+            console.error(`layout ${layout.name || layout.id}: the plan played ${frames.length} holes, the course plays ${baseHoles.length}`);
+            process.exit(1);
+        }
         for (const frame of frames) {
             const sel = holeSelection(layout, frame.pos);
-            const pairing = layoutPairing(layout, frame.hole, sel);
+            const pairing = frame.pairing || layoutPairing(layout, frame.hole, sel);
             if (!pairing) {
                 const row = variantMapped && variantMapped.rows.get(frame.pos);
                 if (row && (row.tee || row.pin)) {
@@ -450,9 +487,10 @@ function buildMergedCourse() {
                 && Math.abs(pairing.mapBasketPosition.y - base.mapBasketPosition.y) < 0.005
                 && Math.abs(pairing.mapBasketPosition.z - base.mapBasketPosition.z) < 0.005;
             if (!sameBasket) override.mapBasketPosition = pairing.mapBasketPosition;
-            if (variantMapped) {
-                // A layout may move a hole's par as well as its tee, and name the pad and pin the
-                // game plays for it; the loader's override fields already carry all of these.
+            if (!layoutFilePath || layoutFileSchema >= 2) {
+                // Ordinary document layouts need these overrides too: without them every variant
+                // inherits the base hole's White/A pad and pin even though its geometry moved.
+                // A layout may move par as well as its tee, pad and pin.
                 if (pairing.par !== base.par) override.par = pairing.par;
                 const teeVariant = pairing.teeVariant || 'Default';
                 if (teeVariant !== base.teeVariant) override.teeVariant = teeVariant;
@@ -468,7 +506,7 @@ function buildMergedCourse() {
         entry.holes = overrides;
         layoutEntries.push(entry);
     }
-    if (layoutEntries.length < 2) { console.error('the merged course needs at least two layouts; use --split-layouts or --layout'); process.exit(1); }
+    if (layoutEntries.length < 2 && !installedLayoutFile) { console.error('the merged course needs at least two layouts; use --split-layouts or --layout'); process.exit(1); }
     course.layouts = layoutEntries;
     return { course, baseLayout: active };
 }
@@ -478,7 +516,7 @@ fs.mkdirSync(outDir, { recursive: true });
 
 const emitted = [];
 const split = argv.includes('--split-layouts');
-if (!split && selected.length > 1) {
+if (!split && (selected.length > 1 || (installedLayoutFile && installedCourseHasLayouts))) {
     const { course, baseLayout } = buildMergedCourse();
     const file = path.join(outDir, `${course.id}.json`);
     fs.writeFileSync(file, JSON.stringify(course, null, 2) + '\n');
@@ -487,7 +525,7 @@ if (!split && selected.length > 1) {
         baseLayoutId: baseLayout.id,
         layouts: course.layouts.map((entry) => {
             const layout = selected.find((l) => layoutEntryId(l) === entry.id);
-            const paired = layout === (selected.find((l) => l.id === doc.activeLayout) || selected[0])
+            const paired = layout === mergedBaseLayout()
                 ? course.holes.length
                 : (entry.holes || []).length;
             const plan = mappingEntry(layout);
@@ -515,7 +553,7 @@ const provenance = Object.assign({
     // the same document lands on the same holes even when the document's own numbers differ.
     holePlan: layoutFilePath ? path.basename(layoutFilePath) : null,
     layouts: selected.map((l) => ({ id: l.id, name: l.name || '', tee: l.tee, pin: l.pin, holeCount: mappingEntry(l) ? mappingEntry(l).holeCount : null })),
-    activeLayout: doc.activeLayout || '',
+    activeLayout: installedLayoutFile ? (installedLayoutFile.defaultLayout || selected[0].id) : (doc.activeLayout || ''),
     files: emitted,
 }, (() => { try { return JSON.parse(argValue('--provenance') || '{}'); } catch (e) { console.error('--provenance is not valid JSON'); process.exit(2); } })());
 fs.writeFileSync(path.join(outDir, 'provenance.json'), JSON.stringify(provenance, null, 2) + '\n');

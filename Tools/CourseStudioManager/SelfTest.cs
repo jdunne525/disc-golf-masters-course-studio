@@ -937,6 +937,15 @@ public static class SelfTest
             Check(importText.Any(text => text.Contains("Import card PNG")), "the Import page can take a card picture", string.Join(" | ", importText));
             Check(importText.Any(text => text.Contains("Credit note")), "the permission field is named as credit", string.Join(" | ", importText));
             Check(importText.Any(text => text.Contains("Build the GlideLine map")), "the build choice is still offered");
+            Check(importText.Any(text => text.Contains("Include every layout in the document")),
+                "the Import page offers the all-layouts choice");
+            var choiceDocument = WriteDocument(root, "choice.dgcourse.json", 3, new[] { "white", "blue" }, new[] { "a", "b" });
+            form.PlanDocumentForChecks(choiceDocument, true);
+            Check(form.ImportDraftLayoutIds().SequenceEqual(new[] { "layout-a", "layout-b" }),
+                "the checked Import choice seeds every document layout");
+            form.PlanDocumentForChecks(choiceDocument, false);
+            Check(form.ImportDraftLayoutIds().SequenceEqual(new[] { "layout-a" }),
+                "the unchecked Import choice seeds only the active layout");
             Check(importText.Any(text => text.Contains("started by the build")), "the dev servers are said to be started for you", string.Join(" | ", importText));
             Check(importText.Any(text => text.Contains("Course name")) && importText.Any(text => text.Contains("Course id")),
                 "the name and id boxes carry their own labels", string.Join(" | ", importText));
@@ -1086,11 +1095,11 @@ public static class SelfTest
         plan.HoleAt(5).PinWord = "e";
         var notes = new List<string>();
         plan.RemapOnto(document, notes);
-        Check(plan.HoleAt(3).SourceHole == 3, "a kept layout lands on the document's own hole when the Studio hole it named is gone");
-        Check(notes.Any(line => line.Contains("Studio hole 30")), "the hole that moved is named, not changed quietly");
-        Check(notes.Any(line => line.Contains("purple")), "a tee level the new document lacks is reported");
-        Check(notes.Any(line => line.Contains("'e'")), "a pin the new document lacks is reported");
-        Check(plan.HoleAt(4).TeeLevel == plan.Tee, "the hole plays the layout's own tee instead of a level the document lacks");
+        Check(plan.HoleAt(3).SourceHole == 30, "a missing Studio hole stays named so the update is refused");
+        Check(notes.Any(line => line.Contains("Studio hole 30") && line.Contains("must be stopped")), "the hole that moved is named, not changed quietly");
+        Check(notes.Any(line => line.Contains("purple") && line.Contains("must be stopped")), "a tee level the new document lacks is reported");
+        Check(notes.Any(line => line.Contains("'e'") && line.Contains("must be stopped")), "a pin the new document lacks is reported");
+        Check(plan.HoleAt(4).TeeLevel == "purple", "the unavailable tee level stays named instead of being replaced");
         Check(plan.HoleAt(1).Par == document.Holes[0].DocumentPar, "a kept layout keeps the par it read back");
         Check(plan.HoleAt(1).DistanceFeet > 0, "a kept layout takes its distance from the new document");
 
@@ -1101,6 +1110,55 @@ public static class SelfTest
         Check(back.Layouts.Count == 2, "a plan file with several layouts reads back with all of them");
         Check(back.DefaultLayout().LayoutId == "layout-a", "the layout the window shows is the file's default");
         Check(back.DefaultLayout().HoleAt(2).PinWord == whole.HoleAt(2).PinWord, "a layout's pins survive the round trip");
+
+        var custom = HolePlan.FromDocument(document, "custom-a", 2);
+        custom.InstalledCourse = true;
+        custom.CourseHasLayouts = true;
+        custom.HoleAt(1).PinChoice = "c";
+        custom.HoleAt(1).LengthMeters = 77;
+        var variant = custom.Clone("custom-b", "B");
+        var installed = new HolePlan
+        {
+            CourseId = "custom-course",
+            LayoutId = "custom-a",
+            InstalledCourse = true,
+            CourseHasLayouts = true,
+            Layouts = new List<HolePlan> { custom, variant },
+        };
+        var installedBack = HolePlan.ParseJson(installed.WriteJson());
+        Check(installedBack.InstalledCourse && installedBack.CourseHasLayouts, "an installed-course plan keeps its all-layout marker");
+        Check(installedBack.Layouts.Count == 2 && installedBack.Layouts.Any(entry => entry.LayoutId == "custom-b"), "custom layout ids survive the manager's plan file");
+        Check(installedBack.DefaultLayout().HoleAt(1).PinChoice == "c" && installedBack.DefaultLayout().HoleAt(1).LengthMeters == 77,
+            "a custom pin variant and length survive the round trip");
+        var customDraft = new ConversionDraft
+        {
+            DocumentPath = document.FilePath,
+            CourseId = "custom-course",
+            EditedLayoutId = "custom-a",
+            ConvertAllLayouts = true,
+        };
+        customDraft.LayoutPlans["custom-a"] = custom;
+        customDraft.LayoutPlans["custom-b"] = variant;
+        var customFile = customDraft.BuildPlanFile(document);
+        Check(customFile.InstalledCourse && customFile.Layouts.Count == 2 && customFile.Layouts.Any(entry => entry.LayoutId == "custom-b"),
+            "the draft converts every recovered layout rather than replacing custom ids with document ids");
+        var incompatibleDraft = new ConversionDraft
+        {
+            DocumentPath = document.FilePath,
+            CourseId = "custom-course",
+            EditedLayoutId = "custom-a",
+            OneLayoutPerGameHole = true,
+            LayoutPlans = new Dictionary<string, HolePlan> { ["custom-a"] = custom, ["custom-b"] = variant },
+        };
+        try
+        {
+            incompatibleDraft.BuildPlanFile(document);
+            Check(false, "an installed-course plan cannot be split one layout per game hole");
+        }
+        catch (InvalidOperationException error)
+        {
+            Check(error.Message.Contains("cannot be split one layout per game hole"), "an installed-course plan cannot be split one layout per game hole");
+        }
     }
 
     /// <summary>

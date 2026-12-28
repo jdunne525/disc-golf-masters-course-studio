@@ -125,6 +125,10 @@ test("gen-course-json merges a multi-layout document into one course with layout
         assert.ok(hole.par >= 1 && hole.par <= 8 && hole.lengthMeters >= 1, "par and length stay in loader range");
     }
 
+    // The active layout's own pad and pin are on the base holes, not just its geometry.
+    assert.deepStrictEqual(course.holes.map((h) => [h.teeVariant, h.pinVariant]),
+        course.holes.map(() => ["Blue", "Default"]), "switching away from White A must not leave the base on White/A");
+
     // Hole 2 has a dogleg turn at (260,300); its playing distance must exceed the straight line.
     const hole2 = course.holes[1];
     const straight = Math.hypot(200 - 200, 500 - 100) * FT;
@@ -150,6 +154,8 @@ test("gen-course-json merges a multi-layout document into one course with layout
         assert.ok(override.mapBasketPosition, `gold hole ${index + 1}: pin B differs from the base pin A, so the basket moves`);
         assert.ok(Math.abs(override.mapBasketPosition.z - basket.y * FT) < 0.011, `gold hole ${index + 1} basket z`);
         assert.ok(override.lengthMeters >= 1, "override carries the playing distance");
+        assert.strictEqual(override.teeVariant, "Yellow", "the layout's tee pad is written, not inherited as White");
+        assert.strictEqual(override.pinVariant, "Blue", "the layout's pin variant is written, not inherited as A");
     }
 
     const provenance = JSON.parse(fs.readFileSync(path.join(dir, "provenance.json"), "utf8"));

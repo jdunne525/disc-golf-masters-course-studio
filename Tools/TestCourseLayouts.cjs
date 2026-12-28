@@ -74,6 +74,9 @@ test("export with an installed course recovers its hole choice, pins and par ove
                 "1": { source: 3 },
                 "2": { source: 1, tee: "gold", pin: "B", par: 5 },
             },
+        }, {
+            id: "layout-gold", name: "Gold", tee: "gold", pin: "B", holeCount: 2,
+            holes: { "1": { source: 3 }, "2": { source: 1 } },
         }],
     }, "trim.plan.json");
     const gen = run("UnitySceneBuild/gen-course-json.cjs", [fixtureDoc, "--base-course", "MinokaSprings", "--out", dir, "--layout-file", planFile, "--id", "hollow-two"]);
@@ -90,10 +93,12 @@ test("export with an installed course recovers its hole choice, pins and par ove
     assert.ok(Math.abs(course.holes[1].mapBasketPosition.x - 130 * FT) < 0.02, `hole 2 basket x ${course.holes[1].mapBasketPosition.x}`);
 
     const outFile = path.join(dir, "recovered.plan.json");
-    const exportResult = run("CourseLayouts.cjs", ["export", "--document", fixtureDoc, "--course", courseFile, "--out", outFile]);
+    const exportResult = run("CourseLayouts.cjs", ["export", "--document", fixtureDoc, "--course", courseFile, "--plan", planFile, "--out", outFile]);
     assert.strictEqual(exportResult.status, 0, exportResult.stderr || exportResult.stdout);
     const recovered = readJson(outFile);
-    const blue = recovered.layouts.find((l) => l.id === "layout-blue");
+    assert.deepStrictEqual(recovered.layouts.map((l) => l.id), ["blue", "gold"], "every installed layout is recovered");
+    assert.strictEqual(recovered.installedCourse, true);
+    const blue = recovered.layouts.find((l) => l.id === "blue");
     assert.strictEqual(blue.holeCount, 2, "a trimmed course exports its own hole count");
     assert.strictEqual(blue.holes["1"].source, 3, "the remapped hole is recovered from its tee and basket positions");
     assert.strictEqual(blue.holes["2"].source, 1);
@@ -299,6 +304,204 @@ test("a version 1 layout file keeps the behaviour every course had before", () =
     assert.strictEqual(check.status, 0, check.stderr || check.stdout);
     assert.match(check.stdout, /3 holes played as blue\/A/);
     assert.ok(!/from a different Studio hole/.test(check.stdout), "version 1 carries no mapping");
+}));
+
+test("a v1 saved plan disambiguates layouts whose tee positions coincide", () => withTempDir((dir) => {
+    const savedPlan = writeJson(dir, {
+        schemaVersion: 1,
+        courseId: "hollow-v1-saved",
+        defaultLayout: "layout-blue",
+        layouts: [{
+            id: "layout-blue", name: "Blue", tee: "blue", pin: "A",
+        }, {
+            id: "layout-gold", name: "Gold", tee: "gold", pin: "B",
+        }],
+    }, "saved-v1.plan.json");
+    const originalDir = path.join(dir, "original-v1");
+    const gen = run("UnitySceneBuild/gen-course-json.cjs", [fixtureDoc, "--base-course", "MinokaSprings",
+        "--out", originalDir, "--layout-file", savedPlan, "--id", "hollow-v1-saved"]);
+    assert.strictEqual(gen.status, 0, gen.stderr || gen.stdout);
+    const courseFile = path.join(originalDir, "hollow-v1-saved.json");
+    const recoveredFile = path.join(dir, "recovered-v1.plan.json");
+    const exported = run("CourseLayouts.cjs", ["export", "--document", fixtureDoc,
+        "--course", courseFile, "--plan", savedPlan, "--out", recoveredFile]);
+    assert.strictEqual(exported.status, 0, exported.stderr || exported.stdout);
+    const recovered = readJson(recoveredFile);
+    assert.deepStrictEqual(recovered.layouts.map((l) => l.id), ["blue", "gold"]);
+    const blue = recovered.layouts.find((l) => l.id === "blue");
+    const gold = recovered.layouts.find((l) => l.id === "gold");
+    assert.strictEqual(blue.holes["1"].tee, "blue");
+    assert.strictEqual(blue.holes["1"].pin, "a");
+    assert.strictEqual(gold.holes["1"].tee, "gold");
+    assert.strictEqual(gold.holes["1"].pin, "b");
+    // Recovery keeps the installed course's actual variants; the legacy generator's Default
+    // behaviour is not silently rewritten into a different user customization.
+    assert.strictEqual(blue.holes["1"].pad, "white");
+    assert.strictEqual(gold.holes["1"].pinVariant, "a");
+}));
+
+test("a legacy saved plan reads the installed fallback instead of inventing a pair", () => withTempDir((dir) => {
+    const doc = readFixture();
+    doc.activeLayout = "layout-white";
+    doc.layouts = [
+        { id: "layout-white", name: "White", tee: "white", pin: "A" },
+        { id: "layout-blue", name: "Blue", tee: "blue", pin: "A" },
+    ];
+    // Turn the fixture's gold tees into the white base, and remove Blue's tee on hole 3.
+    // The old generator therefore falls back to the installed white/Default hole there.
+    doc.items = doc.items.map((item) => {
+        if (item.type === "tee" && item.level === "gold") return { ...item, level: "white" };
+        if (item.type === "tee" && item.level === "blue" && item.holeId === "hole-3") return null;
+        return item;
+    }).filter(Boolean);
+    const documentFile = writeJson(dir, doc, "legacy-fallback.dgcourse.json");
+    const savedPlan = writeJson(dir, {
+        schemaVersion: 1,
+        courseId: "legacy-fallback",
+        defaultLayout: "layout-white",
+        layouts: [
+            { id: "layout-white", name: "White", tee: "white", pin: "A" },
+            { id: "layout-blue", name: "Blue", tee: "blue", pin: "A",
+              holes: { "3": { tee: "blue", pin: "A" } } },
+        ],
+    }, "legacy-fallback.plan.json");
+    const gen = run("UnitySceneBuild/gen-course-json.cjs", [documentFile, "--base-course", "MinokaSprings",
+        "--out", dir, "--layout-file", savedPlan, "--id", "legacy-fallback"]);
+    assert.strictEqual(gen.status, 0, gen.stderr || gen.stdout);
+    const courseFile = path.join(dir, "legacy-fallback.json");
+    const outFile = path.join(dir, "recovered-fallback.plan.json");
+    const exported = run("CourseLayouts.cjs", ["export", "--document", documentFile,
+        "--course", courseFile, "--plan", savedPlan, "--out", outFile]);
+    assert.strictEqual(exported.status, 0, exported.stderr || exported.stdout);
+    const recovered = readJson(outFile);
+    assert.deepStrictEqual(recovered.layouts.map((l) => l.id), ["white", "blue"]);
+    const blue = recovered.layouts.find((l) => l.id === "blue");
+    assert.strictEqual(blue.holes["3"].tee, "white", "the actual installed base tee is recovered");
+    assert.strictEqual(blue.holes["3"].pin, "a");
+    assert.strictEqual(blue.holes["3"].pad, "white", "the legacy Default pad is not rewritten as Blue");
+    assert.strictEqual(blue.holes["3"].pinVariant, "a");
+}));
+
+test("installed OB zones are refused instead of being dropped", () => withTempDir((dir) => {
+    const generated = run("UnitySceneBuild/gen-course-json.cjs", [fixtureDoc, "--base-course", "MinokaSprings",
+        "--out", dir, "--id", "ob-zones-course"]);
+    assert.strictEqual(generated.status, 0, generated.stderr || generated.stdout);
+    const courseFile = path.join(dir, "ob-zones-course.json");
+    const course = readJson(courseFile);
+    course.holes[0].obZones = [{}];
+    writeJson(dir, course, "ob-zones-course.json");
+    const outFile = path.join(dir, "ob-zones.plan.json");
+    const exported = run("CourseLayouts.cjs", ["export", "--document", fixtureDoc,
+        "--course", courseFile, "--out", outFile]);
+    assert.notStrictEqual(exported.status, 0, "an unsupported installed OB zone must stop the export");
+    assert.match(exported.stdout + exported.stderr, /OB zones/);
+    assert.ok(!fs.existsSync(outFile), "the refused export writes no partial plan");
+}));
+
+test("an installed course with no layouts stays single-layout", () => withTempDir((dir) => {
+    const planFile = path.join(dir, "source.plan.json");
+    const plan = run("CourseLayouts.cjs", ["export", "--document", fixtureDoc, "--out", planFile]);
+    assert.strictEqual(plan.status, 0, plan.stderr || plan.stdout);
+    const sourcePlan = readJson(planFile);
+    sourcePlan.courseId = "single-course";
+    writeJson(dir, sourcePlan, "source.plan.json");
+    const generated = run("UnitySceneBuild/gen-course-json.cjs", [fixtureDoc, "--base-course", "MinokaSprings",
+        "--out", dir, "--id", "single-course", "--layout", "layout-blue"]);
+    assert.strictEqual(generated.status, 0, generated.stderr || generated.stdout);
+    const courseFile = path.join(dir, "single-course.json");
+    const course = readJson(courseFile);
+    course.layouts = [];
+    writeJson(dir, course, "single-course.json");
+    const recoveredFile = path.join(dir, "single-recovered.plan.json");
+    const exported = run("CourseLayouts.cjs", ["export", "--document", fixtureDoc,
+        "--course", courseFile, "--plan", planFile, "--out", recoveredFile]);
+    assert.strictEqual(exported.status, 0, exported.stderr || exported.stdout);
+    const recovered = readJson(recoveredFile);
+    assert.strictEqual(recovered.courseHasLayouts, false, "an empty installed layout array is not a layout list");
+    assert.strictEqual(recovered.layouts.length, 1);
+    const rebuiltDir = path.join(dir, "rebuilt");
+    const rebuilt = run("UnitySceneBuild/gen-course-json.cjs", [fixtureDoc, "--base-course", "MinokaSprings",
+        "--out", rebuiltDir, "--layout-file", recoveredFile, "--id", "single-rebuilt"]);
+    assert.strictEqual(rebuilt.status, 0, rebuilt.stderr || rebuilt.stdout);
+    const rebuiltCourse = readJson(path.join(rebuiltDir, "single-rebuilt.json"));
+    assert.ok(!Array.isArray(rebuiltCourse.layouts) || rebuiltCourse.layouts.length === 0,
+        "rebuilding does not invent a layout picker for a course that had none");
+}));
+
+test("a full rebuild recovers every custom installed layout and applies newer geometry", () => withTempDir((dir) => {
+    const originalPlan = writeJson(dir, {
+        schemaVersion: 2,
+        courseId: "hollow-custom",
+        installedCourse: true,
+        courseHasLayouts: true,
+        defaultLayout: "custom-default",
+        layouts: [{
+            id: "custom-default", name: "Custom Default", tee: "blue", pin: "A", holeCount: 3,
+            holes: {
+                "1": { source: 3, pad: "black" },
+                "2": { source: 1, tee: "gold", pin: "B", par: 5, pad: "red", pinVariant: "c", length: 77 },
+                "3": { source: 2 },
+            },
+        }, {
+            id: "custom-variant", name: "Custom Variant", tee: "gold", pin: "B", holeCount: 3,
+            holes: {
+                "1": { source: 3, pad: "yellow", pinVariant: "b" },
+                "2": { source: 1, tee: "gold", pin: "B", par: 4, length: 88 },
+                "3": { source: 2, tee: "blue", pin: "A", pad: "blue", pinVariant: "a", par: 6 },
+            },
+        }],
+    }, "custom.plan.json");
+    const originalDir = path.join(dir, "original");
+    const gen = run("UnitySceneBuild/gen-course-json.cjs", [fixtureDoc, "--base-course", "MinokaSprings",
+        "--out", originalDir, "--layout-file", originalPlan, "--id", "hollow-custom"]);
+    assert.strictEqual(gen.status, 0, gen.stderr || gen.stdout);
+    const original = readJson(path.join(originalDir, "hollow-custom.json"));
+    assert.deepStrictEqual(original.layouts.map((l) => l.id), ["custom-default", "custom-variant"]);
+    assert.strictEqual(original.layouts.find((l) => l.default).id, "custom-default");
+
+    const recoveredFile = path.join(dir, "recovered-custom.plan.json");
+    const exported = run("CourseLayouts.cjs", ["export", "--document", fixtureDoc,
+        "--course", path.join(originalDir, "hollow-custom.json"), "--plan", originalPlan, "--out", recoveredFile]);
+    assert.strictEqual(exported.status, 0, exported.stderr || exported.stdout);
+    const recovered = readJson(recoveredFile);
+    assert.strictEqual(recovered.installedCourse, true);
+    assert.deepStrictEqual(recovered.layouts.map((l) => l.id), ["custom-default", "custom-variant"]);
+
+    const movedDoc = readFixture();
+    for (const item of movedDoc.items) {
+        if (item.type === "tee" || item.type === "basket") { item.x += 10; item.y += 20; }
+    }
+    const movedFile = writeJson(dir, movedDoc, "moved.dgcourse.json");
+    const rebuiltDir = path.join(dir, "rebuilt");
+    const rebuild = run("UnitySceneBuild/gen-course-json.cjs", [movedFile, "--base-course", "MinokaSprings",
+        "--out", rebuiltDir, "--layout-file", recoveredFile, "--id", "hollow-rebuilt"]);
+    assert.strictEqual(rebuild.status, 0, rebuild.stderr || rebuild.stdout);
+    const rebuilt = readJson(path.join(rebuiltDir, "hollow-rebuilt.json"));
+    assert.deepStrictEqual(rebuilt.layouts.map((l) => l.id), ["custom-default", "custom-variant"],
+        "the rebuild keeps both custom ids, not only the document's layouts");
+    assert.strictEqual(rebuilt.layouts.find((l) => l.default).id, "custom-default");
+    assert.deepStrictEqual(rebuilt.holes.map((h) => [h.par, h.teeVariant, h.pinVariant]),
+        original.holes.map((h) => [h.par, h.teeVariant, h.pinVariant]), "the default layout keeps every hole choice");
+    assert.ok(Math.abs(rebuilt.holes[0].mapTeePosition.x - (original.holes[0].mapTeePosition.x + 10 * FT)) < 0.02,
+        "the newer document supplies the moved tee geometry");
+
+    const effective = (course, id) => {
+        const layout = course.layouts.find((l) => l.id === id);
+        const overrides = new Map((layout.holes || []).map((hole) => [hole.hole, hole]));
+        return course.holes.map((hole, index) => Object.assign({}, hole, overrides.get(index + 1) || {}));
+    };
+    assert.deepStrictEqual(effective(rebuilt, "custom-variant").map((h) => [h.par, h.teeVariant, h.pinVariant]),
+        effective(original, "custom-variant").map((h) => [h.par, h.teeVariant, h.pinVariant]),
+        "the non-default layout keeps every hole choice too");
+
+    const rebuiltData = path.join(dir, "rebuilt-data");
+    const data = run("UnitySceneBuild/gen-unity-data.cjs", [movedFile, rebuiltData, "--layout-file", recoveredFile]);
+    assert.strictEqual(data.status, 0, data.stderr || data.stdout);
+    const verify = run("VerifyGlideLineHoles.cjs", [movedFile, path.join(rebuiltDir, "hollow-rebuilt.json"),
+        path.join(rebuiltData, "trees.json"), "--layout-file", recoveredFile]);
+    assert.strictEqual(verify.status, 0, verify.stdout + verify.stderr);
+    assert.match(verify.stdout, /layout custom-variant .* override hole\(s\) match the document/);
+    assert.match(verify.stdout, /VALIDATION PASSED/);
 }));
 
 test("the shipped hole-plan example reads against the document it names", () => withTempDir((dir) => {

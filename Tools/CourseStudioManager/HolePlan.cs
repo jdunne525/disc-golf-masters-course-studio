@@ -17,13 +17,16 @@ public sealed class HoleSelection
     public string TeeLevel = "";
     /// <summary>The Studio pin label: a, b, c, d, e, or whatever else the document carries.</summary>
     public string PinWord = "";
+    /// <summary>The game pin variant, kept separately when it differs from the document basket's own label.</summary>
+    public string PinChoice = "";
     public int? Par;
+    public int LengthMeters;
     public double DistanceFeet;
     public string Foliage = "";
     public string Card = "";
 
     /// <summary>The game tee pad this tee plays. A level with no pad plays the pad the person picked.</summary>
-    public string Pad => LevelHasGamePad ? HolePlan.PadForLevel(TeeLevel) : PadChoice;
+    public string Pad => PadChoice.Length > 0 ? PadChoice : (LevelHasGamePad ? HolePlan.PadForLevel(TeeLevel) : "");
 
     /// <summary>
     /// The pad picked for a document level the game has no equivalent for - green, purple. Never
@@ -48,6 +51,10 @@ public sealed class HolePlan
     public string Tee = "";
     public string Pin = "";
     public int HoleCount = 9;
+
+    /// <summary>An installed-course export carries every layout, including ids the document does not have.</summary>
+    public bool InstalledCourse;
+    public bool CourseHasLayouts = true;
 
     /// <summary>Rows keyed by game hole number, 1-based, in the order the game plays them.</summary>
     public Dictionary<int, HoleSelection> Holes = new();
@@ -179,6 +186,8 @@ public sealed class HolePlan
             Tee = Tee,
             Pin = Pin,
             HoleCount = HoleCount,
+            InstalledCourse = InstalledCourse,
+            CourseHasLayouts = CourseHasLayouts,
         };
         foreach (var pair in Holes)
         {
@@ -188,7 +197,9 @@ public sealed class HolePlan
                 SourceHole = pair.Value.SourceHole,
                 TeeLevel = pair.Value.TeeLevel,
                 PinWord = pair.Value.PinWord,
+                PinChoice = pair.Value.PinChoice,
                 Par = pair.Value.Par,
+                LengthMeters = pair.Value.LengthMeters,
                 DistanceFeet = pair.Value.DistanceFeet,
                 Foliage = pair.Value.Foliage,
                 Card = pair.Value.Card,
@@ -273,6 +284,8 @@ public sealed class HolePlan
                     ["tee"] = row.TeeLevel,
                     ["pin"] = row.PinWord,
                     ["pad"] = row.Pad.Length > 0 ? row.Pad.ToLowerInvariant() : null,
+                    ["pinVariant"] = row.PinChoice.Length > 0 ? row.PinChoice.ToLowerInvariant() : null,
+                    ["length"] = row.LengthMeters > 0 ? row.LengthMeters : null,
                     ["distance"] = row.DistanceFeet > 0 ? Math.Round(row.DistanceFeet, 1) : null,
                     ["foliage"] = row.Foliage,
                 };
@@ -296,6 +309,11 @@ public sealed class HolePlan
             ["defaultLayout"] = string.IsNullOrEmpty(LayoutId) ? entries[0].LayoutId : LayoutId,
             ["layouts"] = layouts,
         };
+        if (InstalledCourse)
+        {
+            document["installedCourse"] = true;
+            document["courseHasLayouts"] = CourseHasLayouts;
+        }
         return document.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -306,6 +324,8 @@ public sealed class HolePlan
         {
             CourseId = file["courseId"]?.GetValue<string>() ?? "",
             LayoutId = file["defaultLayout"]?.GetValue<string>() ?? "",
+            InstalledCourse = file["installedCourse"]?.GetValue<bool>() ?? false,
+            CourseHasLayouts = file["courseHasLayouts"]?.GetValue<bool>() ?? true,
         };
         var entries = file["layouts"]?.AsArray() ?? new JsonArray();
         if (entries.Count == 0) throw new InvalidOperationException("The layout plan carries no layouts.");
@@ -319,6 +339,8 @@ public sealed class HolePlan
                 Tee = entry?["tee"]?.GetValue<string>() ?? "",
                 Pin = entry?["pin"]?.GetValue<string>() ?? "",
                 HoleCount = ClampCount(entry?["holeCount"]?.GetValue<double>() ?? 9),
+                InstalledCourse = plan.InstalledCourse,
+                CourseHasLayouts = plan.CourseHasLayouts,
             };
             foreach (var pair in (entry?["holes"]?.AsObject() ?? new JsonObject()))
             {
@@ -329,6 +351,8 @@ public sealed class HolePlan
                 selection.TeeLevel = row["tee"]?.GetValue<string>() ?? "";
                 selection.PinWord = row["pin"]?.GetValue<string>() ?? "";
                 selection.PadChoice = row["pad"]?.GetValue<string>() ?? "";
+                selection.PinChoice = row["pinVariant"]?.GetValue<string>() ?? "";
+                selection.LengthMeters = (int)Math.Round(row["length"]?.GetValue<double>() ?? 0);
                 selection.Par = row["par"] is null ? null : (int)Math.Round(row["par"]!.GetValue<double>());
                 selection.DistanceFeet = row["distance"]?.GetValue<double>() ?? 0;
                 selection.Foliage = row["foliage"]?.GetValue<string>() ?? "";
@@ -359,9 +383,9 @@ public sealed class HolePlan
     }
 
     /// <summary>
-    /// Re-land a plan read back from an installed course onto a newer document: the pads, pins and pars
-    /// the person set carry over, and a hole the new document no longer holds is reported and moved to
-    /// the document's own hole of the same number. Nothing is guessed silently.
+    /// Re-land a plan read back from an installed course onto a newer document without guessing. A
+    /// source, tee level or pin the new document cannot supply stays named, so validation stops the
+    /// update and the person can choose the document's layouts instead of losing the customization.
     /// </summary>
     public void RemapOnto(StudioDocument document, List<string> notes)
     {
@@ -370,11 +394,7 @@ public sealed class HolePlan
         {
             var row = HoleAt(position);
             if (row.SourceHole <= 0 || !numbers.Contains(row.SourceHole))
-            {
-                var fallback = numbers.Contains(position) ? position : (numbers.Count > 0 ? numbers[0] : position);
-                notes.Add($"game hole {position} named Studio hole {row.SourceHole}, which the new document does not hold; it plays hole {fallback}");
-                row.SourceHole = fallback;
-            }
+                notes.Add($"game hole {position} named Studio hole {row.SourceHole}, which the new document does not hold; the update must be stopped");
             var hole = document.Holes.FirstOrDefault(candidate => candidate.Number == row.SourceHole);
             if (hole != null)
             {
@@ -382,15 +402,9 @@ public sealed class HolePlan
                 if (!string.IsNullOrEmpty(hole.Foliage)) row.Foliage = hole.Foliage;
             }
             if (!string.IsNullOrEmpty(row.TeeLevel) && !document.TeeLevelsPresent.Contains(row.TeeLevel))
-            {
-                notes.Add($"game hole {position} names tee level '{row.TeeLevel}', which the new document does not carry; it plays '{Tee}'");
-                row.TeeLevel = Tee;
-            }
+                notes.Add($"game hole {position} names tee level '{row.TeeLevel}', which the new document does not carry; the update must be stopped");
             if (!string.IsNullOrEmpty(row.PinWord) && !document.PinLabelsPresent.Contains(row.PinWord))
-            {
-                notes.Add($"game hole {position} names pin '{row.PinWord}', which the new document does not carry; it plays '{Pin}'");
-                row.PinWord = Pin;
-            }
+                notes.Add($"game hole {position} names pin '{row.PinWord}', which the new document does not carry; the update must be stopped");
         }
         if (HoleCount > numbers.Count)
             notes.Add($"the plan plays {HoleCount} holes but the new document holds {numbers.Count}; the last {HoleCount - numbers.Count} cannot be played");

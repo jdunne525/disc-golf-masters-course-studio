@@ -110,7 +110,9 @@ function pairingFor(layout, hole, tee, pin) {
     const wantLevel = String(tee || '').toLowerCase();
     const wantPin = String(pin || '').toLowerCase();
     const t = items.find((i) => i.type === 'tee' && i.holeId === hole.id && (!wantLevel || !i.level || String(i.level).toLowerCase() === wantLevel));
-    const b = items.find((i) => i.type === 'basket' && i.holeId === hole.id && (!wantPin || !i.position || String(i.position).toLowerCase() === wantPin));
+    const b = items.find((i) => i.type === 'basket'
+        && (String(i.holeId || '') === hole.id || (Array.isArray(i.alsoHoles) && i.alsoHoles.includes(hole.id)))
+        && (!wantPin || !i.position || String(i.position).toLowerCase() === wantPin));
     return t && b ? { tee: t, basket: b } : null;
 }
 const baseIndexByHoleId = new Map();
@@ -118,8 +120,15 @@ numbered.forEach((hole) => {
     if (pairingFor(active, hole, active.tee, active.pin)) baseIndexByHoleId.set(hole.id, baseIndexByHoleId.size + 1);
 });
 
-const teeAt = (x, z) => items.find((i) => i.type === 'tee' && Math.abs(i.x * FT - x) < 0.02 && Math.abs(i.y * FT - z) < 0.02);
-const basketAt = (x, z) => items.find((i) => i.type === 'basket' && Math.abs(i.x * FT - x) < 0.02 && Math.abs(i.y * FT - z) < 0.02);
+const teeMatches = (x, z) => items.filter((i) => i.type === 'tee' && Math.abs(i.x * FT - x) < 0.02 && Math.abs(i.y * FT - z) < 0.02);
+const basketMatches = (x, z) => items.filter((i) => i.type === 'basket' && Math.abs(i.x * FT - x) < 0.02 && Math.abs(i.y * FT - z) < 0.02);
+const teeAt = (x, z) => teeMatches(x, z)[0] || null;
+const basketAt = (x, z) => basketMatches(x, z)[0] || null;
+const padForVariant = (variant) => ({ Default: 'white', Blue: 'blue', Red: 'red', Yellow: 'yellow', Black: 'black' })[variant] || '';
+const pinLetterForVariant = (variant) => Object.keys({ a: 'Default', b: 'Blue', c: 'Red', d: 'Yellow', e: 'Black' })
+    .find((pin) => ({ a: 'Default', b: 'Blue', c: 'Red', d: 'Yellow', e: 'Black' })[pin] === variant) || '';
+const belongsToHole = (item, holeId) => String(item.holeId || '') === holeId
+    || (Array.isArray(item.alsoHoles) && item.alsoHoles.includes(holeId));
 
 function layoutEntry(layout) {
     // The file stores tee levels and basket pins lower case; documents write pins upper case.
@@ -133,6 +142,8 @@ function readLayoutFile(file) {
         schemaVersion,
         courseId: file.courseId || '',
         defaultLayout: file.defaultLayout || '',
+        installedCourse: file.installedCourse === true,
+        courseHasLayouts: file.courseHasLayouts !== false,
         layouts: (file.layouts || []).map((entry) => ({
             id: entry.id,
             name: entry.name || entry.id,
@@ -148,6 +159,8 @@ function readLayoutFile(file) {
                 pin: sel.pin || '',
                 par: Number.isFinite(sel.par) ? sel.par : null,
                 pad: sel.pad || '',
+                pinVariant: sel.pinVariant || '',
+                length: Number.isFinite(sel.length) ? sel.length : null,
             })).filter((row) => Number.isInteger(row.pos) && row.pos >= 1),
         })),
     };
@@ -391,6 +404,8 @@ function layoutFileFromCsv(csv, options = {}) {
 if (command === 'export') {
     const coursePath = argValue('--course');
     const course = coursePath ? JSON.parse(fs.readFileSync(coursePath, 'utf8')) : null;
+    const planPath = argValue('--plan');
+    const savedPlan = planPath ? JSON.parse(fs.readFileSync(planPath, 'utf8')) : null;
     const courseLayouts = course && Array.isArray(course.layouts) ? course.layouts : null;
     const baseHoles = course && Array.isArray(course.holes) ? course.holes : null;
     const out = {
@@ -408,6 +423,145 @@ if (command === 'export') {
         defaultLayout: (courseLayouts && (courseLayouts.find((l) => l.default) || courseLayouts[0]) || active).id,
         layouts: [],
     };
+    if (course) {
+        // A course update is different from a document export: the installed layouts are the source
+        // of truth, including custom ids and hole remaps that are not in the document. Read every
+        // effective hole and every layout, and refuse instead of dropping a customization we cannot
+        // map back onto the old document's tee and basket items.
+        if (!Array.isArray(baseHoles) || baseHoles.length < 1) die('the installed course has no base holes to read back');
+        const installedLayouts = courseLayouts && courseLayouts.length ? courseLayouts : [{
+            id: active.id, name: active.name, default: true, holes: [],
+        }];
+        const defaultInstalled = installedLayouts.find((l) => l.default) || installedLayouts[0];
+        out.defaultLayout = defaultInstalled.id;
+        out.installedCourse = true;
+        out.courseHasLayouts = Array.isArray(courseLayouts) && courseLayouts.length > 0;
+        if (savedPlan && savedPlan.courseId && String(savedPlan.courseId) !== String(course.id)) {
+            die(`the saved hole plan is for '${savedPlan.courseId}', not installed course '${course.id}'`);
+        }
+        const allowedOverride = new Set(['hole', 'par', 'lengthMeters', 'teeVariant', 'pinVariant',
+            'mapTeePosition', 'mapBasketPosition']);
+        const generatedBase = new Set(['number', 'hole', 'par', 'lengthMeters', 'teeVariant', 'pinVariant',
+            'mapTeePosition', 'mapBasketPosition', 'shotLimit', 'teeYawDegrees', 'basketYawDegrees',
+            'teeEnabled', 'cardEnabled', 'basketEnabled', 'obZones']);
+        const baseDefaults = { shotLimit: 0, teeYawDegrees: 0, basketYawDegrees: 0, teeEnabled: false,
+            cardEnabled: false, basketEnabled: true };
+        for (const layout of installedLayouts) {
+            const savedEntry = savedPlan ? (savedPlan.layouts || []).find((entry) =>
+                entry.id === layout.id || entry.name === layout.name) : null;
+            const savedLayout = savedEntry ? { id: savedEntry.id, name: savedEntry.name, tee: savedEntry.tee, pin: savedEntry.pin } : null;
+            const overrides = new Map((layout.holes || []).map((hole) => [Number(hole.hole), hole]));
+            const effective = baseHoles.map((hole, index) => Object.assign({}, hole, overrides.get(index + 1) || {}));
+            const entry = { id: layout.id, name: layout.name || layout.id, tee: '', pin: '', holes: {}, holeCount: effective.length };
+            for (const hole of effective) {
+                for (const key of Object.keys(hole)) {
+                    if (!generatedBase.has(key)) {
+                        die(`layout ${layout.id} hole ${hole.hole || ''}: the ${key} override cannot be carried into a new map; use the document's layouts instead`);
+                    }
+                    if (key in baseDefaults && hole[key] !== baseDefaults[key]) {
+                        die(`layout ${layout.id} hole ${hole.hole || ''}: the custom ${key} value cannot be carried into a new map; use the document's layouts instead`);
+                    }
+                    if (key === 'obZones' && (!Array.isArray(hole[key]) || hole[key].length > 0)) {
+                        die(`layout ${layout.id} hole ${hole.hole || ''}: custom OB zones cannot be carried into a new map; use the document's layouts instead`);
+                    }
+                }
+            }
+            for (const override of layout.holes || []) {
+                const unknown = Object.keys(override).find((key) => !allowedOverride.has(key));
+                if (unknown) die(`layout ${layout.id} hole ${override.hole}: the ${unknown} override cannot be carried; use the document's layouts instead`);
+            }
+            for (let index = 0; index < effective.length; index++) {
+                const played = effective[index];
+                const pos = Number(played.hole) || index + 1;
+                const pad = padForVariant(played.teeVariant).toLowerCase();
+                const pinVariant = pinLetterForVariant(played.pinVariant).toLowerCase();
+                if (!pad || !pinVariant) {
+                    die(`layout ${layout.id} hole ${pos}: the course carries an unknown tee pad or pin variant; use the document's layouts instead`);
+                }
+                const savedRow = savedEntry && savedEntry.holes ? (savedEntry.holes[String(pos)] || {}) : {};
+                const hasSavedSource = Number.isFinite(savedRow.source);
+                const hasSavedHoleCount = savedEntry && Number.isInteger(savedEntry.holeCount) && pos <= savedEntry.holeCount;
+                if (savedEntry && (hasSavedSource || hasSavedHoleCount)) {
+                    // The map's saved plan carries the document level and basket position even when
+                    // several tee levels share one coordinate. The installed course supplies the
+                    // person's current pad, pin variant, par and length on top of that mapping.
+                    const source = hasSavedSource ? savedRow.source : pos;
+                    const sourceHole = byNumber.get(source);
+                    if (!sourceHole) die(`layout ${layout.id} hole ${pos}: the saved plan names Studio hole ${source}, which the old document does not carry`);
+                    const tee = savedRow.tee || savedEntry.tee || '';
+                    const pin = savedRow.pin || savedEntry.pin || '';
+                    const pair = pairingFor(savedLayout, sourceHole, tee, pin);
+                    if (!pair) die(`layout ${layout.id} hole ${pos}: the saved plan's ${tee}/${pin} pair is absent from the old document`);
+                    const sel = {
+                        tee: String(pair.tee.level || '').toLowerCase(),
+                        pin: String(pair.basket.position || '').toLowerCase(),
+                        pad,
+                        pinVariant,
+                    };
+                    if (sourceHole.number !== pos) sel.source = sourceHole.number;
+                    if (Number.isFinite(played.par)) sel.par = Math.round(played.par);
+                    if (Number.isFinite(played.lengthMeters)) sel.length = Math.round(played.lengthMeters);
+                    entry.holes[String(pos)] = sel;
+                    if (!entry.tee) entry.tee = sel.tee;
+                    if (!entry.pin) entry.pin = sel.pin;
+                    continue;
+                }
+                if (!played.mapTeePosition || !played.mapBasketPosition) {
+                    die(`layout ${layout.id} hole ${pos}: the course has no map-backed tee and basket, so its Studio hole mapping cannot be read; use the document's layouts instead`);
+                }
+                let tees = teeMatches(played.mapTeePosition.x, played.mapTeePosition.z);
+                let baskets = basketMatches(played.mapBasketPosition.x, played.mapBasketPosition.z);
+                const unfilteredTees = tees, unfilteredBaskets = baskets;
+                // A v1 saved plan has no holeCount or source rows, but its uniform tee/pin still
+                // disambiguates tee levels that share one coordinate. Use it before asking for a
+                // newer schema-2 plan; never pick whichever item happens to appear first.
+                const savedTee = savedEntry ? (savedRow.tee || savedEntry.tee || '') : '';
+                const savedPin = savedEntry ? (savedRow.pin || savedEntry.pin || '') : '';
+                if (savedTee) tees = tees.filter((item) => String(item.level || '').toLowerCase() === savedTee.toLowerCase());
+                if (savedPin) baskets = baskets.filter((item) => String(item.position || '').toLowerCase() === savedPin.toLowerCase());
+                const savedMapping = savedEntry && ((Number.isInteger(savedEntry.holeCount) && savedEntry.holeCount > 0)
+                    || Object.values(savedEntry.holes || {}).some((row) => row && Number.isFinite(row.source)));
+                if (savedEntry && !savedMapping && (tees.length === 0 || baskets.length === 0)) {
+                    // An older generator fell back to the base hole when a layout's uniform tee or
+                    // pin was absent from the document. The installed course is authoritative here:
+                    // read that actual fallback (and its pad/pin variant), rather than inventing a
+                    // Blue/A pair or dropping the layout. A schema-2 mapping never takes this path.
+                    tees = unfilteredTees;
+                    baskets = unfilteredBaskets;
+                    const actualLevel = levelForPad(pad);
+                    const actualPin = pinVariant;
+                    if (actualLevel) tees = tees.filter((item) => String(item.level || '').toLowerCase() === actualLevel.toLowerCase());
+                    if (actualPin) baskets = baskets.filter((item) => String(item.position || '').toLowerCase() === actualPin.toLowerCase());
+                }
+                if (tees.length !== 1 || baskets.length !== 1) {
+                    die(`layout ${layout.id} hole ${pos}: the installed tee or basket position is ambiguous or absent from the old document; supply the map's saved hole plan with --plan`);
+                }
+                const teeItem = tees[0], basketItem = baskets[0];
+                const sourceHole = numbered.find((hole) => hole.id === teeItem.holeId);
+                if (!sourceHole || !belongsToHole(basketItem, teeItem.holeId)) {
+                    die(`layout ${layout.id} hole ${pos}: the installed tee and basket do not belong to one Studio hole`);
+                }
+                const sel = {
+                    tee: String(teeItem.level || '').toLowerCase(),
+                    pin: String(basketItem.position || '').toLowerCase(),
+                    pad,
+                    pinVariant,
+                };
+                if (sourceHole.number !== pos) sel.source = sourceHole.number;
+                if (Number.isFinite(played.par)) sel.par = Math.round(played.par);
+                if (Number.isFinite(played.lengthMeters)) sel.length = Math.round(played.lengthMeters);
+                entry.holes[String(pos)] = sel;
+                if (!entry.tee) entry.tee = sel.tee;
+                if (!entry.pin) entry.pin = sel.pin;
+            }
+            out.layouts.push(entry);
+        }
+        const outFile = argValue('--out');
+        if (!outFile) die('export needs --out <file>');
+        fs.writeFileSync(outFile, JSON.stringify(out, null, 2) + '\n');
+        console.log(`installed layout file written: ${outFile} (${out.layouts.length} layouts, default ${out.defaultLayout})`);
+        return;
+    }
     for (const layout of layouts) {
         const entry = layoutEntry(layout);
         const perHole = {};
@@ -480,7 +634,8 @@ if (command === 'check') {
     if (!layoutPath) die('check needs --layout-file');
     const file = readLayoutFile(JSON.parse(fs.readFileSync(layoutPath, 'utf8')));
     for (const entry of file.layouts) {
-        const layout = layouts.find((l) => l.id === entry.id || l.name === entry.name);
+        const layout = layouts.find((l) => l.id === entry.id || l.name === entry.name)
+            || (file.installedCourse ? { id: entry.id, name: entry.name, tee: entry.tee, pin: entry.pin } : null);
         if (!layout) { console.log(`layout ${entry.id}: NOT IN THE DOCUMENT - ignored`); continue; }
         const tee = entry.tee || layout.tee;
         const pin = entry.pin || layout.pin;
