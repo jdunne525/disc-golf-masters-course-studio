@@ -24,6 +24,10 @@ public sealed class MainForm : Form
     ComboBox _units = null!;
     Button _refresh = null!;
     Button _openEditor = null!;
+    Button _glideLineDemo = null!;
+
+    /// <summary>The public GlideLine Studio demo, where a course document is made before it is imported here.</summary>
+    internal const string GlideLineDemoUrl = "https://demo.glidelinestudio.com";
     Button _folders = null!;
 
     TabControl _tabs = null!;
@@ -384,6 +388,9 @@ public sealed class MainForm : Form
         return page is not null && page.ScrollKey(key);
     }
 
+    /// <summary>The header's GlideLine demo button caption, for the self test to read.</summary>
+    internal string GlideLineDemoButtonText() => _glideLineDemo.Text;
+
     /// <summary>The bold name line of one row of the tab now open, for the self test to read.</summary>
     internal string RowNameLabel(int index)
     {
@@ -430,6 +437,9 @@ public sealed class MainForm : Form
         _openEditor = new Button { Text = "Open Course Studio (web)", Size = new Size(180, 26) };
         _openEditor.Click += (_, _) => _runner.OpenWebEditor();
         tools.Controls.Add(_openEditor);
+        _glideLineDemo = new Button { Text = "GlideLine Studio demo", Size = new Size(180, 26) };
+        _glideLineDemo.Click += (_, _) => OpenLink(GlideLineDemoUrl, "the GlideLine Studio demo");
+        tools.Controls.Add(_glideLineDemo);
         _folders = new Button { Text = "Folders\u2026", Size = new Size(110, 26) };
         _folders.Click += (_, _) => ChooseFolders();
         tools.Controls.Add(_folders);
@@ -1039,6 +1049,7 @@ public sealed class MainForm : Form
         Tip(_units, "Units this window shows. The course files always hold metres.");
         Tip(_refresh, "Re-read the game, the plugin folder, the library and the catalog.");
         Tip(_openEditor, "Open the offline Course Studio editor for this plugin folder.");
+        Tip(_glideLineDemo, "Open the public GlideLine Studio demo in the browser, where a course document is made before it is imported here.");
         Tip(_documentPath, "A GlideLine course file: JSON, whatever the extension Studio gave it. Drop it anywhere in this window instead.");
         Tip(_courseName, "The name the game shows. Blank keeps the document's own name.");
         Tip(_courseId, "The course id: the file in Courses, the map folder and the scene name.");

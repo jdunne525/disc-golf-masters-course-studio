@@ -976,6 +976,8 @@ public static class SelfTest
         _ = form.Handle;
         try
         {
+            Check(form.GlideLineDemoButtonText() == "GlideLine Studio demo", "the header offers a GlideLine Studio demo button");
+            Check(MainForm.GlideLineDemoUrl == "https://demo.glidelinestudio.com", "the demo button opens the public GlideLine Studio demo");
             Check(form.SelectTab("Installed courses"), "the courses tab opens");
             var courseText = form.CourseRowText();
             Check(courseText.Any(text => text.Contains("Page Course")), "the course row names the course", string.Join(" | ", courseText));
