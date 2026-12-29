@@ -222,8 +222,18 @@ public sealed class HolePlan
             row.SourceHole = source;
             var hole = document.Holes.FirstOrDefault(candidate => candidate.Number == source);
             if (hole == null) continue;
-            if (string.IsNullOrEmpty(row.TeeLevel)) row.TeeLevel = !string.IsNullOrEmpty(Tee) ? Tee : FirstLevel(hole, TeeLevels);
-            if (string.IsNullOrEmpty(row.PinWord)) row.PinWord = !string.IsNullOrEmpty(Pin) ? Pin : FirstLevel(hole, PinPositions);
+            // A row on the layout's own tee and pin is an override, and only a hole the document
+            // pairs with both carries them: the plan names neither on the rest, so the converter
+            // skips those rows and leaves the hole on its base tee. A row the person set already
+            // keeps its choice; validation refuses it when the document lacks it.
+            var pairs = !string.IsNullOrEmpty(Tee) && !string.IsNullOrEmpty(Pin)
+                && hole.TeeLevels.Contains(Tee.ToLowerInvariant()) && hole.Pins.Contains(Pin.ToLowerInvariant());
+            if (string.IsNullOrEmpty(row.TeeLevel) && pairs) row.TeeLevel = Tee;
+            else if (string.IsNullOrEmpty(row.TeeLevel) && string.IsNullOrEmpty(Tee))
+                row.TeeLevel = FirstLevel(hole, TeeLevels);
+            if (string.IsNullOrEmpty(row.PinWord) && pairs) row.PinWord = Pin;
+            else if (string.IsNullOrEmpty(row.PinWord) && string.IsNullOrEmpty(Pin))
+                row.PinWord = FirstLevel(hole, PinPositions);
             if (row.DistanceFeet <= 0) row.DistanceFeet = hole.DistanceFeet;
             if (string.IsNullOrEmpty(row.Foliage)) row.Foliage = hole.Foliage;
             if (row.Par == null) row.Par = hole.DocumentPar ?? ParForDistance(row.DistanceFeet, row.TeeLevel, row.Foliage);
@@ -253,13 +263,21 @@ public sealed class HolePlan
                 problems.Add($"Game hole {position} names Studio hole {source}, which the document does not carry.");
                 continue;
             }
+            // A row on the layout's own tee is an override, not a demand: holes the document pairs
+            // with that tee play it, and the rest keep the base hole's tee, exactly as the converter
+            // reads the plan. Only a row that picks a different tee than the layout's is refused when
+            // the document has no such tee on that hole.
             var level = string.IsNullOrEmpty(row.TeeLevel) ? Tee : row.TeeLevel;
-            if (!string.IsNullOrEmpty(level) && !hole.TeeLevels.Contains(level.ToLowerInvariant()) && hole.TeeLevels.Count > 0)
+            if (!string.IsNullOrEmpty(level) && !string.Equals(level, Tee, StringComparison.OrdinalIgnoreCase)
+                && !hole.TeeLevels.Contains(level.ToLowerInvariant()) && hole.TeeLevels.Count > 0)
                 problems.Add($"Game hole {position} (Studio hole {source}) has no '{level}' tee in the document.");
             if (!string.IsNullOrEmpty(level) && HolePlan.PadForLevel(level).Length == 0 && string.IsNullOrEmpty(row.PadChoice))
                 problems.Add($"Game hole {position} plays the document's '{level}' tee, which the game has no pad for; pick the pad it plays.");
+            // The same override rule for baskets: a row on the layout's own pin keeps the base
+            // basket on holes the document does not pair with that pin.
             var word = string.IsNullOrEmpty(row.PinWord) ? Pin : row.PinWord;
-            if (!string.IsNullOrEmpty(word) && !hole.Pins.Contains(word.ToLowerInvariant()) && hole.Pins.Count > 0)
+            if (!string.IsNullOrEmpty(word) && !string.Equals(word, Pin, StringComparison.OrdinalIgnoreCase)
+                && !hole.Pins.Contains(word.ToLowerInvariant()) && hole.Pins.Count > 0)
                 problems.Add($"Game hole {position} (Studio hole {source}) has no '{word}' basket in the document.");
             if (row.Par is not null && row.Par < 1 || row.Par is not null && row.Par > 8)
                 problems.Add($"Game hole {position} par {row.Par} is outside 1-8.");
@@ -271,6 +289,7 @@ public sealed class HolePlan
     public string WriteJson()
     {
         var entries = Layouts.Count > 0 ? Layouts : new List<HolePlan> { this };
+        var defaultId = string.IsNullOrEmpty(LayoutId) ? entries[0].LayoutId : LayoutId;
         var layouts = new JsonArray();
         foreach (var entry in entries)
         {
@@ -292,21 +311,27 @@ public sealed class HolePlan
                 if (row.Par != null) hole["par"] = row.Par.Value;
                 holes[position.ToString()] = hole;
             }
-            layouts.Add(new JsonObject
+            var layout = new JsonObject
             {
                 ["id"] = entry.LayoutId,
                 ["name"] = string.IsNullOrEmpty(entry.LayoutName) ? entry.LayoutId : entry.LayoutName,
                 ["tee"] = entry.Tee,
                 ["pin"] = entry.Pin,
-                ["holeCount"] = entry.HoleCount,
                 ["holes"] = holes,
-            });
+            };
+            // Only the default layout carries a hole count: it is the course's hole list, and the
+            // converter reads it as the course. A variant with a hole count is read as a remapped
+            // course and must play every hole, so variants stay pairing-filtered - holes the document
+            // does not pair with their tee and pin keep the base hole, exactly as the layouts the
+            // document's own setup lands on.
+            if (entry.LayoutId == defaultId) layout["holeCount"] = entry.HoleCount;
+            layouts.Add(layout);
         }
         var document = new JsonObject
         {
             ["schemaVersion"] = 2,
             ["courseId"] = CourseId,
-            ["defaultLayout"] = string.IsNullOrEmpty(LayoutId) ? entries[0].LayoutId : LayoutId,
+            ["defaultLayout"] = defaultId,
             ["layouts"] = layouts,
         };
         if (InstalledCourse)

@@ -172,6 +172,22 @@ public static class SelfTest
         """);
         var unnumbered = StudioDocument.Read(path);
         Check(unnumbered.Holes.Select(hole => hole.Number).SequenceEqual(new[] { 1, 2, 3 }), "holes with no number are numbered in order");
+
+        // A layout is an override: holes the document does not pair with its tee keep the base tee,
+        // so a blue layout over a white-only hole validates; only a row that picks another tee the
+        // hole lacks is refused.
+        var partialPath = Path.Combine(root, "partial.dgcourse.json");
+        File.WriteAllText(partialPath, """
+        {"version":1,"id":"partial","name":"Partial","layouts":[{"id":"l","name":"L","tee":"blue","pin":"a"}],
+         "holes":[{"id":"h1","number":1},{"id":"h2","number":2}],
+         "items":[{"type":"tee","holeId":"h1","level":"blue","x":0,"y":0},{"type":"basket","holeId":"h1","position":"a","x":40,"y":0},
+                  {"type":"tee","holeId":"h2","level":"white","x":0,"y":10},{"type":"basket","holeId":"h2","position":"a","x":40,"y":10}]}
+        """);
+        var partial = StudioDocument.Read(partialPath);
+        var overridePlan = HolePlan.FromDocument(partial, "l", 2);
+        Check(overridePlan.ValidateAgainst(partial).Count == 0, "a layout over a hole without its tee keeps the base tee instead of failing");
+        overridePlan.HoleAt(2).TeeLevel = "red";
+        Check(overridePlan.ValidateAgainst(partial).Any(line => line.Contains("'red' tee")), "a row picking a tee the hole lacks is refused by name");
     }
 
     static void NamedVariants()
@@ -925,6 +941,20 @@ public static class SelfTest
             Check(courseText.Any(text => text.Contains("Page Course")), "the course row names the course", string.Join(" | ", courseText));
             Check(!courseText.Any(text => text.Contains("par ")), "the course rows say nothing about par - it depends on the layout",
                 string.Join(" | ", courseText));
+            Check(courseText.Any(text => text.Contains("Export as map file")), "the course row keeps its map-export action",
+                string.Join(" | ", courseText));
+            Check(courseText.Any(text => text.Contains("Remove installed course")), "the course row names the installed-course removal action",
+                string.Join(" | ", courseText));
+            var courseGeometry = form.CourseRowGeometry();
+            Check(courseGeometry.Count >= 1, "the course row is listed", $"{courseGeometry.Count} row(s)");
+            Check(courseGeometry.All(row => row.ButtonsTop > row.LowestTextBottom),
+                "the course buttons sit below every wrapped text line", string.Join(" | ", courseGeometry.Select(row => row.Text)));
+            var courseButtons = form.CourseRowButtonGeometry();
+            Check(courseButtons.Any(button => button.Text == "Export as map file"), "the export button is laid out");
+            Check(courseButtons.Any(button => button.Text == "Remove installed course"), "the removal button is laid out");
+            Check(courseButtons.All(button => button.Left >= 0 && button.Top >= 0 && button.Right <= button.RowWidth && button.Bottom <= button.RowHeight),
+                "every course button is inside its row, including a wrapped second line",
+                string.Join(" | ", courseButtons.Select(button => $"{button.Text}: {button.Left},{button.Top}..{button.Right},{button.Bottom} in {button.RowWidth}x{button.RowHeight}")));
 
             Check(form.SelectTab("Maps installed in the library"), "the maps tab opens");
             var geometry = form.MapRowGeometry();
