@@ -656,6 +656,68 @@ public sealed class ImportRunner
         Say($"Removed {entry.Name} ({entry.Id}). Nothing else in the library was touched.");
     }
 
+    /// <summary>
+    /// Remove a map bundle no course plays - the orphan rows on the Maps page. Only the bundle file
+    /// (and its generated overview, when no course shares that id) is taken out; the bundle is backed
+    /// up first, and the check is re-run against the library as it is now, so a bundle that has since
+    /// become a course's map is kept. Inside <c>Maps/</c> only, never a linked file or folder.
+    /// </summary>
+    public void RemoveMap(MapEntry map)
+    {
+        RequireGameClosed();
+        if (map.HasCourse)
+            throw new InvalidOperationException($"'{map.Name}' is played by {map.CourseName}. Remove that course instead, so its JSON goes with its map.");
+        var bundle = string.IsNullOrEmpty(map.BundleFile) ? "" : Path.GetFullPath(map.BundleFile);
+        if (string.IsNullOrEmpty(bundle) || !InsideContentRoot(bundle) ||
+            !bundle.StartsWith(Path.GetFullPath(State.MapsFolder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"'{map.BundlePath}' is not a bundle inside the library's Maps folder.");
+        if (!File.Exists(bundle))
+        {
+            Say($"'{map.Name}' is already gone: {map.BundlePath} is not on disk.");
+            return;
+        }
+        var folder = Path.GetDirectoryName(bundle) ?? "";
+        while (!string.IsNullOrEmpty(folder) && !string.Equals(folder, Path.GetFullPath(State.MapsFolder), StringComparison.OrdinalIgnoreCase))
+        {
+            if (IsLinked(folder)) throw new InvalidOperationException($"'{folder}' is a linked folder; its bundle was kept.");
+            folder = Path.GetDirectoryName(folder) ?? "";
+        }
+        if (IsLinked(bundle)) throw new InvalidOperationException($"'{bundle}' is a linked file; it was kept.");
+        if (State.ListCourses().Any(course => course.ReferencesFile(bundle)))
+        {
+            Say($"kept {map.BundlePath}: a course now names it");
+            return;
+        }
+
+        var files = new List<string> { bundle };
+        var preview = string.IsNullOrEmpty(State.PluginFolder) || string.IsNullOrEmpty(map.Id)
+            ? ""
+            : Path.Combine(State.PluginFolder, "CourseEditor", "assets", "maps", "imported-" + map.Id + ".png");
+        if (!string.IsNullOrEmpty(preview) && File.Exists(preview) &&
+            !State.ListCourses().Any(course => string.Equals(course.Id, map.Id, StringComparison.OrdinalIgnoreCase)))
+        {
+            files.Add(preview);
+            var bounds = preview + ".bounds.json";
+            if (File.Exists(bounds)) files.Add(bounds);
+        }
+        Backup(files, map.Id + "-pre-remove-map");
+        foreach (var path in files)
+        {
+            File.Delete(path);
+            Say("removed " + Path.GetFileName(path));
+        }
+        // Take an emptied bundle folder out with it, but never a folder that still holds anything.
+        var current = Path.GetDirectoryName(bundle) ?? "";
+        while (!string.IsNullOrEmpty(current) &&
+               !string.Equals(Path.GetFullPath(current), Path.GetFullPath(State.MapsFolder), StringComparison.OrdinalIgnoreCase) &&
+               current.StartsWith(Path.GetFullPath(State.MapsFolder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            try { Directory.Delete(current); } catch (IOException) { break; }
+            current = Path.GetDirectoryName(current) ?? "";
+        }
+        Say($"Removed the bundle {map.BundlePath}. No course file was touched.");
+    }
+
     bool InsideContentRoot(string path) =>
         path.StartsWith(Path.GetFullPath(State.ContentRoot), StringComparison.OrdinalIgnoreCase);
 

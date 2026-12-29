@@ -1246,6 +1246,17 @@ public sealed class MainForm : Form
             _runner.OpenFolder(map.Exists ? Path.GetDirectoryName(map.BundleFile) ?? _state.MapsFolder : _state.MapsFolder));
         layout.Buttons.Controls.Add(open);
         Tip(open, "Open the folder this bundle sits in.");
+        if (map.HasCourse)
+        {
+            // A course whose bundle is missing shows here, and its removal starts here too - the
+            // Courses page is not the only place a person looks for it.
+            var courseEntry = _courses.FirstOrDefault(candidate => string.Equals(candidate.Id, map.CourseId, StringComparison.OrdinalIgnoreCase));
+            if (courseEntry != null) layout.Buttons.Controls.Add(RowButton("Remove course", (_, _) => RemoveCourse(courseEntry)));
+        }
+        else
+        {
+            layout.Buttons.Controls.Add(RowButton("Remove bundle", (_, _) => RemoveMap(map)));
+        }
         return row;
     }
 
@@ -2401,6 +2412,16 @@ public sealed class MainForm : Form
         Run("removing", () =>
         {
             _runner.RemoveCourse(entry);
+            ReloadLibrary();
+        });
+    }
+
+    void RemoveMap(MapEntry map)
+    {
+        if (!Confirm($"Remove the bundle '{map.BundlePath}'?\nNo course plays it. It is backed up first, and every course file is kept.", "Remove this bundle?")) return;
+        Run("removing bundle", () =>
+        {
+            _runner.RemoveMap(map);
             ReloadLibrary();
         });
     }

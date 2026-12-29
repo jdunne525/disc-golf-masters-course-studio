@@ -23,14 +23,16 @@ async function listInstalledMaps(options) {
     try {
       const course = JSON.parse(await fs.promises.readFile(path.join(courseFiles, entry.name), "utf8"));
       const scene = course && course.mapScene;
-      if (!scene || typeof scene !== "object" || Array.isArray(scene)) continue;
+      // A course with no mapScene plays a built-in course, so it has no bundle to scan - but it is
+      // still an installed course, and it must be listed (and removable) like every other one.
+      const hasMapScene = !!(scene && typeof scene === "object" && !Array.isArray(scene));
       const courseId = safeCourseId(course && course.id) || safeCourseId(entry.name.replace(/\.json$/i, "")) || "installed-map";
-      const scenePath = typeof scene.scenePath === "string" ? scene.scenePath : "";
-      const scenePathValid = isValidScenePath(scenePath);
-      const bundlePath = normalizePluginPath(scene.bundlePath, pluginRoot);
+      const scenePath = hasMapScene && typeof scene.scenePath === "string" ? scene.scenePath : "";
+      const scenePathValid = hasMapScene ? isValidScenePath(scenePath) : true;
+      const bundlePath = hasMapScene ? normalizePluginPath(scene.bundlePath, pluginRoot) : "";
       const holes = Array.isArray(course.holes) ? course.holes : [];
       if (bundlePath) referencedSceneBundles.add(bundlePath.toLowerCase());
-      const dependencies = Array.isArray(scene.dependencyBundlePaths)
+      const dependencies = hasMapScene && Array.isArray(scene.dependencyBundlePaths)
         ? scene.dependencyBundlePaths.map(function (dependency) {
           const normalized = normalizePluginPath(dependency, pluginRoot);
           if (normalized) referencedDependencies.add(normalized.toLowerCase());
@@ -66,10 +68,36 @@ async function listInstalledMaps(options) {
         previewUrl: previewUrl,
         _previewPath: previewUrl ? (customPreviewPath && fs.existsSync(customPreviewPath) ? customPreviewPath : generatedPreviewPath) : "",
         _worldBounds: course.mapWorldBounds,
-        configured: !!(scenePathValid && bundlePath)
+        configured: hasMapScene ? !!(scenePathValid && bundlePath) : holes.length > 0,
+        layoutOnly: !hasMapScene,
+        malformed: false
       });
     } catch (error) {
-      // Ignore malformed course JSON and keep scanning the other installed packages.
+      // A course file that cannot be read is still installed content: list it so it can be removed
+      // (its JSON only - no bundle is deleted, since its references are unknown), instead of hiding it.
+      const fallbackId = safeCourseId(entry.name.replace(/\.json$/i, "")) || "installed-map";
+      maps.push({
+        id: fallbackId,
+        name: humanize(fallbackId),
+        description: "",
+        courseFileName: entry.name,
+        bundlePath: "",
+        bundleExists: false,
+        scenePath: "",
+        scenePathValid: false,
+        dependencies: [],
+        holeCount: 0,
+        autoLayout: "",
+        explicitPositionHoleCount: 0,
+        worldBoundsStatus: "missing",
+        baseCourse: "CanonPark",
+        previewUrl: "",
+        _previewPath: "",
+        _worldBounds: undefined,
+        configured: false,
+        layoutOnly: false,
+        malformed: true
+      });
     }
   }
 
@@ -141,7 +169,9 @@ async function listInstalledMaps(options) {
       worldBoundsStatus: "missing",
       baseCourse: "CanonPark",
       previewUrl: "",
-      configured: false
+      configured: false,
+      layoutOnly: false,
+      malformed: false
     });
   }
 
@@ -177,13 +207,19 @@ async function deleteInstalledMap(options, selection) {
   const map = matches[0];
   const coursePath = courseFileName ? path.resolve(courseFiles, courseFileName) : "";
   let course = null;
+  let courseUnreadable = false;
   if (coursePath) {
     await assertSafeFileTarget(courseFiles, coursePath);
     try { course = JSON.parse(await fs.promises.readFile(coursePath, "utf8")); }
-    catch (error) { throw mapError(409, "Could not safely read the selected course file; nothing was deleted."); }
+    // An unreadable course file can still be removed - its JSON only. No bundle or image is
+    // deleted, because which files it named is unknown; the file itself is the only safe target.
+    catch (error) { courseUnreadable = true; }
   }
 
   const otherCourses = await readOtherCourseFiles(courseFiles, courseFileName);
+  // Another unreadable course might share this one's bundles or images, so those are not deleted;
+  // the course file itself is still removed, which is what takes the course out of the library.
+  const courseFileOnly = courseUnreadable || otherCourses.some(function (item) { return item.unreadable; });
   const otherBundleRefs = new Set();
   const otherImageRefs = new Set();
   const otherIds = new Set();
@@ -205,8 +241,8 @@ async function deleteInstalledMap(options, selection) {
   }
 
   const bundlePaths = new Set();
-  if (map.bundlePath) bundlePaths.add(map.bundlePath);
-  (map.dependencies || []).forEach(function (dependency) {
+  if (!courseFileOnly && map.bundlePath) bundlePaths.add(map.bundlePath);
+  if (!courseFileOnly) (map.dependencies || []).forEach(function (dependency) {
     const normalized = normalizePluginPath(dependency.path, pluginRoot);
     if (normalized) bundlePaths.add(normalized);
   });
@@ -225,14 +261,14 @@ async function deleteInstalledMap(options, selection) {
     filesToDelete.set(absolute.toLowerCase(), { path: absolute, root: mapsRoot, kind: "bundle" });
   }
 
-  for (const imageName of collectCourseImageNames(course)) {
+  for (const imageName of courseFileOnly ? [] : collectCourseImageNames(course)) {
     if (otherImageRefs.has(imageName.toLowerCase())) continue;
     const absolute = path.resolve(courseFiles, imageName);
     filesToDelete.set(absolute.toLowerCase(), { path: absolute, root: courseFiles, kind: "image" });
   }
 
   const mapId = safeCourseId(map.id);
-  if (mapId && !otherIds.has(mapId)) {
+  if (!courseFileOnly && mapId && !otherIds.has(mapId)) {
     const generatedPreview = path.resolve(editorRoot, "assets", "maps", "imported-" + mapId + ".png");
     filesToDelete.set(generatedPreview.toLowerCase(), { path: generatedPreview, root: editorRoot, kind: "image" });
     const generatedBounds = generatedPreview + ".bounds.json";
@@ -277,7 +313,9 @@ async function readOtherCourseFiles(courseFiles, excludedFileName) {
       const contents = await fs.promises.readFile(path.join(courseFiles, entry.name), "utf8");
       results.push({ fileName: entry.name, course: JSON.parse(contents) });
     } catch (error) {
-      throw mapError(409, "Could not safely check whether another course shares these map files. Fix the malformed course JSON and retry.");
+      // Recorded as unreadable, not thrown: removing an unreadable course itself needs no shared
+      // check, and the caller refuses bundle deletion while any other course is unreadable.
+      results.push({ fileName: entry.name, course: null, unreadable: true });
     }
   }
   return results;

@@ -73,6 +73,17 @@ public static class Program
                     runner.RemoveCourse(FindCourse(runner.State, id));
                     return 0;
                 });
+            case "--remove-map":
+                // A bundle no course plays, by its library-relative path (e.g. Maps/loose/scene.bundle).
+                return RunCommand(appDirectory, runner =>
+                {
+                    var relative = Require(args, 1, "a bundle path under Maps/");
+                    var map = runner.State.ListMaps().FirstOrDefault(candidate =>
+                        !candidate.HasCourse && string.Equals(candidate.BundlePath, relative.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                        ?? throw new InvalidOperationException($"No unclaimed bundle at '{relative}' in {runner.State.MapsFolder}. A bundle a course plays is removed with that course.");
+                    runner.RemoveMap(map);
+                    return 0;
+                });
             case "--set-layouts":
                 // The layout table onto an installed course, the same path the Layouts page uses: staged,
                 // read back through the loader's schema, then installed, with the previous JSON kept.
@@ -212,6 +223,8 @@ public static class Program
         "  CourseStudioManager.exe --install-zip <map-file.zip> [--overwrite]",
         "  CourseStudioManager.exe --validate <course-id>",
         "  CourseStudioManager.exe --remove-course <course-id>",
+        "  CourseStudioManager.exe --remove-map <Maps/.../scene.bundle>",
+        "      removes a bundle no course plays; a bundle a course plays is removed with that course",
         "  CourseStudioManager.exe --set-layouts <course-id> <layouts.json>",
         "      writes the layout table onto an installed course; the previous course JSON is kept",
         "  CourseStudioManager.exe --trim-holes <course-id> <count>",

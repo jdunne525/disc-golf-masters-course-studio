@@ -82,7 +82,9 @@ test("map catalog lists configured, orphaned, and repairable map packages", asyn
     fs.writeFileSync(path.join(courseFiles, "malformed.json"), "{ invalid json");
 
     const maps = await listInstalledMaps({ pluginRoot: pluginRoot, courseFiles: courseFiles, mapsRoot: mapsRoot, editorRoot: editorRoot });
-    assert.deepEqual(maps.map(function (map) { return map.name; }), ["Default Bounds Course", "Loose", "Repair This Course", "Valid Course"]);
+    assert.deepEqual(maps.map(function (map) { return map.name; }), ["Default Bounds Course", "Loose", "Malformed", "Repair This Course", "Valid Course"]);
+    const malformed = maps.find(function (map) { return map.courseFileName === "malformed.json"; });
+    assert.ok(malformed && malformed.malformed && !malformed.layoutOnly, "an unreadable course file is listed so it can be removed");
 
     const broken = maps.find(function (map) { return map.id === "broken-course"; });
     assert.ok(broken, "a course with invalid map paths remains visible for repair");
@@ -186,6 +188,36 @@ test("map deletion removes only unshared course files and bundles", async functi
     if (!cleanupTarget.startsWith(tempBase)) throw new Error("Refusing to remove a path outside the system temp directory.");
     fs.rmSync(cleanupTarget, { recursive: true, force: true });
   }
+});
+
+test("layout-only and unreadable courses are listed and removable", async function () {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "dgm-course-remove-"));
+  try {
+    const pluginRoot = path.join(tempRoot, "CustomCourseLoader");
+    const courseFiles = path.join(pluginRoot, "Courses");
+    const mapsRoot = path.join(pluginRoot, "Maps");
+    const editorRoot = path.join(pluginRoot, "CourseEditor");
+    fs.mkdirSync(courseFiles, { recursive: true });
+    fs.mkdirSync(mapsRoot, { recursive: true });
+    fs.mkdirSync(editorRoot, { recursive: true });
+    fs.writeFileSync(path.join(courseFiles, "layout-only.json"), JSON.stringify({
+      id: "layout-only", name: "Layout Only", courseCardImage: "layout-card.png",
+      holes: [{ par: 3, lengthMeters: 60 }]
+    }));
+    fs.writeFileSync(path.join(courseFiles, "layout-card.png"), "image fixture");
+    fs.writeFileSync(path.join(courseFiles, "broken.json"), "{ not json");
+    fs.writeFileSync(path.join(courseFiles, "kept.json"), JSON.stringify({ id: "kept", name: "Kept", holes: [{ par: 3, lengthMeters: 60 }] }));
+    const listed = await listInstalledMaps({ pluginRoot, courseFiles, mapsRoot, editorRoot });
+    const layoutOnly = listed.find(function (map) { return map.courseFileName === "layout-only.json"; });
+    assert.ok(layoutOnly && layoutOnly.layoutOnly && !layoutOnly.malformed, "a course with no mapScene is listed as layout-only");
+    assert.equal(layoutOnly.bundlePath, "");
+    const brokenRemoved = await deleteInstalledMap({ pluginRoot, courseFiles, mapsRoot, editorRoot }, { courseFileName: "broken.json", bundlePath: "" });
+    assert.deepEqual(brokenRemoved.deletedFiles, ["Courses/broken.json"], "an unreadable course file is removed by its JSON only");
+    const removed = await deleteInstalledMap({ pluginRoot, courseFiles, mapsRoot, editorRoot }, { courseFileName: "layout-only.json", bundlePath: "" });
+    assert.ok(removed.deletedFiles.includes("Courses/layout-only.json") && removed.deletedFiles.includes("Courses/layout-card.png"),
+      "removing a layout-only course takes its JSON and unshared card");
+    assert.equal(fs.existsSync(path.join(courseFiles, "kept.json")), true, "other courses survive both removals");
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
 });
 
 test("map deletion refuses a managed root reported as a symlink", async function () {

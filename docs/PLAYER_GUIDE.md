@@ -1,11 +1,11 @@
 # Player guide
 
-Course Studio adds a **custom course loader** and a browser-based **course editor** to the Windows version of Disc Golf Masters. It is an experimental beta for offline play. The editor and loader are installed together; imported maps are separate.
+Course Studio adds a **custom course loader** and a browser-based **course editor** to the Windows version of Disc Golf Masters for offline play. The editor and loader are installed together; imported maps are separate.
 
 ## 1. Install or update Course Studio
 
 1. Close Disc Golf Masters.
-2. Open [GitHub Releases](https://github.com/josesantosdigital/disc-golf-masters-course-studio/releases) and download the newest `DiscGolfMasters-CourseStudio-Setup-…-BETA.exe` asset. Run it. The installer is unsigned.
+2. Open [GitHub Releases](https://github.com/josesantosdigital/disc-golf-masters-course-studio/releases) and download the newest `DiscGolfMasters-CourseStudio-Setup-….exe` asset. Run it. The installer is unsigned.
 3. Setup looks for the Steam installation. If asked, select the **game's folder**: the folder containing `Disc Golf Masters.exe`, not the `steamapps` folder. To find it in Steam, right-click Disc Golf Masters in your library, choose **Manage → Browse local files**, and copy the folder location.
 4. When setup finishes, start the game and open the **offline course selector** once. This lets the loader prepare built-in course information and previews. The first launch after a fresh BepInEx installation may take longer.
 5. Use the **Course Studio** shortcut on your desktop. It opens the **Course Studio Manager** window, which lists your courses and does the importing; the browser editor opens from a button inside it. **Courses** lists the courses; **Maps** lists every map bundle in the library, including one that is installed but has no course naming it yet; **Layouts** edits the tee-and-pin variants of a course already installed; **Import** is where a GlideLine document or a BONELAB pallet becomes a course. **Courses** and **Maps** scroll: the mouse wheel over the list moves it, and the arrow keys, PageUp/PageDown, Home and End scroll the list of whichever tab you are on - Home back to the first entry, End to the last - so a library with more entries than fit on the page is still reachable. The header names the library the game reads - the folder the `course-library.txt` file beside the plugin names, or the plugin folder when there is no such file - and how many courses and map bundles it holds. **Folders…** names the course library, plugin folder, Unity project, Unity editor and GlideLine checkout when nothing beside the program records them; **Enter** saves the panel. A path you type that is not a folder is never used - the header says which folder the window works on instead.
@@ -34,7 +34,11 @@ plays, its tee pads and map bundle, and whether it plays. It does not print a pa
 plays depends on the layout the game is on, and that is the Layouts page's table. Each row has **Validate**,
 **Open folder**, **Export as map file** and **Remove**; **Install map file…** at the top installs a course
 ZIP someone built. A BONELAB row has no export button, because its bundle is someone else's packed pallet
-content. A course whose map bundle is missing says which file is missing.
+content. A course whose map bundle is missing says which file is missing. **Remove** takes the course fully
+out of the library - its JSON and its own cards, and its map folder when no other course uses it - with a
+backup kept first, and it needs no extra step: the game reads courses from the `Courses` folder, so once
+the JSON is gone the course is gone. The **Maps** tab has the same **Remove course** on a missing-bundle
+row, and **Remove bundle** on a bundle no course plays.
 
 **Layouts** edits the tee-and-pin variants of a course that is already installed. Pick the course, and the
 page shows the course's own base holes first; every layout the course defines is listed beside it. The hole
@@ -135,7 +139,7 @@ reads and writes your selected local game installation; it does not publish cour
 7. The tee and hole card can be turned on per hole in their inspector panels; they default to off. Hiding basket art retains the scoring trigger. For imported maps, **Map settings** includes bounds and optional rendering/lighting controls.
 8. Select **Export to game** and look for the success message. Restart the game, open the offline course selector and select your custom card. A browser-local draft is not a substitute for exporting to the game; export or back up your course before changing browsers or clearing browser data.
 
-**READY TO EDIT** in Installed maps means the scene path, scene bundle and listed dependencies exist; it does not establish in-game compatibility or correct hole placement. **AUTHORING CHECK** calls out settings that need review. Use **Delete map** only when you intend to remove its course and unshared map assets; back them up first. Shared assets referenced by other courses are kept.
+**READY TO EDIT** in Installed maps means the scene path, scene bundle and listed dependencies exist; it does not establish in-game compatibility or correct hole placement. **AUTHORING CHECK** calls out settings that need review. Use **Delete map** only when you intend to remove its course and unshared map assets; back them up first. Shared assets referenced by other courses are kept. A course that plays a built-in course (no map bundle) is listed here too, with **Remove course**, and a course file that cannot be read is listed with **Remove course** as well - removing it deletes only that file, because which bundles it named is unknown. A course whose bundle was deleted by hand still shows here as missing, and **Delete map** removes its course file (and any unshared images) even when the bundle is already gone.
 
 ### If export asks for a folder
 
@@ -158,7 +162,7 @@ Authors can create a versioned course ZIP with [New-CourseModPackage.ps1](../Too
 ## Disable or re-enable mods
 
 1. Close Disc Golf Masters.
-2. Download `CourseStudio-ModToggle-3.0.1.zip` from the [0.5.117 Beta release](https://github.com/josesantosdigital/disc-golf-masters-course-studio/releases/tag/v0.5.117-beta) and extract it.
+2. Download `CourseStudio-ModToggle-3.0.1.zip` from [GitHub Releases](https://github.com/josesantosdigital/disc-golf-masters-course-studio/releases) and extract it.
 3. Double-click `Toggle-CleanMods.cmd`. If prompted, choose the folder containing `Disc Golf Masters.exe`. The window shows the current status: choose **Yes** to disable all BepInEx mods, **No** to restore and re-enable them, or **Cancel** to leave it unchanged. Start the game again after the success message.
 
 The tool moves BepInEx and its recognised Doorstop loader files out of the game folder into a same-drive backup beside it. This includes all BepInEx plugins, the course loader, Aim Elevation, maps, courses and settings. Save your editor work first: disabling stops Course Studio's local editor server. On re-enable, the tool moves the files back, restores the startup hook, and reverses recorded changes from the previous 1.0.0 toggle if present. Mods independently disabled by other means remain disabled. An earlier backup named `Disc Golf Masters Mod Backup Safe` in the Steam library's `steamapps` folder is also recognised.

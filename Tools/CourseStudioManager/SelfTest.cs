@@ -27,6 +27,7 @@ public static class SelfTest
             StudioDocumentReader(root);
             CsvPlanRules(root);
             LibraryList(root);
+            RemoveMapRules(root);
             LibraryPointerRules(root);
             MapListingRules(root);
             MapFileRules(root);
@@ -362,6 +363,45 @@ public static class SelfTest
                 "once no course points into the map folder, the removal takes it");
             Check(ImportLedger.Find(state, "needs-map") == null,
                 "the ledger no longer claims a removed course is installed");
+        }
+    }
+
+    /// <summary>
+    /// Removing a bundle no course plays: the bundle and its emptied folder go, the other bundle and
+    /// the course that plays it stay, and a bundle a course names is refused outright.
+    /// </summary>
+    static void RemoveMapRules(string root)
+    {
+        var library = Path.Combine(root, "remove-map-library");
+        var orphanFolder = Path.Combine(library, "Maps", "loose");
+        var claimedFolder = Path.Combine(library, "Maps", "claimed-map");
+        Directory.CreateDirectory(orphanFolder);
+        Directory.CreateDirectory(claimedFolder);
+        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        File.WriteAllText(Path.Combine(orphanFolder, "scene.bundle"), "orphan stand-in");
+        File.WriteAllText(Path.Combine(claimedFolder, "scene.bundle"), "claimed stand-in");
+        File.WriteAllText(Path.Combine(library, "Courses", "claimed.json"), """
+        {"schemaVersion":2,"id":"claimed","name":"Claimed","baseCourse":"CanonPark",
+         "mapScene":{"scenePath":"Assets/Scenes/Claimed.unity","bundlePath":"Maps/claimed-map/scene.bundle"},
+         "holes":[{"par":3,"lengthMeters":60}]}
+        """);
+        var state = LibraryState.Detect(root);
+        state.ContentRoot = library;
+        var runner = new ImportRunner { State = state, Log = _ => { } };
+        if (!state.GameRunning)
+        {
+            var orphan = state.ListMaps().First(map => !map.HasCourse);
+            Check(orphan.BundlePath == "Maps/loose/scene.bundle", "the unclaimed bundle is listed without a course");
+            runner.RemoveMap(orphan);
+            Check(!File.Exists(Path.Combine(orphanFolder, "scene.bundle")) && !Directory.Exists(orphanFolder),
+                "removing an orphan bundle takes the bundle and its emptied folder");
+            Check(File.Exists(Path.Combine(claimedFolder, "scene.bundle")) && File.Exists(Path.Combine(library, "Courses", "claimed.json")),
+                "the claimed bundle and its course survive an orphan removal");
+            Check(Directory.Exists(Path.Combine(library, "backups")), "what the orphan removal took out was backed up first");
+            var refused = false;
+            try { runner.RemoveMap(state.ListMaps().First(map => map.HasCourse)); } catch (InvalidOperationException) { refused = true; }
+            Check(refused && File.Exists(Path.Combine(claimedFolder, "scene.bundle")),
+                "a bundle a course plays is refused, and stays on disk");
         }
     }
 

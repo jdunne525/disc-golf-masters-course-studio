@@ -46,6 +46,8 @@ function renderLibrary() {
   });
 }
 function installedMapAuthoringWarnings(map) {
+  if (map.malformed) return [];
+  if (map.layoutOnly) return map.holeCount === 0 ? ["No holes are defined yet; add holes before playing."] : [];
   const warnings = [];
   if (map.worldBoundsStatus === "missing" || map.worldBoundsStatus === "default") warnings.push("Map overview uses the default ±100 m bounds; calibrate it to show the full scene.");
   else if (map.worldBoundsStatus === "invalid") warnings.push("Map world bounds are invalid; correct them before editing.");
@@ -88,10 +90,14 @@ function renderInstalledMapExplorer(grid, query) {
     const status = health === "missing" ? (missingBundle && missingDependencies ? "FILES MISSING" : missingDependencies ? "DEPENDENCIES MISSING" : "BUNDLE MISSING")
       : health === "ready" ? "READY TO EDIT" : "SETUP REQUIRED";
     const statusClass = health;
-    const metadata = map.courseFileName
+    const metadata = map.malformed ? "Course file could not be read"
+      : map.layoutOnly ? (map.holeCount || 0) + " holes · plays on a built-in course"
+      : map.courseFileName
       ? (map.holeCount || 0) + " holes · " + (map.dependencies || []).length + " dependencies" + (missingDependencies ? " · " + missingDependencies + " missing" : "")
       : "Unity scene bundle · " + escapeHtml(map.bundlePath);
-    const issue = health === "missing"
+    const issue = map.malformed ? "The course file could not be read, so it cannot be played or edited."
+      : map.layoutOnly ? "Plays on the built-in base course; it has no map bundle."
+      : health === "missing"
       ? [missingBundle ? (map.bundlePath ? "Scene bundle file not found." : "Scene bundle path is missing or invalid.") : "",
         missingDependencies ? missingDependencies + " dependency bundle" + (missingDependencies === 1 ? " is" : "s are") + " missing." : ""].filter(Boolean).join(" ")
       : health === "setup" ? (map.scenePath && map.scenePathValid === false ? "Scene path must be a safe relative .unity asset path." : map.scenePath ? "Set a valid scene bundle path to finish setup." : "Add the scene’s .unity path inside the bundle.")
@@ -100,8 +106,11 @@ function renderInstalledMapExplorer(grid, query) {
     const authoringNote = authoringWarnings.length
       ? '<div class="installed-map-authoring-warnings"><b>AUTHORING CHECK</b>' + authoringWarnings.map(function (warning) { return '<span>' + escapeHtml(warning) + '</span>'; }).join("") + '</div>'
       : '';
-    const deleteAction = '<button class="inspector-button danger" data-map-action="delete" data-map-index="' + index + '" aria-label="Delete ' + escapeAttr(map.name) + '">Delete map</button>';
-    const actions = map.courseFileName
+    const deleteLabel = map.layoutOnly || map.malformed ? "Remove course" : "Delete map";
+    const deleteAction = '<button class="inspector-button danger" data-map-action="delete" data-map-index="' + index + '" aria-label="' + escapeAttr(deleteLabel) + ' ' + escapeAttr(map.name) + '">' + deleteLabel + '</button>';
+    const actions = map.malformed
+      ? '<div class="installed-map-actions">' + deleteAction + '</div>'
+      : map.courseFileName
       ? '<div class="installed-map-actions"><button class="inspector-button primary" data-map-action="edit" data-map-index="' + index + '">Edit course</button><button class="inspector-button" data-map-action="new" data-map-index="' + index + '">New layout</button>' + deleteAction + '</div>'
       : '<div class="installed-map-actions"><button class="inspector-button primary" data-map-action="setup" data-map-index="' + index + '">Set up course</button>' + deleteAction + '</div>';
     return '<article class="installed-map-card"><div class="course-card-art">' + art + '<span class="course-card-stamp"><i></i> ' + escapeHtml(status) + '</span></div>' +
@@ -121,7 +130,11 @@ function renderInstalledMapExplorer(grid, query) {
   });
 }
 async function deleteInstalledMapFromExplorer(map, button) {
-  const message = 'Delete "' + map.name + '" from Installed maps?\n\nThis removes its course file and map bundles that no other course uses. Shared bundles and images referenced by another course will be kept. This can’t be undone.';
+  const message = map.malformed
+    ? 'Remove "' + map.name + '"?\n\nThe course file could not be read. This removes only that file; map bundles and images are kept, because which files it named is unknown. This can’t be undone.'
+    : map.layoutOnly
+    ? 'Remove "' + map.name + '" from Installed maps?\n\nThis removes its course file and images that no other course uses. It has no map bundle. Shared images referenced by another course will be kept. This can’t be undone.'
+    : 'Delete "' + map.name + '" from Installed maps?\n\nThis removes its course file and map bundles that no other course uses. Shared bundles and images referenced by another course will be kept. This can’t be undone.';
   if (!window.confirm(message)) return;
 
   button.disabled = true;
@@ -135,17 +148,19 @@ async function deleteInstalledMapFromExplorer(map, button) {
     let result = {};
     try { result = await response.json(); } catch (error) { }
     if (!response.ok) throw new Error(result.error || "The map could not be deleted.");
-    toast('Deleted "' + (result.name || map.name) + '" from Installed maps.');
+    toast((map.layoutOnly || map.malformed ? "Removed" : "Deleted") + ' "' + (result.name || map.name) + '" from Installed maps.');
     await loadInstalledMaps();
   } catch (error) {
     if (button.isConnected) {
       button.disabled = false;
-      button.textContent = "Delete map";
+      button.textContent = map.layoutOnly || map.malformed ? "Remove course" : "Delete map";
     }
     toast(error.message || "The map could not be deleted.");
   }
 }
 function installedMapHealth(map) {
+  if (map.malformed) return "setup";
+  if (map.layoutOnly) return map.holeCount > 0 ? "ready" : "setup";
   if (!map.legacyApi && (!map.bundlePath || !map.bundleExists)) return "missing";
   if ((map.dependencies || []).some(function (dependency) { return !dependency.exists; })) return "missing";
   if (!map.configured || map.scenePathValid === false) return "setup";
