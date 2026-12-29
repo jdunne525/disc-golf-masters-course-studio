@@ -18,6 +18,11 @@ public sealed class ConversionDraft
     public string CourseName = "";
     public string BaseCourse = "MinokaSprings";
 
+    /// <summary>How far below the game's water-anchor plane hole 2's water sits (ft). The Import
+    /// page sets it; the default 5 ft lands the sheet at -4 ft, and the same value reaches the
+    /// data stage, the course JSON and the hole check.</summary>
+    public double WaterDrop = 5;
+
     /// <summary>Every layout the document holds, rather than only the one being edited.</summary>
     public bool ConvertAllLayouts = false;
 
@@ -793,10 +798,15 @@ public sealed class ImportRunner
         };
         if (!string.IsNullOrEmpty(State.UnityProject)) args.AddRange(new[] { "-UnityProject", State.UnityProject });
         args.AddRange(new[] { "-UnityExe", State.UnityExe });
+        args.AddRange(new[] { "-WaterDrop", draft.WaterDrop.ToString(System.Globalization.CultureInfo.InvariantCulture) });
         RunScript("ImportStudioCourse.ps1", args, "import");
 
+        // Only course JSONs: shader-variants.json is a manifest for the map folder, and reading
+        // it as a course (it carries no schemaVersion) stops every import after the first one
+        // left a copy in Courses.
         var jsons = Directory.GetFiles(output, "*.json").Where(name => !Path.GetFileName(name).EndsWith("-manifest.json")
-            && Path.GetFileName(name) != "provenance.json" && Path.GetFileName(name) != "hole-plan.json").ToList();
+            && Path.GetFileName(name) != "provenance.json" && Path.GetFileName(name) != "hole-plan.json"
+            && Path.GetFileName(name) != "shader-variants.json").ToList();
         if (jsons.Count == 0) throw new InvalidOperationException("The import wrote no course JSON into " + output);
 
         var bundle = Path.Combine(State.UnityProject ?? "", "build", "scene");

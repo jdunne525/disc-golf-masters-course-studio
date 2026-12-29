@@ -52,6 +52,10 @@ param(
     [string]$UnityExe = '',
     # Where the loader course JSONs and provenance.json are written.
     [string]$OutputDir = '',
+    # How far below the game's water-anchor plane hole 2's water sits (ft). The Manager's
+    # Import page sets it; the default 5 ft lands the sheet at -4 ft. The same value reaches
+    # the data stage, the course JSON and the hole check, so all three agree on one datum.
+    [double]$WaterDrop = 5,
     # Studio tree export and the Unity build are optional; pass to force-skip them.
     [switch]$SkipTreeExport,
     [switch]$SkipUnityBuild
@@ -212,6 +216,7 @@ $assetsDir = Join-Path $UnityProject 'Assets'
 # nine pads and nine corridors rather than the document's eighteen.
 $assetArgs = @((Join-Path $PSScriptRoot 'ImportGlideLineAssets.cjs'), $StudioRoot, $assetsDir, $docFull, '--store', $StoreRoot, $CourseId)
 if ($layoutFileFull) { $assetArgs += @('--layout-file', $layoutFileFull) }
+$assetArgs += @('--water-drop', $WaterDrop)
 & node @assetArgs
 if ($LASTEXITCODE -ne 0) { throw "Asset import failed with exit code $LASTEXITCODE." }
 $planNote = if ($layoutFileFull) { ", hole plan $([IO.Path]::GetFileName($layoutFileFull))" } else { '' }
@@ -260,7 +265,7 @@ if ($SkipUnityBuild) {
 # ---- 5. Course JSONs ----
 $stage = 5
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-$courseArgs = @((Join-Path $PSScriptRoot 'UnitySceneBuild\gen-course-json.cjs'), $docFull, '--base-course', $BaseCourse, '--out', $OutputDir, '--scene-id', $CourseId)
+$courseArgs = @((Join-Path $PSScriptRoot 'UnitySceneBuild\gen-course-json.cjs'), $docFull, '--base-course', $BaseCourse, '--out', $OutputDir, '--scene-id', $CourseId, '--water-drop', $WaterDrop)
 if ($Id) { $courseArgs += @('--id', $Id) }
 if ($layoutFileFull) { $courseArgs += @('--layout-file', $layoutFileFull) }
 if ($CourseName) { $courseArgs += @('--name', $CourseName) }
@@ -288,7 +293,7 @@ foreach ($entry in @($provenance.files)) {
     # A merged multi-layout course carries a `layouts` array over its base (active-layout) holes;
     # the validator checks the base and every variant. A --split-layouts record is checked for the
     # one layout it was generated from (Dellwood's Blue layout places one pad, White eighteen).
-    $verifyArgs = @((Join-Path $PSScriptRoot 'VerifyGlideLineHoles.cjs'), $docFull, $courseFile, (Join-Path $dataDir 'trees.json'))
+    $verifyArgs = @((Join-Path $PSScriptRoot 'VerifyGlideLineHoles.cjs'), $docFull, $courseFile, (Join-Path $dataDir 'trees.json'), '--water-drop', $WaterDrop)
     if (-not $entry.baseLayoutId) { $verifyArgs += @('--layout', $entry.layoutId) }
     # The plan is part of what is checked: the played hole set and its order, and each game hole's tee,
     # basket and par against the Studio hole the plan names.

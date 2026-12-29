@@ -103,8 +103,12 @@ let hMin = Infinity, hMax = -Infinity;
 // about a cell from the drawn edge. Other water areas keep their relative levels after the
 // shift; a sheet still well above the target plane is checked in game and lowered locally
 // only if it does not paint.
-// The datum target: hole 2's water sits 5 ft below the anchor plane (sheet -4 ft).
-const HIGH_REACH_TARGET_FT = WATER_ANCHOR_FT - 5;
+// The datum target: hole 2's water sits WATER_DROP_FT below the anchor plane (sheet -4 ft
+// at the default 5 ft drop). The Manager's Import page sets it, ImportStudioCourse.ps1 passes
+// it through, and the same value must reach gen-course-json.cjs and VerifyGlideLineHoles.cjs.
+const waterDropArg = process.argv.indexOf('--water-drop');
+const WATER_DROP_FT = waterDropArg >= 0 && Number.isFinite(Number(process.argv[waterDropArg + 1])) ? Number(process.argv[waterDropArg + 1]) : 5;
+const HIGH_REACH_TARGET_FT = WATER_ANCHOR_FT - WATER_DROP_FT;
 function datumOffsetFt() {
   if (!waterBeds.length || !doc.holes || doc.holes.length < 2) return 0;
   const tee = (doc.items || []).find((i) => i.type === 'tee' && i.holeId === doc.holes[1].id && i.position === 'A')
@@ -117,7 +121,7 @@ function datumOffsetFt() {
   }
   if (!best) return 0;
   const sheet = best.bed.flows ? best.bed.level(best.p.x, best.p.y) : best.bed.uniform;
-  return Math.round((sheet - (WATER_ANCHOR_FT - 5)) * 100) / 100;
+  return Math.round((sheet - HIGH_REACH_TARGET_FT) * 100) / 100;
 }
 const datumOffset = datumOffsetFt();
 console.log(`datum offset: ${datumOffset} ft (hole 2's water at ${HIGH_REACH_TARGET_FT} ft)`);

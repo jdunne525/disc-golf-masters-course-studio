@@ -51,7 +51,11 @@ they do in Studio. The bake paints the bed as mud and silt and
 leaves it out of the hillshade, so a trough does not read as a dry ditch.
 
 **The datum.** The whole map is shifted down by one offset so hole 2's water sits at
-`WATER_ANCHOR_FT - 5` ft (-4 ft, -1.22 m), relative heights unchanged. Sheets more than 15 ft
+`WATER_ANCHOR_FT - WATER_DROP_FT` ft (-4 ft, -1.22 m at the default 5 ft drop),
+relative heights unchanged. The drop is set on the Course Studio Manager's Import page
+("Water drop (ft)"), passed through `ImportStudioCourse.ps1 -WaterDrop` to the data stage,
+the course JSON and the hole check, so all three agree on one datum; raise it to lower
+the water, lower it to raise it. Sheets more than 15 ft
 above that target (hole 9's reach) get the same local treatment: sheet, bed and the ground
 around the reach come down to the target, fading out over `SHORE_FT`. The area's banks and
 `uniformLevelFt` are datum-shifted and written as sheet-minus-lift, so the builder's `h + liftFt`

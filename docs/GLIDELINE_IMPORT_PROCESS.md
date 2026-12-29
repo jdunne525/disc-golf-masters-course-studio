@@ -338,7 +338,8 @@ above it: Knoch Knolls' river sits near y 0 and reads as reflective water, while
 written at the survey's height read as nothing over the same mesh its Lit material painted (5.8 m at
 hole 2), and the same channel brought down to about y 0 painted again. Read in game on 2026-12-26.
 `gen-unity-data.cjs` shifts the whole map down by the datum offset (hole 2's water at
-`WATER_ANCHOR_FT - 5` ft) and floors the bed inside each outline at `sheet - LIFT_FT - bedDepthFt`
+`WATER_ANCHOR_FT - WATER_DROP_FT` ft; 5 ft by default, set on the Manager's Import page
+and passed through `-WaterDrop`) and floors the bed inside each outline at `sheet - LIFT_FT - bedDepthFt`
 in shifted space, dropping high reaches locally to the same target; the ground outside the
 outline keeps its shifted surveyed shape. The area's banks and `uniformLevelFt` are datum-shifted
 and written as sheet-minus-lift, so the builder's `h + liftFt` lands the sheet on its level.

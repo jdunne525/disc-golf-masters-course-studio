@@ -23,6 +23,8 @@ const argv = process.argv.slice(2);
 const storeIdx = argv.indexOf('--store');
 const layoutIdx = argv.indexOf('--layout-file');
 const layoutFile = layoutIdx >= 0 ? argv[layoutIdx + 1] : null;
+const waterDropIdx = argv.indexOf('--water-drop');
+const waterDrop = waterDropIdx >= 0 ? argv[waterDropIdx + 1] : null;
 const positional = argv.filter((a, i) => !a.startsWith('--')
     && !(storeIdx >= 0 && i === storeIdx + 1)
     && !(layoutIdx >= 0 && i === layoutIdx + 1));
@@ -125,6 +127,9 @@ if (courseId) genArgs.push('--course-id', courseId);
 // The hole plan decides which holes the world carries: a trimmed course builds the pads, tee signs,
 // fairway corridors and clearTrees lines of the holes it plays, not the document's whole set.
 if (layoutFile) genArgs.push('--layout-file', layoutFile);
+// The water datum drop the Manager's Import page sets, so the data stage lands the water
+// at the plane the person chose rather than the default 5 ft below the anchor.
+if (waterDrop) genArgs.push('--water-drop', waterDrop);
 const gen = spawnSync(process.execPath, genArgs, { stdio: 'inherit' });
 if (gen.status !== 0) process.exit(gen.status || 1);
 console.log(`import: ${copied} Studio files copied, ${missing} missing; data regenerated into ${path.join(assets, 'Data')}`);

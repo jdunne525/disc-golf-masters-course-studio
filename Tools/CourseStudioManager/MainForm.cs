@@ -48,7 +48,7 @@ public sealed class MainForm : Form
     {
         public Panel Panel = null!;
         public List<Label> Lines = new();
-        public FlowLayoutPanel Buttons = null!;
+        public Panel Buttons = null!;
     }
 
     readonly Dictionary<Panel, ListRow> _listRows = new();
@@ -84,6 +84,7 @@ public sealed class MainForm : Form
     TextBox _courseId = null!;
     TextBox _courseName = null!;
     ComboBox _baseCourse = null!;
+    TextBox _waterDrop = null!;
     Label _baseHint = null!;
     RadioButton _playBuild = null!;
     RadioButton _playOnBase = null!;
@@ -688,17 +689,19 @@ public sealed class MainForm : Form
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 3,
+            ColumnCount = 4,
             Margin = new Padding(16, 2, 12, 2),
         };
         FlowWidth(fields, 26);
         fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 270));
+        fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 230));
         fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 230));
         fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         _courseName = new TextBox { Width = 260, AccessibleName = "Course name" };
         _courseId = new TextBox { Width = 220, AccessibleName = "Course id" };
         _baseCourse = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, AccessibleName = "Base course" };
         _baseCourse.SelectedIndexChanged += (_, _) => _baseCourse.Tag = "chosen";
+        _waterDrop = new TextBox { Width = 160, Text = "5", AccessibleName = "Water drop (feet)" };
         void AddField(string caption, Control box, int column)
         {
             fields.Controls.Add(new Label
@@ -715,6 +718,7 @@ public sealed class MainForm : Form
         AddField("Course name", _courseName, 0);
         AddField("Course id", _courseId, 1);
         AddField("Base course", _baseCourse, 2);
+        AddField("Water drop (ft)", _waterDrop, 3);
         steps.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         steps.Controls.Add(fields);
         _baseHint = new Label { AutoSize = true };
@@ -1039,6 +1043,7 @@ public sealed class MainForm : Form
         Tip(_courseName, "The name the game shows. Blank keeps the document's own name.");
         Tip(_courseId, "The course id: the file in Courses, the map folder and the scene name.");
         Tip(_baseCourse, "The game course whose runtime layout these holes are placed over. Its hole lengths come from the catalog the game wrote.");
+        Tip(_waterDrop, "How far below the game's water-anchor plane hole 2's water sits. 5 ft puts the sheet at -4 ft; raise it to lower the water, lower it to raise it. The same value reaches the data stage, the course JSON and the hole check.");
         Tip(_playBuild, "Build the scene: Studio assets, tree export, Unity build, then the bundle in the library. Minutes.");
         Tip(_playOnBase, "No Unity build: holes, tee pads, pins, card and par from the document over a game course.");
         Tip(_installButton, "Do whatever the How it plays choice above says. Enter also runs it.");
@@ -1275,7 +1280,7 @@ public sealed class MainForm : Form
         layout.Buttons.Controls.Add(RowButton("Open folder", (_, _) => _runner.OpenFolder(string.IsNullOrEmpty(entry.MapFolder) ? _state.CoursesFolder : entry.MapFolder)));
         var export = RowButton("Export as map file", (_, _) => ExportZip(entry));
         layout.Buttons.Controls.Add(export);
-        layout.Buttons.Controls.Add(RowButton("Remove", (_, _) => RemoveCourse(entry)));
+        layout.Buttons.Controls.Add(RowButton("Remove installed course", (_, _) => RemoveCourse(entry)));
         if (ledgerBadge == "BONELAB") export.Enabled = false;
         return row;
     }
@@ -1547,12 +1552,50 @@ public sealed class MainForm : Form
             var buttonsTop = int.MaxValue;
             foreach (Control control in row.Controls)
             {
-                if (control is FlowLayoutPanel) { buttonsTop = control.Location.Y; continue; }
+                if (control is Panel) { buttonsTop = control.Location.Y; continue; }
                 lowest = Math.Max(lowest, control.Location.Y + control.Height);
             }
             rows.Add(($"text ends {lowest}, buttons from {buttonsTop}", lowest, buttonsTop));
         }
         return rows;
+    }
+
+    /// <summary>The Installed courses rows as the same visible text/button bands as the Maps rows.</summary>
+    internal IReadOnlyList<(string Text, int LowestTextBottom, int ButtonsTop)> CourseRowGeometry()
+    {
+        var rows = new List<(string, int, int)>();
+        foreach (Control row in _courseRows.Controls)
+        {
+            var lowest = 0;
+            var buttonsTop = int.MaxValue;
+            foreach (Control control in row.Controls)
+            {
+                if (control is Panel) { buttonsTop = control.Location.Y; continue; }
+                lowest = Math.Max(lowest, control.Location.Y + control.Height);
+            }
+            rows.Add(($"text ends {lowest}, buttons from {buttonsTop}", lowest, buttonsTop));
+        }
+        return rows;
+    }
+
+    /// <summary>Every course-row button's actual bounds, including buttons wrapped onto a second line.</summary>
+    internal IReadOnlyList<(string Text, int Left, int Top, int Right, int Bottom, int RowWidth, int RowHeight)> CourseRowButtonGeometry()
+    {
+        var buttons = new List<(string, int, int, int, int, int, int)>();
+        foreach (Control row in _courseRows.Controls)
+        {
+            foreach (Control band in row.Controls)
+            {
+                if (band is not Panel) continue;
+                foreach (Control button in band.Controls)
+                {
+                    buttons.Add((button.Text, band.Location.X + button.Location.X, band.Location.Y + button.Location.Y,
+                        band.Location.X + button.Location.X + button.Width, band.Location.Y + button.Location.Y + button.Height,
+                        row.Width, row.Height));
+                }
+            }
+        }
+        return buttons;
     }
 
     /// <summary>
@@ -1572,7 +1615,22 @@ public sealed class MainForm : Form
             y += WrappedTextHeight(line.Text, wrap, line.Font) + 3;
         }
         layout.Buttons.Location = new Point(8, y + 4);
-        layout.Buttons.Size = new Size(wrap, Math.Max(30, layout.Buttons.PreferredSize.Height));
+        layout.Buttons.Size = new Size(wrap, 30);
+        var buttonX = 0;
+        var buttonY = 0;
+        const int buttonLineHeight = 30;
+        const int buttonGap = 8;
+        foreach (Control button in layout.Buttons.Controls)
+        {
+            if (buttonX > 0 && buttonX + button.Width > wrap)
+            {
+                buttonX = 0;
+                buttonY += buttonLineHeight;
+            }
+            button.Location = new Point(buttonX, buttonY);
+            buttonX += button.Width + buttonGap;
+        }
+        layout.Buttons.Height = Math.Max(30, buttonY + buttonLineHeight);
         row.Height = layout.Buttons.Location.Y + layout.Buttons.Height + 8;
     }
 
@@ -1592,7 +1650,11 @@ public sealed class MainForm : Form
         var layout = new ListRow
         {
             Panel = row,
-            Buttons = new FlowLayoutPanel { Location = new Point(8, 110), Size = new Size(940, 30), WrapContents = false },
+            Buttons = new Panel
+            {
+                Location = new Point(8, 110),
+                Size = new Size(940, 30),
+            },
         };
         row.Controls.Add(layout.Buttons);
         _listRows[row] = layout;
@@ -2630,6 +2692,7 @@ public sealed class MainForm : Form
         _draft.CourseId = _courseId.Text;
         _draft.CourseName = _courseName.Text;
         _draft.BaseCourse = ( _baseCourse.SelectedItem as BaseCourse)?.Id ?? "";
+        _draft.WaterDrop = double.TryParse(_waterDrop.Text, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var drop) && drop >= 0 && drop <= 20 ? drop : 5;
         // Every layout the window holds is converted, into one course file, which is how a document
         // with 9 layouts x 2 pins becomes one 18-hole course whose holes play different layouts.
         _draft.ConvertAllLayouts = _draft.LayoutPlans.Count > 1;

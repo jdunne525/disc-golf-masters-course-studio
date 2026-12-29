@@ -148,6 +148,12 @@ const bedEdges = waterBeds.map((b) => [...b.points, b.points[0]]);
 // on the shifted terrain. Inside an outline the heightmap floors the bed at
 // sheet - LIFT_FT - bedDepthFt, one lift lower than the bed withWaterBeds writes, so
 // heightAt applies that same inside-only floor in shifted space.
+// The datum target: hole 2's water sits WATER_DROP_FT below the anchor plane; the
+// Manager's Import page sets it and ImportStudioCourse.ps1 passes it through, so the
+// course JSON heights land on the same datum the data stage built.
+const waterDropArg = process.argv.indexOf('--water-drop');
+const WATER_DROP_FT = waterDropArg >= 0 && Number.isFinite(Number(process.argv[waterDropArg + 1])) ? Number(process.argv[waterDropArg + 1]) : 5;
+const HIGH_REACH_TARGET_FT = WATER_ANCHOR_FT - WATER_DROP_FT;
 function datumOffsetFt() {
     if (!waterBeds.length || !doc.holes || doc.holes.length < 2) return 0;
     const tee = (doc.items || []).find((i) => i.type === 'tee' && i.holeId === doc.holes[1].id && i.position === 'A')
@@ -160,10 +166,9 @@ function datumOffsetFt() {
     }
     if (!best) return 0;
     const sheet = best.bed.flows ? best.bed.level(best.p.x, best.p.y) : best.bed.uniform;
-    return Math.round((sheet - (WATER_ANCHOR_FT - 5)) * 100) / 100;
+    return Math.round((sheet - HIGH_REACH_TARGET_FT) * 100) / 100;
 }
 const datumOffset = datumOffsetFt();
-const HIGH_REACH_TARGET_FT = WATER_ANCHOR_FT - 5;
 function heightAt(xf, yf) {
     const gx = Math.min(Math.max((xf - minX) / grid, 0), (maxX - minX) / grid);
     const gy = Math.min(Math.max((yf - minY) / grid, 0), (maxY - minY) / grid);
@@ -397,17 +402,16 @@ function playedHoles(layout, mapped) {
 }
 
 function holeFields(pairing, mapped) {
-    // A normal multi-layout document also carries its pad and pin. The old version-1 layout file
-    // keeps its historical Default behaviour; version 2 and installed-course plans carry them too.
-    const carryVariants = !layoutFilePath || layoutFileSchema >= 2;
+    // Every plan carries the selected pad and pin. Version 1 keeps its historical hole-order and
+    // fallback rules, but it must not move geometry while leaving the base White/A choices behind.
     return Object.assign(
         { par: pairing.par, lengthMeters: pairing.lengthMeters },
         baseHoleFields(),
         {
             mapTeePosition: pairing.mapTeePosition,
             mapBasketPosition: pairing.mapBasketPosition,
-            teeVariant: carryVariants ? (pairing.teeVariant || 'Default') : 'Default',
-            pinVariant: carryVariants ? (pairing.pinVariant || 'Default') : 'Default',
+            teeVariant: pairing.teeVariant || 'Default',
+            pinVariant: pairing.pinVariant || 'Default',
         },
     );
 }

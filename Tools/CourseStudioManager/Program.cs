@@ -267,6 +267,7 @@ public static class Program
             CourseId = Option(args, "--id") ?? "",
             CourseName = Option(args, "--name") ?? "",
             BaseCourse = Option(args, "--base-course") ?? "MinokaSprings",
+            WaterDrop = double.TryParse(Option(args, "--water-drop"), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var drop) ? drop : 5,
             ConvertAllLayouts = args.Contains("--all-layouts"),
             OneLayoutPerGameHole = args.Contains("--per-hole-layouts"),
             MergeIntoOneCourse = !args.Contains("--split-layouts"),

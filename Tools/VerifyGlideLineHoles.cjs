@@ -72,7 +72,12 @@ heights = waterBedResult.heights;
 const waterBeds = waterBedResult.beds;
 const bedEdges = waterBeds.map((b) => [...b.points, b.points[0]]);
 // The whole map is shifted down by the datum offset (the sheet level at the water point
-// nearest hole 2's tee, minus WATER_ANCHOR_FT), matching gen-unity-data.
+// nearest hole 2's tee, minus WATER_ANCHOR_FT), matching gen-unity-data. The datum
+// target is WATER_DROP_FT below the anchor plane, set on the Manager's Import page and
+// passed through ImportStudioCourse.ps1, so the check reads the same datum the build used.
+const waterDropArg = process.argv.indexOf('--water-drop');
+const WATER_DROP_FT = waterDropArg >= 0 && Number.isFinite(Number(process.argv[waterDropArg + 1])) ? Number(process.argv[waterDropArg + 1]) : 5;
+const HIGH_REACH_TARGET_FT = WATER_ANCHOR_FT - WATER_DROP_FT;
 function datumOffsetFt() {
   if (!waterBeds.length || !doc.holes || doc.holes.length < 2) return 0;
   const tee = (doc.items || []).find((i) => i.type === 'tee' && i.holeId === doc.holes[1].id && i.position === 'A')
@@ -85,10 +90,9 @@ function datumOffsetFt() {
   }
   if (!best) return 0;
   const sheet = best.bed.flows ? best.bed.level(best.p.x, best.p.y) : best.bed.uniform;
-  return Math.round((sheet - (WATER_ANCHOR_FT - 5)) * 100) / 100;
+  return Math.round((sheet - HIGH_REACH_TARGET_FT) * 100) / 100;
 }
 const datumOffset = datumOffsetFt();
-const HIGH_REACH_TARGET_FT = WATER_ANCHOR_FT - 5;
 
 // Studio's terrainGrid.heightAt: bilinear over the plan grid, clamped at the edges.
 function heightAt(xf, yf) {
