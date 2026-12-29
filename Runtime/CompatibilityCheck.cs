@@ -50,6 +50,14 @@ internal static class CompatibilityCheck
         (typeof(Terrain), "Flush", "letting an imported terrain finish a change", true),
         (typeof(TerrainData), "detailPrototypes", "restoring a terrain's ground detail", true),
         (typeof(TerrainData), "RefreshPrototypes", "restoring a terrain's ground detail", true),
+        // The terrain-detail grass rebuild flips DetailPrototype's backing fields in place
+        // instead of assigning detailPrototypes, so these set_m_* accessors are what it asks for.
+        (typeof(DetailPrototype), "m_Prototype", "rebuilding a texture terrain detail as a mesh prototype", true),
+        (typeof(DetailPrototype), "m_UsePrototypeMesh", "rebuilding a texture terrain detail as a mesh prototype", true),
+        (typeof(DetailPrototype), "m_RenderMode", "rebuilding a texture terrain detail as a mesh prototype", true),
+        (typeof(DetailPrototype), "m_UseInstancing", "rebuilding a texture terrain detail as a mesh prototype", true),
+        (typeof(DetailPrototype), "m_HealthyColor", "rebuilding a texture terrain detail as a mesh prototype", true),
+        (typeof(DetailPrototype), "m_DryColor", "rebuilding a texture terrain detail as a mesh prototype", true),
         (typeof(Camera), "useOcclusionCulling", "bypassing an imported map's occlusion data", true),
         (typeof(Light), "shadows", "restoring an imported light's shadows", true),
         (typeof(Light), "bakingOutput", "restoring an imported light's bake mode", true),

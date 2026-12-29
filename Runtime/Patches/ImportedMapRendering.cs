@@ -1578,13 +1578,149 @@ internal static partial class CourseScenePatcher
         return false;
     }
 
+    // Rebuild texture-based terrain details (grass) as instanced cutout meshes, in place.
+    //
+    // TerrainData.detailPrototypes has no setter in this build's interop, so the old approach
+    // (building a replacement array and assigning it) cannot run. But this build does answer the
+    // DetailPrototype backing fields - m_Prototype, m_UsePrototypeMesh, m_RenderMode,
+    // m_UseInstancing, m_HealthyColor, m_DryColor and the size/noise fields - through their
+    // generated set_m_* accessors, resolved by name through UnityMember. Mutating the prototype
+    // the bundle shipped therefore needs no array assignment at all: flip the fields that turn a
+    // texture detail into a mesh prototype, and keep every other field exactly as authored.
+    // Each prototype's original values are snapshotted first and written back at cleanup, so the
+    // bundle's detail state is restored when the imported round ends. There is no
+    // TerrainData.RefreshPrototypes in this build either, so the write-back is the restore.
     private static void RepairTerrainTextureDetails(Scene scene, TerrainData data, Il2CppReferenceArray<DetailPrototype> originals)
     {
-        // TerrainData.detailPrototypes has no setter in this build's interop, and DetailPrototype's
-        // prototype, size, colour and noise fields are not generated at all. An imported map's
-        // texture details are therefore left exactly as its bundle shipped them: rebuilding grass
-        // as an instanced cutout mesh was a rendering nicety, not part of playing the course.
-        Plugin.LogSource.LogInfo("Terrain detail prototypes are not writable on this build; imported terrain keeps the prototypes it came with.");
+        if (TerrainDetailSnapshots.ContainsKey(data.GetInstanceID()))
+            return;
+        var shader = Shader.Find("Universal Render Pipeline/Lit");
+        var useLitCutout = shader != null && shader.isSupported;
+        if (!useLitCutout)
+        {
+            shader = Shader.Find("Universal Render Pipeline/Unlit");
+            if (shader != null && shader.isSupported)
+                Plugin.LogSource.LogWarning("URP Lit is unavailable for terrain detail cutouts; falling back to URP Unlit, which may not preserve some source foliage alpha masks.");
+        }
+        if (shader == null || !shader.isSupported)
+        {
+            Plugin.LogSource.LogWarning("Cannot repair texture-based terrain details because neither URP Lit nor URP Unlit is available.");
+            return;
+        }
+
+        Mesh grassMesh = null;
+        var converted = 0;
+        var snapshots = new List<TerrainDetailPrototypeSnapshot>();
+        for (var i = 0; i < originals.Length; i++)
+        {
+            var source = originals[i];
+            if (source == null)
+                continue;
+            try
+            {
+                if (source.usePrototypeMesh)
+                {
+                    Plugin.LogSource.LogInfo($"Terrain detail {i} already uses a mesh prefab and is included in prefab material repair.");
+                    continue;
+                }
+                // No public prototypeTexture getter is generated; m_PrototypeTexture is the
+                // generated backing field (see the m_* probe in the method comment).
+                var texture = UnityMember.Get<Texture2D>(source, "m_PrototypeTexture");
+                if (texture == null)
+                {
+                    Plugin.LogSource.LogWarning($"Terrain detail {i} has no texture or mesh to repair.");
+                    continue;
+                }
+                if (grassMesh == null)
+                    grassMesh = CreateTerrainGrassMesh();
+                if (grassMesh == null)
+                {
+                    Plugin.LogSource.LogWarning($"Terrain detail {i} could not be rebuilt: the cutout mesh was not created.");
+                    continue;
+                }
+                var material = CreateTerrainDetailMaterial(shader, texture, i);
+                if (material == null)
+                {
+                    Plugin.LogSource.LogWarning($"Terrain detail {i} could not be rebuilt: the cutout material was not created.");
+                    continue;
+                }
+                var prefab = new GameObject($"DGM_TerrainDetailPrefab_{i}");
+                SceneManager.MoveGameObjectToScene(prefab, scene);
+                TemporaryObjects.Add(prefab);
+                prefab.AddComponent<MeshFilter>().sharedMesh = grassMesh;
+                prefab.AddComponent<MeshRenderer>().sharedMaterial = material;
+                prefab.SetActive(false);
+
+                var snapshot = new TerrainDetailPrototypeSnapshot(source);
+                if (!snapshot.Captured)
+                {
+                    Plugin.LogSource.LogWarning($"Terrain detail {i} could not be snapshotted before rebuilding, so it was left as shipped.");
+                    continue;
+                }
+                snapshots.Add(snapshot);
+                var ok = UnityMember.Set(source, "m_Prototype", prefab) &&
+                         UnityMember.Set(source, "m_UsePrototypeMesh", 1) &&
+                         UnityMember.Set(source, "m_RenderMode", (int)DetailRenderMode.VertexLit) &&
+                         UnityMember.Set(source, "m_UseInstancing", 1) &&
+                         UnityMember.Set(source, "m_HealthyColor", Color.white) &&
+                         UnityMember.Set(source, "m_DryColor", Color.white);
+                if (!ok)
+                {
+                    // A failed write may have left the prototype half-flipped; put it back
+                    // before moving on so the detail stays as shipped.
+                    snapshot.Restore();
+                    Plugin.LogSource.LogWarning($"Terrain detail {i} could not be flipped to a mesh prototype; restored to its shipped state.");
+                    continue;
+                }
+                converted++;
+                Plugin.LogSource.LogInfo($"Rebuilt terrain texture detail {i} with '{texture.name}' as an instanced cutout mesh using {shader.name}.");
+            }
+            catch (Exception ex)
+            {
+                Plugin.LogSource.LogWarning($"Could not rebuild terrain texture detail {i}: {ex.Message}");
+            }
+        }
+
+        if (converted == 0)
+        {
+            // Nothing was flipped successfully; put back any prototype a failed flip may
+            // have half-moved. Prefabs/materials made for failed prototypes stay in the
+            // temporary registries and are destroyed at cleanup.
+            foreach (var snapshot in snapshots)
+                snapshot.Restore();
+            return;
+        }
+        TerrainDetailSnapshots[data.GetInstanceID()] = snapshots;
+        Plugin.LogSource.LogInfo($"Rebuilt {converted} of {originals.Length} terrain detail prototype(s); existing mesh details were retained.");
+    }
+
+    private static Material CreateTerrainDetailMaterial(Shader shader, Texture2D texture, int index)
+    {
+        var material = new Material(shader) { name = $"DGM_TerrainDetail_{index}", renderQueue = 2450 };
+        TemporaryMaterials.Add(material);
+        try { material.enableInstancing = true; }
+        catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not enable detail material instancing: {ex.Message}"); }
+        var baseMap = Shader.PropertyToID("_BaseMap");
+        var mainTex = Shader.PropertyToID("_MainTex");
+        if (material.HasProperty(baseMap)) material.SetTexture(baseMap, texture);
+        if (material.HasProperty(mainTex)) material.SetTexture(mainTex, texture);
+        var baseColor = Shader.PropertyToID("_BaseColor");
+        if (material.HasProperty(baseColor)) material.SetColor(baseColor, Color.white);
+        var metallic = Shader.PropertyToID("_Metallic");
+        if (material.HasProperty(metallic)) material.SetFloat(metallic, 0f);
+        var smoothness = Shader.PropertyToID("_Smoothness");
+        if (material.HasProperty(smoothness)) material.SetFloat(smoothness, 0f);
+        var surface = Shader.PropertyToID("_Surface");
+        if (material.HasProperty(surface)) material.SetFloat(surface, 0f);
+        var cutoff = Shader.PropertyToID("_Cutoff");
+        if (material.HasProperty(cutoff)) material.SetFloat(cutoff, 0.35f);
+        var alphaClip = Shader.PropertyToID("_AlphaClip");
+        if (material.HasProperty(alphaClip)) material.SetFloat(alphaClip, 1f);
+        var cull = Shader.PropertyToID("_Cull");
+        if (material.HasProperty(cull)) material.SetFloat(cull, 0f);
+        material.SetOverrideTag("RenderType", "TransparentCutout");
+        material.EnableKeyword("_ALPHATEST_ON");
+        return material;
     }
 
     private static Mesh CreateTerrainGrassMesh()

@@ -256,7 +256,11 @@ internal static partial class CourseScenePatcher
     // SaveGrassFieldIfPresent) and restored by RestoreSnapshots.
     private static GrassDetailField.Snapshot _savedGrassField;
     private static readonly Dictionary<int, TerrainMaterialSnapshot> TerrainMaterialSnapshots = new();
-    private static readonly Dictionary<int, TerrainDetailSnapshot> TerrainDetailSnapshots = new();
+    // TerrainData.detailPrototypes has no setter in this build, so terrain-detail rebuilds
+    // mutate each DetailPrototype's backing fields in place (see RepairTerrainTextureDetails).
+    // Snapshots are per prototype, keyed by the TerrainData's instance id, and cleanup writes
+    // every m_* field back - there is no RefreshPrototypes in this build either.
+    private static readonly Dictionary<int, List<TerrainDetailPrototypeSnapshot>> TerrainDetailSnapshots = new();
     private static readonly Dictionary<int, TerrainTreeSnapshot> TerrainTreeSnapshots = new();
     private static readonly Dictionary<int, TreeLodSnapshot> TreeLodSnapshots = new();
     private static readonly Dictionary<int, GameObjectActiveSnapshot> GameObjectSnapshots = new();
@@ -583,12 +587,10 @@ internal static partial class CourseScenePatcher
         }
         TerrainTreeSnapshots.Clear();
 
-        foreach (var snapshot in TerrainDetailSnapshots.Values)
+        foreach (var snapshots in TerrainDetailSnapshots.Values)
         {
-            if (snapshot.Data == null)
-                continue;
-            try { UnityMember.Set(snapshot.Data, "detailPrototypes", snapshot.Prototypes); UnityMember.Call(snapshot.Data, "RefreshPrototypes"); }
-            catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not restore terrain details: {ex.Message}"); }
+            foreach (var snapshot in snapshots)
+                snapshot.Restore();
         }
         TerrainDetailSnapshots.Clear();
 
@@ -2373,15 +2375,88 @@ internal static partial class CourseScenePatcher
         }
     }
 
-    private sealed class TerrainDetailSnapshot
+    // Original values of every DetailPrototype backing field the rebuild flips, read through
+    // UnityMember before the flip. Restore writes them all back; a field this build does not
+    // answer stays unwritten, which leaves that field as it was snapshotted.
+    private sealed class TerrainDetailPrototypeSnapshot
     {
-        public TerrainData Data { get; }
-        public Il2CppReferenceArray<DetailPrototype> Prototypes { get; }
+        public DetailPrototype Prototype { get; }
+        public bool Captured { get; }
+        private readonly GameObject _prototype;
+        private readonly Texture2D _texture;
+        private readonly int _renderMode;
+        private readonly int _usePrototypeMesh;
+        private readonly int _useInstancing;
+        private readonly Color _healthyColor;
+        private readonly Color _dryColor;
+        private readonly float _minWidth;
+        private readonly float _maxWidth;
+        private readonly float _minHeight;
+        private readonly float _maxHeight;
+        private readonly int _noiseSeed;
+        private readonly float _noiseSpread;
+        private readonly float _density;
+        private readonly float _holeEdgePadding;
+        private readonly float _targetCoverage;
+        private readonly int _useDensityScaling;
+        private readonly float _alignToGround;
+        private readonly float _positionJitter;
 
-        public TerrainDetailSnapshot(TerrainData data, Il2CppReferenceArray<DetailPrototype> prototypes)
+        public TerrainDetailPrototypeSnapshot(DetailPrototype prototype)
         {
-            Data = data;
-            Prototypes = prototypes;
+            Prototype = prototype;
+            _prototype = UnityMember.Get<GameObject>(prototype, "m_Prototype");
+            _texture = UnityMember.Get<Texture2D>(prototype, "m_PrototypeTexture");
+            _renderMode = UnityMember.Get<int>(prototype, "m_RenderMode");
+            _usePrototypeMesh = UnityMember.Get<int>(prototype, "m_UsePrototypeMesh");
+            _useInstancing = UnityMember.Get<int>(prototype, "m_UseInstancing");
+            _healthyColor = UnityMember.Get<Color>(prototype, "m_HealthyColor");
+            _dryColor = UnityMember.Get<Color>(prototype, "m_DryColor");
+            _minWidth = UnityMember.Get<float>(prototype, "m_MinWidth");
+            _maxWidth = UnityMember.Get<float>(prototype, "m_MaxWidth");
+            _minHeight = UnityMember.Get<float>(prototype, "m_MinHeight");
+            _maxHeight = UnityMember.Get<float>(prototype, "m_MaxHeight");
+            _noiseSeed = UnityMember.Get<int>(prototype, "m_NoiseSeed");
+            _noiseSpread = UnityMember.Get<float>(prototype, "m_NoiseSpread");
+            _density = UnityMember.Get<float>(prototype, "m_Density");
+            _holeEdgePadding = UnityMember.Get<float>(prototype, "m_HoleEdgePadding");
+            _targetCoverage = UnityMember.Get<float>(prototype, "m_TargetCoverage");
+            _useDensityScaling = UnityMember.Get<int>(prototype, "m_UseDensityScaling");
+            _alignToGround = UnityMember.Get<float>(prototype, "m_AlignToGround");
+            _positionJitter = UnityMember.Get<float>(prototype, "m_PositionJitter");
+            // A texture-only detail legitimately has no prefab, usePrototypeMesh 0 and
+            // GrassBillboard (0), so capture is judged by whether this build answers the
+            // backing fields at all, not by their values.
+            Captured = UnityMember.Has(prototype, "m_Prototype") && UnityMember.Has(prototype, "m_UsePrototypeMesh") && UnityMember.Has(prototype, "m_RenderMode");
+        }
+
+        public void Restore()
+        {
+            if (Prototype == null)
+                return;
+            try
+            {
+                UnityMember.Set(Prototype, "m_Prototype", _prototype);
+                UnityMember.Set(Prototype, "m_PrototypeTexture", _texture);
+                UnityMember.Set(Prototype, "m_RenderMode", _renderMode);
+                UnityMember.Set(Prototype, "m_UsePrototypeMesh", _usePrototypeMesh);
+                UnityMember.Set(Prototype, "m_UseInstancing", _useInstancing);
+                UnityMember.Set(Prototype, "m_HealthyColor", _healthyColor);
+                UnityMember.Set(Prototype, "m_DryColor", _dryColor);
+                UnityMember.Set(Prototype, "m_MinWidth", _minWidth);
+                UnityMember.Set(Prototype, "m_MaxWidth", _maxWidth);
+                UnityMember.Set(Prototype, "m_MinHeight", _minHeight);
+                UnityMember.Set(Prototype, "m_MaxHeight", _maxHeight);
+                UnityMember.Set(Prototype, "m_NoiseSeed", _noiseSeed);
+                UnityMember.Set(Prototype, "m_NoiseSpread", _noiseSpread);
+                UnityMember.Set(Prototype, "m_Density", _density);
+                UnityMember.Set(Prototype, "m_HoleEdgePadding", _holeEdgePadding);
+                UnityMember.Set(Prototype, "m_TargetCoverage", _targetCoverage);
+                UnityMember.Set(Prototype, "m_UseDensityScaling", _useDensityScaling);
+                UnityMember.Set(Prototype, "m_AlignToGround", _alignToGround);
+                UnityMember.Set(Prototype, "m_PositionJitter", _positionJitter);
+            }
+            catch (Exception ex) { Plugin.LogSource.LogWarning($"Could not restore terrain detail prototype: {ex.Message}"); }
         }
     }
 
