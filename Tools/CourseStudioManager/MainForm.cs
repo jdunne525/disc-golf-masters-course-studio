@@ -1518,6 +1518,20 @@ public sealed class MainForm : Form
                 var hole = effective[index];
                 edit.Values.Add((index + 1, hole.Par, hole.LengthMeters, hole.TeeVariant, hole.PinVariant));
             }
+            // A layout whose file carries geometry but no tee/pin overrides still names what it
+            // plays: document layouts are slugged "<tee>-<pin>" and named "<Tee> <Pin>". Read
+            // that name, but only when no override carries a tee or pin - a layout that does
+            // carry them keeps the base tee on holes the document does not pair, exactly as
+            // the file plays them.
+            if (layout.Holes.All(hole => hole.TeeVariant is null && hole.PinVariant is null)
+                && LayoutTeePinFromIdOrName(layout.Id, layout.Name) is { } named)
+            {
+                for (int index = 0; index < edit.Values.Count; index++)
+                {
+                    var value = edit.Values[index];
+                    edit.Values[index] = (value.Hole, value.Par, value.LengthMeters, named.Tee, named.Pin);
+                }
+            }
             _layoutEdits.Add(edit);
         }
 
@@ -1528,6 +1542,25 @@ public sealed class MainForm : Form
         _layoutVariantPick.SelectedItem = chosen;
         ShowLayoutVariant();
         RefreshLayoutHoleCount(baseHoles.Count);
+    }
+
+    /// <summary>
+    /// The tee and pin a layout's own id or name names ("red-a" / "Red A"), or null when it names
+    /// neither. The last two words are the tee word and the pin letter, so "layout-red-b" reads
+    /// the same as "red-b".
+    /// </summary>
+    static (string Tee, string Pin)? LayoutTeePinFromIdOrName(string id, string name)
+    {
+        foreach (var candidate in new[] { id, name })
+        {
+            if (string.IsNullOrWhiteSpace(candidate)) continue;
+            var parts = candidate.Split(new[] { '-', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2) continue;
+            var tee = HolePlan.PadFromWord(parts[^2]);
+            var pin = HolePlan.PinForWord(parts[^1]);
+            if (tee.Length > 0 && pin.Length > 0) return (tee, pin);
+        }
+        return null;
     }
 
     /// <summary>The hole-count control, read from the course rather than typed.</summary>

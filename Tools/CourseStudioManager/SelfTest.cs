@@ -1440,6 +1440,14 @@ public static class SelfTest
            {"id":"white-a","name":"White A","default":true},
            {"id":"red-b","name":"Red B","holes":[{"hole":1,"teeVariant":"Red","pinVariant":"Blue"},{"hole":2,"teeVariant":"Red","pinVariant":"Blue"}]}]}
         """);
+        File.WriteAllText(Path.Combine(library, "Courses", "z-legacy-layouts.json"), """
+        {"schemaVersion":2,"id":"z-legacy-layouts","name":"Legacy Layouts","baseCourse":"CanonPark",
+         "holes":[{"par":3,"lengthMeters":60},{"par":4,"lengthMeters":70}],
+         "layouts":[
+           {"id":"white-a","name":"White A","default":true},
+           {"id":"red-a","name":"Red A","holes":[{"hole":1,"par":3,"lengthMeters":50},{"hole":2,"par":4,"lengthMeters":55}]},
+           {"id":"red-b","name":"Red B","holes":[{"hole":1,"par":3,"lengthMeters":45},{"hole":2,"par":4,"lengthMeters":48}]}]}
+        """);
         File.WriteAllText(Path.Combine(library, "Courses", "moved-tees.json"), """
         {"schemaVersion":2,"id":"moved-tees","name":"Moved Tees","baseCourse":"CanonPark",
          "mapScene":{"scenePath":"Assets/Scenes/MovedTees.unity","bundlePath":"Maps/moved-tees-map/scene.bundle"},
@@ -1562,6 +1570,21 @@ public static class SelfTest
             form.ChooseLayoutVariant("white-a");
             Check(form.LayoutCellText(1, "tee") == "White" && form.LayoutCellText(1, "pin") == "A",
                 "switching back to the default layout restores White/A",
+                $"{form.LayoutCellText(1, "tee")}/{form.LayoutCellText(1, "pin")}");
+
+            // A legacy layout file with geometry overrides but no tee/pin variants still
+            // names what it plays: selecting red-a must show Red/A and red-b Red/B, not White/A.
+            form.ChooseLayoutCourse("z-legacy-layouts");
+            form.ChooseLayoutVariant("red-a");
+            Check(form.LayoutCellText(1, "tee") == "Red" && form.LayoutCellText(1, "pin") == "A",
+                "a variant-less red-a layout reads Red/A from its name",
+                $"{form.LayoutCellText(1, "tee")}/{form.LayoutCellText(1, "pin")}");
+            Check(form.LayoutCellText(2, "tee") == "Red" && form.LayoutCellText(2, "pin") == "A",
+                "the second hole reads Red/A too",
+                $"{form.LayoutCellText(2, "tee")}/{form.LayoutCellText(2, "pin")}");
+            form.ChooseLayoutVariant("red-b");
+            Check(form.LayoutCellText(1, "tee") == "Red" && form.LayoutCellText(1, "pin") == "B",
+                "a variant-less red-b layout reads Red/B from its name",
                 $"{form.LayoutCellText(1, "tee")}/{form.LayoutCellText(1, "pin")}");
         }
         finally
