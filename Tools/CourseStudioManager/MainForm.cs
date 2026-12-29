@@ -1117,6 +1117,20 @@ public sealed class MainForm : Form
     }
 
     /// <summary>
+    /// Re-read the library after an install or removal changed it on disk. <c>RefreshCourses</c> and
+    /// <c>RefreshMaps</c> only re-render the last read, so a course that was just installed or removed
+    /// would stay on screen until the Refresh button was pressed. This re-lists courses and maps from
+    /// the current files, then re-renders every page from the fresh read; it does not re-detect the
+    /// game, plugin folder or settings, which an install does not change.
+    /// </summary>
+    internal void ReloadLibrary()
+    {
+        _courses = _state.ListCourses();
+        _maps = _state.ListMaps();
+        OnUi(() => { RefreshCourses(); RefreshMaps(); RefreshLayouts(); });
+    }
+
+    /// <summary>
     /// The base-course dropdown, from the catalog the game wrote. A course the catalog does not name
     /// cannot be chosen, because the port takes the base hole lengths from that file.
     /// </summary>
@@ -2142,8 +2156,7 @@ public sealed class MainForm : Form
         Run("writing layouts", () =>
         {
             var wrote = _runner.SetCourseLayouts(entry, path);
-            RefreshCourses();
-            RefreshLayouts();
+            ReloadLibrary();
             try { File.Delete(path); } catch (IOException) { }
             if (!wrote) WriteLine("The course was not changed.");
         });
@@ -2295,7 +2308,7 @@ public sealed class MainForm : Form
                 return;
             }
             var installed = _runner.InstallMapFile(path!, overwrite);
-            RefreshCourses();
+            ReloadLibrary();
             foreach (var entry in installed) WriteLine($"{entry.Name} installed: {entry.SummaryLine(_state.Settings.Units == "feet")}");
         });
     }
@@ -2377,7 +2390,7 @@ public sealed class MainForm : Form
         Run("rebuilding from the document", () =>
         {
             var built = _runner.BuildMap(_draft);
-            RefreshCourses();
+            ReloadLibrary();
             WriteLine(built.Problem.Length > 0 ? built.Problem : $"{built.Id} validates.");
         });
     }
@@ -2388,7 +2401,7 @@ public sealed class MainForm : Form
         Run("removing", () =>
         {
             _runner.RemoveCourse(entry);
-            RefreshCourses();
+            ReloadLibrary();
         });
     }
 
@@ -2562,7 +2575,7 @@ public sealed class MainForm : Form
         {
             var entry = _runner.PortLayout(_draft);
             if (_cardImage.Length > 0) _runner.InstallCardImage(_cardImage, entry);
-            RefreshCourses();
+            ReloadLibrary();
             WriteLine(entry.Problem.Length > 0 ? entry.Problem : $"{entry.Id} validates.");
         });
     }
@@ -2713,7 +2726,7 @@ public sealed class MainForm : Form
         Run("building the scene (asset vendor, tree export, Unity build)", () =>
         {
             var entry = _runner.BuildMap(_draft);
-            RefreshCourses();
+            ReloadLibrary();
             WriteLine(entry.Problem.Length > 0 ? entry.Problem : $"{entry.Id} validates.");
         });
     }
@@ -3115,7 +3128,7 @@ public sealed class MainForm : Form
             var entry = _runner.ImportPallet(source, pallet, scene, courseId,
                 _palletName.Text.Length > 0 ? _palletName.Text : scene.Name,
                 _palletBase.SelectedItem?.ToString() ?? "CanonPark", (int)_palletHoles.Value);
-            RefreshCourses();
+            ReloadLibrary();
             WriteLine(entry.Problem.Length > 0 ? entry.Problem : $"{entry.Id} validates.");
         });
     }

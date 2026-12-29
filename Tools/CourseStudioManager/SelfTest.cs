@@ -1053,6 +1053,36 @@ public static class SelfTest
                 readyForm.Dispose();
             }
 
+            // Install and removal change the library on disk, so the rows must re-read it: a render-only
+            // refresh would keep a removed course on screen and hide a newly installed one until Refresh.
+            var reloadApp = Path.Combine(root, "reload-app");
+            var reloadPlugin = Path.Combine(reloadApp, "Game", "BepInEx", "plugins", "CustomCourseLoader");
+            var reloadLibrary = Path.Combine(root, "reload-library");
+            Directory.CreateDirectory(reloadPlugin);
+            Directory.CreateDirectory(Path.Combine(reloadLibrary, "Courses"));
+            File.WriteAllText(Path.Combine(reloadPlugin, LibraryState.DefaultPluginDllName), "a stand-in plugin dll");
+            File.WriteAllText(Path.Combine(reloadPlugin, LibraryState.LibraryPointerFileName), reloadLibrary);
+            File.WriteAllText(Path.Combine(reloadApp, "settings.json"),
+                "{\"pluginFolder\":\"" + reloadPlugin.Replace("\\", "\\\\") + "\",\"contentFolder\":\"" + reloadLibrary.Replace("\\", "\\\\") + "\"}");
+            var reloadCoursePath = Path.Combine(reloadLibrary, "Courses", "reload-course.json");
+            File.WriteAllText(reloadCoursePath, "{\"schemaVersion\":2,\"id\":\"reload-course\",\"name\":\"Reload Course\",\"baseCourse\":\"CanonPark\",\"holes\":[{\"par\":3,\"lengthMeters\":60}]}");
+            var reloadForm = new MainForm(reloadApp);
+            _ = reloadForm.Handle;
+            try
+            {
+                Check(reloadForm.CourseRowText().Any(text => text.Contains("Reload Course")), "the reload fixture starts with its course shown");
+                File.Delete(reloadCoursePath);
+                reloadForm.ReloadLibrary();
+                Check(!reloadForm.CourseRowText().Any(text => text.Contains("Reload Course")), "removing the course file drops its row without pressing Refresh");
+                File.WriteAllText(Path.Combine(reloadLibrary, "Courses", "added-course.json"), "{\"schemaVersion\":2,\"id\":\"added-course\",\"name\":\"Added Course\",\"baseCourse\":\"CanonPark\",\"holes\":[{\"par\":3,\"lengthMeters\":60}]}");
+                reloadForm.ReloadLibrary();
+                Check(reloadForm.CourseRowText().Any(text => text.Contains("Added Course")), "installing a course file shows its row without pressing Refresh");
+            }
+            finally
+            {
+                reloadForm.Dispose();
+            }
+
             Check(form.SelectTab("Course layouts"), "the layouts tab opens");
             var layoutText = form.LayoutPageText();
             Check(layoutText.Any(text => text.Contains("Holes this course plays")), "the hole count lives on the layouts page", string.Join(" | ", layoutText));
