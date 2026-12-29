@@ -485,6 +485,14 @@ public sealed class ImportRunner
         if (courseNames.Count == 0) throw new InvalidOperationException($"The manifest in {Path.GetFileName(zipPath)} lists no course JSON under courses/, so nothing in it is a course.");
         var mapFileFormat = ReadInt(manifest, "mapFileFormat");
         var studioDocument = LibraryState.ReadString(manifest, "sourceStudioDocument");
+        // A Studio/ file in the package lands in the library's Studio folder; record its path,
+        // not just its name, so the Rebuild button can find it again.
+        var studioFile = manifest.TryGetProperty("files", out var studioFiles) && studioFiles.ValueKind == JsonValueKind.Array
+            ? studioFiles.EnumerateArray().Select(item => LibraryState.ReadString(item, "path"))
+                .FirstOrDefault(path => path.StartsWith("Studio/", StringComparison.OrdinalIgnoreCase) && path.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+            : null;
+        if (!string.IsNullOrEmpty(studioFile))
+            studioDocument = Path.Combine(State.ContentRoot, "Studio", Path.GetFileName(studioFile));
         Say($"Map file package: {courseNames.Count} course(s), manifest version {LibraryState.ReadString(manifest, "version")}, mapFileFormat {mapFileFormat}"
             + (string.IsNullOrEmpty(studioDocument) ? "" : $", built from {studioDocument}"));
 
@@ -683,7 +691,13 @@ public sealed class ImportRunner
             args.AddRange(new[] { "-AssetPermissionReference", permissionReference });
         }
         var record = ImportLedger.Find(State, entry.Id);
-        if (!string.IsNullOrEmpty(record?.StudioDocument)) args.AddRange(new[] { "-SourceStudioDocument", Path.GetFileName(record!.StudioDocument) });
+        if (!string.IsNullOrEmpty(record?.StudioDocument))
+        {
+            // The filename is provenance; the full path packs the document itself under Studio/,
+            // so a course installed from this zip can be edited and rebuilt from it.
+            args.AddRange(new[] { "-SourceStudioDocument", Path.GetFileName(record!.StudioDocument) });
+            if (File.Exists(record.StudioDocument)) args.AddRange(new[] { "-StudioDocumentPath", Path.GetFullPath(record.StudioDocument) });
+        }
         RunScript("New-CourseModPackage.ps1", args, "export");
         Say("map file written: " + outputPath);
         return outputPath;

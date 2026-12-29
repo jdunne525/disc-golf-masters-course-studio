@@ -1278,6 +1278,12 @@ public sealed class MainForm : Form
 
         layout.Buttons.Controls.Add(RowButton("Validate", (_, _) => Run("validating", () => { _runner.ValidateCourse(entry); RefreshCourses(); })));
         layout.Buttons.Controls.Add(RowButton("Open folder", (_, _) => _runner.OpenFolder(string.IsNullOrEmpty(entry.MapFolder) ? _state.CoursesFolder : entry.MapFolder)));
+        // Edit the GlideLine document in the library, then rebuild: layouts are read back
+        // from the installed course, so only the map itself is re-built, not re-entered.
+        var rebuild = RowButton("Rebuild from document", (_, _) => RebuildFromDocument(entry));
+        var ledgerDocument = ImportLedger.Find(_state, entry.Id)?.StudioDocument ?? "";
+        if (string.IsNullOrEmpty(ledgerDocument) || !File.Exists(ledgerDocument)) rebuild.Enabled = false;
+        layout.Buttons.Controls.Add(rebuild);
         var export = RowButton("Export as map file", (_, _) => ExportZip(entry));
         layout.Buttons.Controls.Add(export);
         layout.Buttons.Controls.Add(RowButton("Remove installed course", (_, _) => RemoveCourse(entry)));
@@ -2335,6 +2341,45 @@ public sealed class MainForm : Form
             return;
         }
         Run("exporting", () => _runner.ExportZip(entry, dialog.FileName, answer.Permission, answer.Author));
+    }
+
+    /// <summary>Rebuild an installed course from its GlideLine document: edit the document in
+    /// the library, then press this. The layouts are read back from the installed course and
+    /// re-applied, so the person changes the map and nothing else.</summary>
+    void RebuildFromDocument(CourseEntry entry)
+    {
+        var path = ImportLedger.Find(_state, entry.Id)?.StudioDocument ?? "";
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        {
+            WriteLine($"'{entry.Id}' has no GlideLine document in the library to rebuild from. Export the course again with its document packed, or import the document on the Import page.");
+            return;
+        }
+        var document = StudioDocument.Read(path);
+        if (!document.IsStudioDocument)
+        {
+            WriteLine($"'{Path.GetFileName(path)}' is not a GlideLine Studio course document.");
+            return;
+        }
+        _document = document;
+        _documentPath.Text = path;
+        _draft = new ConversionDraft
+        {
+            DocumentPath = path,
+            CourseId = entry.Id,
+            CourseName = entry.Name,
+            BaseCourse = string.IsNullOrEmpty(entry.BaseCourse) ? "MinokaSprings" : entry.BaseCourse,
+            ConvertAllLayouts = true,
+            MergeIntoOneCourse = true,
+        };
+        if (!RecoverInstalledLayouts(entry.Id, document)) return;
+        _draft.WaterDrop = double.TryParse(_waterDrop.Text, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var drop) && drop >= 0 && drop <= 20 ? drop : 5;
+        _draft.PlanLayoutId = _draft.EditedLayoutId;
+        Run("rebuilding from the document", () =>
+        {
+            var built = _runner.BuildMap(_draft);
+            RefreshCourses();
+            WriteLine(built.Problem.Length > 0 ? built.Problem : $"{built.Id} validates.");
+        });
     }
 
     void RemoveCourse(CourseEntry entry)

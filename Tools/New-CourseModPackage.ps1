@@ -14,6 +14,10 @@ param(
     # Map-file provenance (plans/glideline-any-course-import.md): recorded for attribution and
     # rebuilds, never loaded by the game.
     [string]$SourceStudioDocument = '',
+    # The GlideLine document itself, packed under Studio/ so a course installed from the
+    # zip can be edited and rebuilt without the original checkout. A filename alone is
+    # recorded either way; the file travels only when its full path is given and it exists.
+    [string]$StudioDocumentPath = '',
     [string]$AssetStoreVersion = '',
     [switch]$Force
 )
@@ -101,6 +105,10 @@ function Add-PackageFile([string]$RelativePath, [string]$SourcePath) {
 }
 foreach ($entry in $courseEntries) {
     Add-PackageFile ("Courses/" + [string]$entry.Course.id + '.json') $entry.Path
+}
+if (-not [string]::IsNullOrWhiteSpace($StudioDocumentPath) -and (Test-Path -LiteralPath $StudioDocumentPath -PathType Leaf)) {
+    if ([IO.Path]::GetExtension($StudioDocumentPath).ToLowerInvariant() -ne '.json') { throw 'Studio document must be a .json file.' }
+    Add-PackageFile ("Studio/" + [IO.Path]::GetFileName($StudioDocumentPath)) $StudioDocumentPath
 }
 
 $imageNames = [System.Collections.Generic.List[string]]::new()

@@ -228,6 +228,14 @@ public sealed class HolePlan
             // keeps its choice; validation refuses it when the document lacks it.
             var pairs = !string.IsNullOrEmpty(Tee) && !string.IsNullOrEmpty(Pin)
                 && hole.TeeLevels.Contains(Tee.ToLowerInvariant()) && hole.Pins.Contains(Pin.ToLowerInvariant());
+            // A hole the document does not pair with the layout's tee and pin keeps the base
+            // hole: name neither, so the converter skips the row instead of failing on a
+            // white/a selection the layout does not own. An explicit non-default choice the
+            // person set is left alone for ValidateAgainst to refuse.
+            if (!pairs && !string.IsNullOrEmpty(Tee) && !string.IsNullOrEmpty(Pin)
+                && (!string.Equals(row.TeeLevel, Tee, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(row.PinWord, Pin, StringComparison.OrdinalIgnoreCase)))
+            { row.TeeLevel = ""; row.PinWord = ""; }
             if (string.IsNullOrEmpty(row.TeeLevel) && pairs) row.TeeLevel = Tee;
             else if (string.IsNullOrEmpty(row.TeeLevel) && string.IsNullOrEmpty(Tee))
                 row.TeeLevel = FirstLevel(hole, TeeLevels);

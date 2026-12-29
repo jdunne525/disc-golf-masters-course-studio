@@ -127,6 +127,14 @@ const basketAt = (x, z) => basketMatches(x, z)[0] || null;
 const padForVariant = (variant) => ({ Default: 'white', Blue: 'blue', Red: 'red', Yellow: 'yellow', Black: 'black' })[variant] || '';
 const pinLetterForVariant = (variant) => Object.keys({ a: 'Default', b: 'Blue', c: 'Red', d: 'Yellow', e: 'Black' })
     .find((pin) => ({ a: 'Default', b: 'Blue', c: 'Red', d: 'Yellow', e: 'Black' })[pin] === variant) || '';
+const padForLevel = (level) => {
+    const variant = variantForPad(LEVEL_TO_PAD[String(level || '').toLowerCase()] || '');
+    return variant ? padForVariant(variant) : '';
+};
+const pinLetterForPin = (pin) => {
+    const variant = variantForPin(pin);
+    return variant ? pinLetterForVariant(variant) : '';
+};
 const belongsToHole = (item, holeId) => String(item.holeId || '') === holeId
     || (Array.isArray(item.alsoHoles) && item.alsoHoles.includes(holeId));
 
@@ -172,7 +180,8 @@ function carriesMapping(entry) { return entry.schemaVersion >= 2 && entry.layout
 // ---- the rows a layout plays ----
 // With a hole count the plan is the course: its positions, each naming the Studio hole it plays.
 // Without one the document's holes the layout pairs are the course, and `holes` reads as the
-// differences on them - the behaviour version 1 files always had.
+// differences on them. Version 1 keeps the document's hole-order/fallback rules, but carries the
+// selected pad and pin too rather than leaving White/A behind.
 function playedRows(entry) {
     const layout = docLayoutOf(entry);
     const tee = entry.tee || layout.tee || '';
@@ -481,7 +490,16 @@ if (command === 'export') {
                 const savedRow = savedEntry && savedEntry.holes ? (savedEntry.holes[String(pos)] || {}) : {};
                 const hasSavedSource = Number.isFinite(savedRow.source);
                 const hasSavedHoleCount = savedEntry && Number.isInteger(savedEntry.holeCount) && pos <= savedEntry.holeCount;
-                if (savedEntry && (hasSavedSource || hasSavedHoleCount)) {
+                // A row with no tee or pin of its own is a fallback: the layout keeps the base
+                // hole's tee on positions the document does not pair with its tee and pin, so
+                // the installed hole's own coordinates carry it, not a guessed pair.
+                const hasSavedSelection = !!(savedRow.tee || savedRow.pin);
+                // A legacy saved plan names the document's tee and pin but has no mapping. Its
+                // explicit selection is the repair source; an old generator's Default fallback is
+                // not allowed to overwrite that selection with White/A. Schema-2 plans keep the
+                // installed course's actual pad/pin choices, including genuine customizations.
+                const legacySavedPlan = savedPlan && (Number(savedPlan.schemaVersion) || 1) < 2;
+                if (savedEntry && hasSavedSelection && (hasSavedSource || hasSavedHoleCount)) {
                     // The map's saved plan carries the document level and basket position even when
                     // several tee levels share one coordinate. The installed course supplies the
                     // person's current pad, pin variant, par and length on top of that mapping.
@@ -515,17 +533,24 @@ if (command === 'export') {
                 // A v1 saved plan has no holeCount or source rows, but its uniform tee/pin still
                 // disambiguates tee levels that share one coordinate. Use it before asking for a
                 // newer schema-2 plan; never pick whichever item happens to appear first.
-                const savedTee = savedEntry ? (savedRow.tee || savedEntry.tee || '') : '';
-                const savedPin = savedEntry ? (savedRow.pin || savedEntry.pin || '') : '';
+                // Only a row's own selection disambiguates; the layout's uniform tee/pin would
+                // filter a fallback row to a pair the document does not hold. The uniform
+                // disambiguation stays for legacy plans, which carry no holeCount or sources.
+                const savedMappingForUniform = savedEntry && ((Number.isInteger(savedEntry.holeCount) && savedEntry.holeCount > 0)
+                    || Object.values(savedEntry.holes || {}).some((row) => row && Number.isFinite(row.source)));
+                const savedTee = savedEntry ? (savedRow.tee || (!savedMappingForUniform ? savedEntry.tee : '') || '') : '';
+                const savedPin = savedEntry ? (savedRow.pin || (!savedMappingForUniform ? savedEntry.pin : '') || '') : '';
                 if (savedTee) tees = tees.filter((item) => String(item.level || '').toLowerCase() === savedTee.toLowerCase());
                 if (savedPin) baskets = baskets.filter((item) => String(item.position || '').toLowerCase() === savedPin.toLowerCase());
                 const savedMapping = savedEntry && ((Number.isInteger(savedEntry.holeCount) && savedEntry.holeCount > 0)
                     || Object.values(savedEntry.holes || {}).some((row) => row && Number.isFinite(row.source)));
+                let usedInstalledFallback = false;
                 if (savedEntry && !savedMapping && (tees.length === 0 || baskets.length === 0)) {
                     // An older generator fell back to the base hole when a layout's uniform tee or
                     // pin was absent from the document. The installed course is authoritative here:
                     // read that actual fallback (and its pad/pin variant), rather than inventing a
                     // Blue/A pair or dropping the layout. A schema-2 mapping never takes this path.
+                    usedInstalledFallback = true;
                     tees = unfilteredTees;
                     baskets = unfilteredBaskets;
                     const actualLevel = levelForPad(pad);
@@ -541,11 +566,15 @@ if (command === 'export') {
                 if (!sourceHole || !belongsToHole(basketItem, teeItem.holeId)) {
                     die(`layout ${layout.id} hole ${pos}: the installed tee and basket do not belong to one Studio hole`);
                 }
+                const repairTee = legacySavedPlan && savedTee && !usedInstalledFallback;
+                const repairPin = legacySavedPlan && savedPin && !usedInstalledFallback;
+                const documentPad = repairTee ? padForLevel(teeItem.level) : '';
+                const documentPin = repairPin ? pinLetterForPin(basketItem.position) : '';
                 const sel = {
                     tee: String(teeItem.level || '').toLowerCase(),
                     pin: String(basketItem.position || '').toLowerCase(),
-                    pad,
-                    pinVariant,
+                    pad: documentPad || pad,
+                    pinVariant: documentPin || pinVariant,
                 };
                 if (sourceHole.number !== pos) sel.source = sourceHole.number;
                 if (Number.isFinite(played.par)) sel.par = Math.round(played.par);
