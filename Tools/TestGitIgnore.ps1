@@ -47,7 +47,6 @@ try {
         'dist/review.zip',
         'backups/course.json',
         'Tools/.gitignore-fixtures/run-sample/worktree/map.bundle',
-        'Maps/TreeLand/scene.bundle',
         'Courses/PlayerCourse.json',
         'CourseEditor/catalog.js',
         'CourseEditor/assets/maps/TreeLand/scene.bundle',
@@ -64,7 +63,8 @@ try {
         'Tools/TestGitIgnore.ps1',
         'vendor/mod-loader/ModLoader.ps1',
         'vendor/mod-loader/pin.json',
-        'Tools/Samples/SampleMeadowNine.json'
+        'Tools/Samples/SampleMeadowNine.json',
+        'maps/knoch-knolls-park-disc-golf-course.dgcourse.json'
     )
 
     foreach ($path in @($ignoredPaths + $includedPaths)) { New-FixtureFile $path }

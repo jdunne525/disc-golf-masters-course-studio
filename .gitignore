@@ -7,7 +7,6 @@
 /dist/
 /backups/
 /.vs/
-/Maps/
 /Courses/
 /CourseEditor/catalog.js
 /CourseEditor/assets/maps/*
