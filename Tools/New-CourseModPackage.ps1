@@ -166,6 +166,23 @@ if ($imported) {
     if ($bundlePaths.Count -lt 1 -or @($bundlePaths | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count -lt 1) {
         throw 'Imported course does not declare its scene bundle.'
     }
+    # The manifests beside the bundle travel with it: the loader reads water outlines,
+    # surface classifications, tree ellipsoids and the hole plan from the bundle's folder,
+    # and a package that ships only the bundle would install a course those fallbacks miss.
+    $manifestNames = @('water-manifest.json', 'trees-manifest.json', 'surfaces-manifest.json', 'shader-variants.json', 'hole-plan.json')
+    $manifestFolders = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($bundlePath in ($bundlePaths | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Sort-Object -Unique)) {
+        [void]$manifestFolders.Add(([string]$bundlePath).Replace('\', '/').Substring(0, ([string]$bundlePath).LastIndexOf('/')))
+    }
+    foreach ($folder in $manifestFolders) {
+        foreach ($name in $manifestNames) {
+            $relative = $folder + '/' + $name
+            $file = [IO.Path]::GetFullPath((Join-Path $pluginRoot ($relative.Replace('/', [IO.Path]::DirectorySeparatorChar))))
+            if (-not $file.StartsWith($pluginPrefix, [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+            if ((Get-Item -LiteralPath $file -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Refusing to package a linked manifest: $file" }
+            Add-PackageFile $relative $file
+        }
+    }
 }
 
 $validator = Join-Path $PSScriptRoot 'ValidateCoursePackage.ps1'

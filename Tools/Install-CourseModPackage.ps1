@@ -81,8 +81,10 @@ function Get-SafeCourseRelativePath([string]$Value) {
     }
     $allowedCourse = $Value.StartsWith('Courses/', [StringComparison]::OrdinalIgnoreCase) -and
         [IO.Path]::GetExtension($Value).ToLowerInvariant() -in @('.json', '.png')
+    # Bundles and the manifests beside them (water outlines, surfaces, trees, hole plan):
+    # the loader reads those from the bundle's folder, so a package must be able to carry them.
     $allowedMap = $Value.StartsWith('Maps/', [StringComparison]::OrdinalIgnoreCase) -and
-        [IO.Path]::GetExtension($Value).ToLowerInvariant() -in @('.bundle', '.unity3d', '.assetbundle')
+        [IO.Path]::GetExtension($Value).ToLowerInvariant() -in @('.bundle', '.unity3d', '.assetbundle', '.json')
     if (-not $allowedCourse -and -not $allowedMap) { throw "Package contains a file type or folder the loader does not accept: $Value" }
     return $Value
 }
