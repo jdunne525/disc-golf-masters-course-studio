@@ -37,7 +37,7 @@
 // provenance parameters, and the creator toolchain passes it along).
 const fs = require('fs');
 const path = require('path');
-const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, LIFT_FT, WATER_ANCHOR_FT } = require('./waterBed.cjs');
+const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, LIFT_FT, WATER_ANCHOR_FT, SHORE_FT } = require('./waterBed.cjs');
 
 const FT = 0.3048;
 
@@ -143,10 +143,27 @@ const waterBedResult = withWaterBeds(heights, grid, { minX, maxX, minY, maxY }, 
 const bedHeights = waterBedResult.heights;
 const waterBeds = waterBedResult.beds;
 const bedEdges = waterBeds.map((b) => [...b.points, b.points[0]]);
-// Ground outside a water outline is built exactly at the survey/bed height. Inside an
-// outline the heightmap carves the bed to the water's anchor floor, so heightAt applies
-// that same inside-only carve (min of the bedded height and the anchor floor) instead of
-// the bank-level bed the survey reads.
+// The whole map is shifted down by the datum offset (the sheet level at the water point
+// nearest hole 2's tee, minus WATER_ANCHOR_FT), matching gen-unity-data, so markers sit
+// on the shifted terrain. Inside an outline the heightmap floors the bed at
+// sheet - LIFT_FT - bedDepthFt, one lift lower than the bed withWaterBeds writes, so
+// heightAt applies that same inside-only floor in shifted space.
+function datumOffsetFt() {
+    if (!waterBeds.length || !doc.holes || doc.holes.length < 2) return 0;
+    const tee = (doc.items || []).find((i) => i.type === 'tee' && i.holeId === doc.holes[1].id && i.position === 'A')
+        || (doc.items || []).find((i) => i.type === 'tee' && i.holeId === doc.holes[1].id);
+    if (!tee) return 0;
+    let best = null;
+    for (const bed of waterBeds) for (const p of bed.points) {
+        const d = Math.hypot(p.x - tee.x, p.y - tee.y);
+        if (!best || d < best.d) best = { d, bed, p };
+    }
+    if (!best) return 0;
+    const sheet = best.bed.flows ? best.bed.level(best.p.x, best.p.y) : best.bed.uniform;
+    return Math.round((sheet - (WATER_ANCHOR_FT - 5)) * 100) / 100;
+}
+const datumOffset = datumOffsetFt();
+const HIGH_REACH_TARGET_FT = WATER_ANCHOR_FT - 5;
 function heightAt(xf, yf) {
     const gx = Math.min(Math.max((xf - minX) / grid, 0), (maxX - minX) / grid);
     const gy = Math.min(Math.max((yf - minY) / grid, 0), (maxY - minY) / grid);
@@ -166,11 +183,17 @@ function heightAt(xf, yf) {
     };
     const h00 = read(cellX, cellY), h10 = read(cellX + grid, cellY);
     const h01 = read(cellX, cellY + grid), h11 = read(cellX + grid, cellY + grid);
-    let h = h00 * (1 - tx) * (1 - ty) + h10 * tx * (1 - ty) + h01 * (1 - tx) * ty + h11 * tx * ty;
+    let h = h00 * (1 - tx) * (1 - ty) + h10 * tx * (1 - ty) + h01 * (1 - tx) * ty + h11 * tx * ty - datumOffset;
     for (let k = 0; k < waterBeds.length; k++) {
-        if (!pointInPolygon({ x: xf, y: yf }, waterBeds[k].points)) continue;
-        const floor = WATER_ANCHOR_FT - LIFT_FT - bedDepthFt(distanceToPath({ x: xf, y: yf }, bedEdges[k]), true, waterBeds[k].flows);
-        if (h > floor) h = floor;
+        const sheet = waterBeds[k].flows ? waterBeds[k].level(xf, yf) : waterBeds[k].uniform;
+        const shifted = sheet - datumOffset;
+        const d = distanceToPath({ x: xf, y: yf }, bedEdges[k]);
+        if (pointInPolygon({ x: xf, y: yf }, waterBeds[k].points)) {
+            const floor = (shifted > HIGH_REACH_TARGET_FT + 15 ? HIGH_REACH_TARGET_FT : shifted) - LIFT_FT - bedDepthFt(d, true, waterBeds[k].flows);
+            if (h > floor) h = floor;
+        } else if (shifted > HIGH_REACH_TARGET_FT + 15 && d <= SHORE_FT) {
+            h -= (shifted - HIGH_REACH_TARGET_FT) * (1 - d / SHORE_FT);
+        }
     }
     return h * FT;
 }
@@ -182,7 +205,7 @@ const mapWorldBounds = {
     maxX: Math.round((maxX - minX) * FT * 100) / 100,
     minZ: 0,
     maxZ: Math.round((maxY - minY) * FT * 100) / 100,
-    groundY: Math.round(hMin * FT * 100) / 100,
+    groundY: Math.round((hMin - datumOffset) * FT * 100) / 100,
 };
 
 // ---- Hole order and pairing ----

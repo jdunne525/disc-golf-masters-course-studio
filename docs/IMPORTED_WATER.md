@@ -50,15 +50,16 @@ to the surveyed bank — the ground past the outline is not carved, so banks ris
 they do in Studio. The bake paints the bed as mud and silt and
 leaves it out of the hillshade, so a trough does not read as a dry ditch.
 
-**The plane.** Each surface sits at `WATER_ANCHOR_FT` (1 ft above y 0), and only the bed *inside*
-the outline is carved below it (the anchor floor, `WATER_ANCHOR_FT - LIFT_FT - bedDepthFt`). The ground
-outside the outline is left exactly as surveyed: lowering the whole neighbourhood to match the sheet
-(the earlier datum drop, fading over `WATER_BLEND_FT`) made fairways and tees near a river sink
-several metres and changed the course around the water. The area's banks and `uniformLevelFt` are
-written as sheet-minus-lift, so the builder's `h + liftFt` lands the sheet on the anchor; the sheet is
-then inset by about a cell from the drawn edge, where the mesh interpolates from the bed up to the
-surveyed bank. This fixed Dellwood: hole 2's channel went from sheet 5.9 m to sheet -0.2 m, with the
-course outside the channel unchanged.
+**The datum.** The whole map is shifted down by one offset so hole 2's water sits at
+`WATER_ANCHOR_FT - 5` ft (-4 ft, -1.22 m), relative heights unchanged. Sheets more than 15 ft
+above that target (hole 9's reach) get the same local treatment: sheet, bed and the ground
+around the reach come down to the target, fading out over `SHORE_FT`. The area's banks and
+`uniformLevelFt` are datum-shifted and written as sheet-minus-lift, so the builder's `h + liftFt`
+lands the sheet on its level; the sheet is inset by about a cell from the drawn edge, where the
+mesh interpolates from the bed up to the bank. A sheet left above the target (the earlier
+cap at 16 ft) still sits below channel walls and the game's depth-based water discards it;
+only a target-plane sheet paints in a narrow channel. Dellwood's hole 2 channel now sits at
+-1.22 m (probes, 2026-12-28).
 
 ## Where the sheet actually ends
 

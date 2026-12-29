@@ -17,7 +17,7 @@
 // its order are checked too. Exit code 1 on any mismatch beyond tolerance.
 const fs = require('fs');
 const path = require('path');
-const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, LIFT_FT, WATER_ANCHOR_FT } = require('./UnitySceneBuild/waterBed.cjs');
+const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, LIFT_FT, WATER_ANCHOR_FT, SHORE_FT } = require('./UnitySceneBuild/waterBed.cjs');
 
 const FT = 0.3048;
 const POS_TOL_M = 0.02;   // positions are stored rounded to centimetres
@@ -71,6 +71,24 @@ const waterBedResult = withWaterBeds(heights, grid, { minX, maxX, minY, maxY }, 
 heights = waterBedResult.heights;
 const waterBeds = waterBedResult.beds;
 const bedEdges = waterBeds.map((b) => [...b.points, b.points[0]]);
+// The whole map is shifted down by the datum offset (the sheet level at the water point
+// nearest hole 2's tee, minus WATER_ANCHOR_FT), matching gen-unity-data.
+function datumOffsetFt() {
+  if (!waterBeds.length || !doc.holes || doc.holes.length < 2) return 0;
+  const tee = (doc.items || []).find((i) => i.type === 'tee' && i.holeId === doc.holes[1].id && i.position === 'A')
+    || (doc.items || []).find((i) => i.type === 'tee' && i.holeId === doc.holes[1].id);
+  if (!tee) return 0;
+  let best = null;
+  for (const bed of waterBeds) for (const p of bed.points) {
+    const d = Math.hypot(p.x - tee.x, p.y - tee.y);
+    if (!best || d < best.d) best = { d, bed, p };
+  }
+  if (!best) return 0;
+  const sheet = best.bed.flows ? best.bed.level(best.p.x, best.p.y) : best.bed.uniform;
+  return Math.round((sheet - (WATER_ANCHOR_FT - 5)) * 100) / 100;
+}
+const datumOffset = datumOffsetFt();
+const HIGH_REACH_TARGET_FT = WATER_ANCHOR_FT - 5;
 
 // Studio's terrainGrid.heightAt: bilinear over the plan grid, clamped at the edges.
 function heightAt(xf, yf) {
@@ -92,11 +110,17 @@ function heightAt(xf, yf) {
   };
   const h00 = read(cellX, cellY), h10 = read(cellX + grid, cellY);
   const h01 = read(cellX, cellY + grid), h11 = read(cellX + grid, cellY + grid);
-  let h = h00 * (1 - tx) * (1 - ty) + h10 * tx * (1 - ty) + h01 * (1 - tx) * ty + h11 * tx * ty;
+  let h = h00 * (1 - tx) * (1 - ty) + h10 * tx * (1 - ty) + h01 * (1 - tx) * ty + h11 * tx * ty - datumOffset;
   for (let k = 0; k < waterBeds.length; k++) {
-    if (!pointInPolygon({ x: xf, y: yf }, waterBeds[k].points)) continue;
-    const floor = WATER_ANCHOR_FT - LIFT_FT - bedDepthFt(distanceToPath({ x: xf, y: yf }, bedEdges[k]), true, waterBeds[k].flows);
-    if (h > floor) h = floor;
+    const sheet = waterBeds[k].flows ? waterBeds[k].level(xf, yf) : waterBeds[k].uniform;
+    const shifted = sheet - datumOffset;
+    const d = distanceToPath({ x: xf, y: yf }, bedEdges[k]);
+    if (pointInPolygon({ x: xf, y: yf }, waterBeds[k].points)) {
+      const floor = (shifted > HIGH_REACH_TARGET_FT + 15 ? HIGH_REACH_TARGET_FT : shifted) - LIFT_FT - bedDepthFt(d, true, waterBeds[k].flows);
+      if (h > floor) h = floor;
+    } else if (shifted > HIGH_REACH_TARGET_FT + 15 && d <= SHORE_FT) {
+      h -= (shifted - HIGH_REACH_TARGET_FT) * (1 - d / SHORE_FT);
+    }
   }
   return h;
 }
@@ -158,9 +182,9 @@ const LEVEL_TO_PAD = { white: 'Default', default: 'Default', blue: 'Blue', red: 
 const variantForPad = (pad) => LEVEL_TO_PAD[String(pad || '').toLowerCase()] || '';
 const variantForPin = (pin) => ({ a: 'Default', b: 'Blue', c: 'Red', d: 'Yellow', e: 'Black' })[String(pin || '').toLowerCase()] || '';
 const planSchema = holePlan ? (Number(holePlan.schemaVersion) || 1) : 1;
-// Ordinary document layouts carry their own pad and pin too. Only the legacy version-1 plan
-// keeps the old Default behaviour; version 2 and installed-course plans carry the choices.
-const carryVariants = !holePlan || planSchema >= 2;
+// Every plan carries its selected pad and pin. Version 1 keeps hole-order/fallback rules, not
+// the old habit of moving geometry while leaving White/A behind.
+const carryVariants = true;
 const planEntries = holePlan ? (holePlan.layouts || []).map((entry) => ({
   id: entry.id,
   name: entry.name || entry.id,

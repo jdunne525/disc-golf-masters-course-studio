@@ -337,11 +337,11 @@ carved below it. `Shader Graphs/WaterShader` paints a sheet near y 0 and discard
 above it: Knoch Knolls' river sits near y 0 and reads as reflective water, while Dellwood's channel
 written at the survey's height read as nothing over the same mesh its Lit material painted (5.8 m at
 hole 2), and the same channel brought down to about y 0 painted again. Read in game on 2026-12-26.
-`gen-unity-data.cjs` writes the sheet at `WATER_ANCHOR_FT` (1 ft) and floors the bed inside each
-outline at `WATER_ANCHOR_FT - LIFT_FT - bedDepthFt`; the ground outside the outline stays surveyed,
-so trees, hole pads, rocks and signs keep their surveyed heights. The area's banks and `uniformLevelFt`
-are written as sheet-minus-lift, so the builder's `h + liftFt` lands the sheet on the anchor. A map
-whose water already sits near y 0 (Knoch Knolls) is barely changed at all.
+`gen-unity-data.cjs` shifts the whole map down by the datum offset (hole 2's water at
+`WATER_ANCHOR_FT - 5` ft) and floors the bed inside each outline at `sheet - LIFT_FT - bedDepthFt`
+in shifted space, dropping high reaches locally to the same target; the ground outside the
+outline keeps its shifted surveyed shape. The area's banks and `uniformLevelFt` are datum-shifted
+and written as sheet-minus-lift, so the builder's `h + liftFt` lands the sheet on its level.
 
 `water-manifest.json` carries each surface's outline (`{"surfaces":[{"name":"Water Surface 1",
 "outline":[[x,z],...]}]}`, scene metres) plus the depth the bed actually gave: `depthFt` over the
