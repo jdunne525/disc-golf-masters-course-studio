@@ -282,7 +282,7 @@ test("a plan that asks for a tee the document does not carry is refused, not qui
     assert.ok(!fs.existsSync(path.join(dir, "hollow-impossible.json")), "a refused plan writes no course");
 }));
 
-test("a version 1 layout file keeps the behaviour every course had before", () => withTempDir((dir) => {
+test("a version 1 layout file keeps hole order and carries its selected variants", () => withTempDir((dir) => {
     // Version 1 names a tee and pin per hole but no Studio hole: the document's own hole order stays
     // the course, and an unpairable hole keeps its base tee rather than being remapped.
     const v1File = writeJson(dir, {
@@ -298,7 +298,8 @@ test("a version 1 layout file keeps the behaviour every course had before", () =
     const course = readJson(path.join(dir, "hollow-v1.json"));
     assert.strictEqual(course.holes.length, 3, "a version 1 file does not trim the course");
     assert.deepStrictEqual(course.holes.map((h) => h.par), [3, 3, 3], "a version 1 file carries no par override, so the document's pars stand");
-    assert.deepStrictEqual(course.holes.map((h) => h.teeVariant), ["Default", "Default", "Default"], "an unmapped course plays the base course's pads");
+    assert.deepStrictEqual(course.holes.map((h) => h.teeVariant), ["Blue", "Yellow", "Blue"], "the selected pads are written even for a version 1 plan");
+    assert.deepStrictEqual(course.holes.map((h) => h.pinVariant), ["Default", "Blue", "Default"], "the selected pins are written even for a version 1 plan");
 
     const check = run("CourseLayouts.cjs", ["check", "--document", fixtureDoc, "--layout-file", v1File]);
     assert.strictEqual(check.status, 0, check.stderr || check.stdout);
@@ -334,10 +335,55 @@ test("a v1 saved plan disambiguates layouts whose tee positions coincide", () =>
     assert.strictEqual(blue.holes["1"].pin, "a");
     assert.strictEqual(gold.holes["1"].tee, "gold");
     assert.strictEqual(gold.holes["1"].pin, "b");
-    // Recovery keeps the installed course's actual variants; the legacy generator's Default
-    // behaviour is not silently rewritten into a different user customization.
-    assert.strictEqual(blue.holes["1"].pad, "white");
-    assert.strictEqual(gold.holes["1"].pinVariant, "a");
+    // A legacy plan's explicit document selection repairs the old White/A omission; a genuinely
+    // missing pairing still uses the installed fallback in the next test.
+    assert.strictEqual(blue.holes["1"].pad, "blue");
+    assert.strictEqual(blue.holes["1"].pinVariant, "a");
+    assert.strictEqual(gold.holes["1"].pad, "yellow");
+    assert.strictEqual(gold.holes["1"].pinVariant, "b");
+}));
+
+test("a course whose variants were dropped rebuilds them from the matched tee and basket", () => withTempDir((dir) => {
+    // The old generator wrote layout geometry but no tee/pin variants, so every layout
+    // inherited White/A. Reading such a course back must take the pad and pin from the
+    // tee and basket the positions match, not from the Default fallback the course carries.
+    const planFile = writeJson(dir, {
+        schemaVersion: 2,
+        courseId: "dropped-variants",
+        defaultLayout: "layout-blue",
+        layouts: [
+            { id: "layout-blue", name: "Blue", tee: "blue", pin: "A", holeCount: 3,
+              holes: { "1": { source: 1, tee: "blue", pin: "A" }, "2": { source: 2, tee: "blue", pin: "A" }, "3": { source: 3, tee: "blue", pin: "A" } } },
+            { id: "layout-gold", name: "Gold", tee: "gold", pin: "B", holeCount: 3,
+              holes: { "1": { source: 1, tee: "gold", pin: "B" }, "2": { source: 2, tee: "gold", pin: "B" }, "3": { source: 3, tee: "gold", pin: "B" } } },
+        ],
+    }, "dropped.plan.json");
+    const gen = run("UnitySceneBuild/gen-course-json.cjs", [fixtureDoc, "--base-course", "MinokaSprings", "--out", dir, "--layout-file", planFile, "--id", "dropped-variants"]);
+    assert.strictEqual(gen.status, 0, gen.stderr || gen.stdout);
+    const courseFile = path.join(dir, "dropped-variants.json");
+    const course = readJson(courseFile);
+    // Drop every variant the way the old generator did: base holes and overrides alike
+    // fall back to Default, so a layout's tee and pin exist only in its geometry.
+    for (const hole of course.holes) { hole.teeVariant = "Default"; hole.pinVariant = "Default"; }
+    for (const layout of course.layouts) for (const hole of layout.holes || []) { delete hole.teeVariant; delete hole.pinVariant; }
+    writeJson(dir, course, "dropped-variants.json");
+    const recoveredFile = path.join(dir, "recovered.plan.json");
+    const exported = run("CourseLayouts.cjs", ["export", "--document", fixtureDoc, "--course", courseFile, "--plan", planFile, "--out", recoveredFile]);
+    assert.strictEqual(exported.status, 0, exported.stderr || exported.stdout);
+    const recovered = readJson(recoveredFile);
+    const blue = recovered.layouts.find((l) => l.id === "blue");
+    const gold = recovered.layouts.find((l) => l.id === "gold");
+    assert.strictEqual(blue.holes["1"].pad, "blue", "the blue tee position names the Blue pad, not the Default fallback");
+    assert.strictEqual(blue.holes["1"].pinVariant, "a");
+    assert.strictEqual(gold.holes["1"].pad, "yellow", "the gold tee position names the Yellow pad");
+    assert.strictEqual(gold.holes["1"].pinVariant, "b", "the B basket position names the Blue pin");
+    const rebuiltDir = path.join(dir, "rebuilt");
+    const regen = run("UnitySceneBuild/gen-course-json.cjs", [fixtureDoc, "--base-course", "MinokaSprings", "--out", rebuiltDir, "--layout-file", recoveredFile, "--id", "dropped-variants"]);
+    assert.strictEqual(regen.status, 0, regen.stderr || regen.stdout);
+    const rebuilt = readJson(path.join(rebuiltDir, "dropped-variants.json"));
+    assert.deepStrictEqual(rebuilt.holes.map((h) => [h.teeVariant, h.pinVariant]), [["Blue", "Default"], ["Blue", "Default"], ["Blue", "Default"]], "the default layout rebuilds its own tee and pin");
+    const goldEntry = rebuilt.layouts.find((l) => l.id === "gold");
+    assert.deepStrictEqual(goldEntry.holes.map((h) => [h.teeVariant, h.pinVariant]), [["Yellow", "Blue"], ["Yellow", "Blue"], ["Yellow", "Blue"]], "the gold layout rebuilds Yellow tees and Blue pins on every hole");
 }));
 
 test("a legacy saved plan reads the installed fallback instead of inventing a pair", () => withTempDir((dir) => {

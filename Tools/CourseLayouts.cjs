@@ -490,16 +490,12 @@ if (command === 'export') {
                 const savedRow = savedEntry && savedEntry.holes ? (savedEntry.holes[String(pos)] || {}) : {};
                 const hasSavedSource = Number.isFinite(savedRow.source);
                 const hasSavedHoleCount = savedEntry && Number.isInteger(savedEntry.holeCount) && pos <= savedEntry.holeCount;
-                // A row with no tee or pin of its own is a fallback: the layout keeps the base
-                // hole's tee on positions the document does not pair with its tee and pin, so
-                // the installed hole's own coordinates carry it, not a guessed pair.
-                const hasSavedSelection = !!(savedRow.tee || savedRow.pin);
-                // A legacy saved plan names the document's tee and pin but has no mapping. Its
-                // explicit selection is the repair source; an old generator's Default fallback is
-                // not allowed to overwrite that selection with White/A. Schema-2 plans keep the
-                // installed course's actual pad/pin choices, including genuine customizations.
-                const legacySavedPlan = savedPlan && (Number(savedPlan.schemaVersion) || 1) < 2;
-                if (savedEntry && hasSavedSelection && (hasSavedSource || hasSavedHoleCount)) {
+                // A mapping plan names the Studio hole behind this position, so the entry's
+                // own tee and pin (or the row's) pair it even when the row carries no
+                // selection of its own. A row with neither a source nor a hole count
+                // falls through to position matching, where the installed hole's own
+                // coordinates carry it rather than a guessed pair.
+                if (savedEntry && (hasSavedSource || hasSavedHoleCount)) {
                     // The map's saved plan carries the document level and basket position even when
                     // several tee levels share one coordinate. The installed course supplies the
                     // person's current pad, pin variant, par and length on top of that mapping.
@@ -510,11 +506,15 @@ if (command === 'export') {
                     const pin = savedRow.pin || savedEntry.pin || '';
                     const pair = pairingFor(savedLayout, sourceHole, tee, pin);
                     if (!pair) die(`layout ${layout.id} hole ${pos}: the saved plan's ${tee}/${pin} pair is absent from the old document`);
+                    // An installed Default on a tee or basket the document names otherwise
+                    // carries the old generator's fallback, not a person's choice: the matched
+                    // item proves the pad and pin this hole plays, so read them from the item
+                    // instead of leaving White/A behind on a layout that plays red tees.
                     const sel = {
                         tee: String(pair.tee.level || '').toLowerCase(),
                         pin: String(pair.basket.position || '').toLowerCase(),
-                        pad,
-                        pinVariant,
+                        pad: pad === 'white' ? (padForLevel(pair.tee.level) || pad) : pad,
+                        pinVariant: pinVariant === 'a' ? (pinLetterForPin(pair.basket.position) || pinVariant) : pinVariant,
                     };
                     if (sourceHole.number !== pos) sel.source = sourceHole.number;
                     if (Number.isFinite(played.par)) sel.par = Math.round(played.par);
@@ -566,15 +566,18 @@ if (command === 'export') {
                 if (!sourceHole || !belongsToHole(basketItem, teeItem.holeId)) {
                     die(`layout ${layout.id} hole ${pos}: the installed tee and basket do not belong to one Studio hole`);
                 }
-                const repairTee = legacySavedPlan && savedTee && !usedInstalledFallback;
-                const repairPin = legacySavedPlan && savedPin && !usedInstalledFallback;
-                const documentPad = repairTee ? padForLevel(teeItem.level) : '';
-                const documentPin = repairPin ? pinLetterForPin(basketItem.position) : '';
+                // An installed Default on a tee or basket the document names otherwise
+                // carries the old generator's fallback, not a person's choice: the matched
+                // item proves the pad and pin this hole plays, so read them from the item
+                // instead of leaving White/A behind on a layout that plays red tees. A hole
+                // the fallback path picked by its installed variant keeps that variant.
+                const documentPad = !usedInstalledFallback && pad === 'white' ? padForLevel(teeItem.level) || pad : pad;
+                const documentPin = !usedInstalledFallback && pinVariant === 'a' ? pinLetterForPin(basketItem.position) || pinVariant : pinVariant;
                 const sel = {
                     tee: String(teeItem.level || '').toLowerCase(),
                     pin: String(basketItem.position || '').toLowerCase(),
-                    pad: documentPad || pad,
-                    pinVariant: documentPin || pinVariant,
+                    pad: documentPad,
+                    pinVariant: documentPin,
                 };
                 if (sourceHole.number !== pos) sel.source = sourceHole.number;
                 if (Number.isFinite(played.par)) sel.par = Math.round(played.par);

@@ -1433,6 +1433,13 @@ public static class SelfTest
            {"id":"white-a","name":"White A","default":true},
            {"id":"red-b","name":"Red B","holes":[{"hole":2,"par":4,"teeVariant":"Red"}]}]}
         """);
+        File.WriteAllText(Path.Combine(library, "Courses", "z-all-red.json"), """
+        {"schemaVersion":2,"id":"z-all-red","name":"All Red","baseCourse":"CanonPark",
+         "holes":[{"par":3,"lengthMeters":60},{"par":4,"lengthMeters":70}],
+         "layouts":[
+           {"id":"white-a","name":"White A","default":true},
+           {"id":"red-b","name":"Red B","holes":[{"hole":1,"teeVariant":"Red","pinVariant":"Blue"},{"hole":2,"teeVariant":"Red","pinVariant":"Blue"}]}]}
+        """);
         File.WriteAllText(Path.Combine(library, "Courses", "moved-tees.json"), """
         {"schemaVersion":2,"id":"moved-tees","name":"Moved Tees","baseCourse":"CanonPark",
          "mapScene":{"scenePath":"Assets/Scenes/MovedTees.unity","bundlePath":"Maps/moved-tees-map/scene.bundle"},
@@ -1541,6 +1548,21 @@ public static class SelfTest
             Check(form.ImportLayoutCsv("layout,pos,hole,pad,pin,par\nwhite-a,1,,red,c,3\n") == 1, "a row naming another layout lands on that layout");
             Check(form.LayoutCellText(1, "tee") == "Red", "the layout named in the CSV got the red tee", form.LayoutCellText(1, "tee"));
             Check(form.ImportLayoutCsv("layout,pos,hole,pad,pin,par\nnobody-here,1,,red,c,3\n") == 0, "a row naming a layout this course does not have is reported");
+
+            // A layout that overrides every hole's tee and pin must show those values on every
+            // row when it is selected, and White/A again when the default layout is selected.
+            form.ChooseLayoutCourse("z-all-red");
+            form.ChooseLayoutVariant("red-b");
+            Check(form.LayoutCellText(1, "tee") == "Red" && form.LayoutCellText(1, "pin") == "B",
+                "every hole of a layout that overrides every hole reads its tee and pin",
+                $"{form.LayoutCellText(1, "tee")}/{form.LayoutCellText(1, "pin")}");
+            Check(form.LayoutCellText(2, "tee") == "Red" && form.LayoutCellText(2, "pin") == "B",
+                "the second hole reads Red/B too, not the base White/A",
+                $"{form.LayoutCellText(2, "tee")}/{form.LayoutCellText(2, "pin")}");
+            form.ChooseLayoutVariant("white-a");
+            Check(form.LayoutCellText(1, "tee") == "White" && form.LayoutCellText(1, "pin") == "A",
+                "switching back to the default layout restores White/A",
+                $"{form.LayoutCellText(1, "tee")}/{form.LayoutCellText(1, "pin")}");
         }
         finally
         {
