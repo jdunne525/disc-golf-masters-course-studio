@@ -16,10 +16,11 @@ offline pixel parser; no screenshot is ever shown to a model.
    (0.96 when the modification dialog is up, ≤0.19 on menu pages).
    Escape is pressed whenever it is up, and navigation starts only
    after the first clear recheck.
-3. `Up x5, Enter` opens the course list. Wait for the log's
-   `Added '<course>' ...` lines - the cards take a few seconds, and
-   the green surround on the selected card is the same "finished"
-   moment on screen.
+3. `Up x5, Enter` opens the course list. Wait for the green
+   surround of the selected card (`dialog-detect.py --green`: top
+   band ~21k bright-green pixels, vs ~160 while loading) - that is
+   the loading-finished moment, and navigating before it lands on a
+   still-building list.
 4. `Up x5, Down x5, Enter` binds the solo controller and the
    autostart gate starts the named course directly.
 5. Poll the log for `Spawned player on hole`, print the evidence
