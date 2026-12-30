@@ -18,6 +18,8 @@
 /loader-root.txt
 /game-root.txt
 /loader-repo.txt
+# Portal-generated standing instructions for autonomous Tasks; machine/portal metadata, not source.
+/PITHAGORAS_TASKS.md
 *.user
 *.suo
 /_sandbox/
