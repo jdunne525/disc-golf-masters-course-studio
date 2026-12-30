@@ -1,18 +1,59 @@
-# DiscGroundSolver — decompilation (2026-12-30)
+# DiscGroundSolver — full recreation (2026-12-30)
 
 Recovered from the installed `GameAssembly.dll` (IL2CPP) via Cpp2IL/LibCpp2IL
 (`_sandbox/il2cppdump/`) + Capstone disassembly of raw method bytes
-(`_sandbox/il2cppdump/solver-current.txt`, `solver2.txt`), with float constants
-resolved from the PE and call targets resolved to method names
-(`_sandbox/il2cppdump/annotate_calls.py`). An earlier dump (`solver-bytes.txt`) came
-from an older game build and was discarded.
+(`solver-current.txt`, `solver2.txt`, `solver3.txt`), float constants resolved
+from the PE, call targets resolved to method names
+(`_sandbox/il2cppdump/annotate_calls.py`). An earlier dump (`solver-bytes.txt`)
+came from an older game build and was discarded.
 
-Confidence: **exact** = small method, all constants/branches accounted for;
-**lifted** = full pseudocode reconstruction, field names tentative where marked;
-**outline** = structure/constants only.
+Confidence: **exact** = every constant/branch accounted for; **lifted** = full
+pseudocode from register flow (field names `~` are inferred); **outline** =
+structure/constants only. This is a faithful *recreation* of the logic, not
+source — it still cannot run without a native `IGroundShape` and the
+`DiscGroundContact` state machine (see `plans/ground-friction-hard-grass.md`).
 
-Field offsets are from the decompiled layout; names marked `~` are inferred from
-use, not from metadata.
+## Constants (ctor)
+
+`DiscGroundSolver(DiscProfile profile, IGroundShape ground, GroundContact.ISurfaceSource surface, float moldModifier)`:
+
+```csharp
+substeps = 8;            // +0x10
+iterations = 4;          // +0x14
+slop = 0.002f;          // +0x18
+restitutionThreshold = 0.5f;  // +0x1c
+restitutionScale = 1.0f;      // +0x20
+gyroscopic = static Gyroscopic; // +0x24, from static data byte [class+0x98+0x0c]
+patchDegrees = 4.0f;    // +0x28
+profile = profile; ground = ground; surface = surface; moldModifier = moldModifier;
+// contact arrays allocated: cPoint, cNormal, cFriction, cDepth, cNormalImpulse,
+// cTangentImpulse, cTarget, cRestitution, cRolling, cZeta
+// contactPoint/contactNormal initialised from static defaults
+```
+
+Static data (`[class + 0x98]`): +0x00 int `0`, +0x04 float `0.009`, +0x08 float `4.0`,
++0x0c byte `1`, +0x0d byte `1`, +0x10 `Stopwatch` (Timer). Mapping of the five
+values to the declared statics (`SoftGroundHertz`, `SoftMaxDepth`, `SoftMaxPushSpeed`,
+`Gyroscopic`, `GyroscopicNearGround`, `InterimRestitutionScale`, `MaxContacts`)
+is not established; the cctor writes them in that order.
+
+## Instance layout
+
+| Offset | Field |
+|---|---|
+| +0x10 | `substeps` | +0x14 | `iterations` | +0x18 | `slop` |
+| +0x1c | `restitutionThreshold` | +0x20 | `restitutionScale` | +0x24 | `gyroscopic` |
+| +0x28 | `patchDegrees` | +0x30 | `profile` | +0x38 | `ground` |
+| +0x40 | `surface` | +0x48 | `moldModifier` |
+| +0x50 | `cPoint` | +0x58 | `cNormal` | +0x60 | `cFriction` |
+| +0x68 | `cDepth` | +0x70 | `cNormalImpulse` | +0x78 | `cTangentImpulse` |
+| +0x80 | `cTarget` | +0x88 | `cRestitution` | +0x90 | `cRolling` |
+| +0x98 | `cZeta` | +0xa0 | `contactPoint` | +0xa8 | `contactNormal` |
+| +0xb8 | `contactSlipSpeed` |
+
+`DiscGroundState` offsets used: +0x10 `moldModifier`, +0x14 `firstContactPending`,
++0x18 `touchedGround`, +0x1c `groundNormal`, +0x28 `bounceScale`,
++0x2c `rollingResistanceScale`, +0x30 `surfaceRollingResistance`, +0x34 `contactSlipSpeed`.
 
 ## Exact lifts (formulas)
 
@@ -24,9 +65,9 @@ return (surfaceFriction - 0.5f * t) * moldModifier;
 ```
 
 Friction falls linearly with tilt, saturating at **15°**. Flat → full
-`surfaceFriction * moldModifier`; ≥15° (edge-on included) → `(surfaceFriction - 0.5) *
-moldModifier`. Grass edge-on = 0.9 × moldModifier. This caps tangent impulses in the
-solver; it is not a deceleration.
+`surfaceFriction * moldModifier`; ≥15° → `(surfaceFriction - 0.5) * moldModifier`
+(grass edge-on = 0.9 × moldModifier). This caps tangent impulses; it is not a
+deceleration.
 
 ### `GroundContact.Restitution(float softness)`
 
@@ -54,170 +95,231 @@ float e = MathF.Abs(Mathf.Min(restitution, 0.999f));
 return -e / MathF.Sqrt(e * e + MathF.PI * MathF.PI);
 ```
 
-## Instance layout (`DiscGroundSolver`)
+### `DiscProfile.SupportRing(Vector2 dir, out Vector2 normalized)` — exact
 
-| Offset | Field |
-|---|---|
-| +0x10 | `substeps` (int) — outer loop count |
-| +0x14 | `iterations` (int) — inner impulse loop count |
-| +0x18 | `~softMaxDepth fallback` (float) |
-| +0x1c | `~restitutionThreshold` (float) |
-| +0x24 | `gyroscopic` (bool) |
-| +0x30 | `profile` (`DiscProfile`) |
-| +0x38 | `ground` (`IGroundShape`) |
-| +0x50 | `cPoint` (Vector3 array) |
-| +0x58 | `cNormal` (Vector3 array) |
-| +0x60 | `cFriction` (float array) |
-| +0x68 | `cDepth` (float array) |
-| +0x70 | `cNormalImpulse` (float array) |
-| +0x78 | `cTangentImpulse` (Vector3 array) |
-| +0x80 | `cTarget` (Vector3 array) |
-| +0x88 | `cRestitution` (float array) |
-| +0x90 | `cRolling` (float array) |
-| +0x98 | `cZeta` (float array) |
-| +0xa0 | `contactPoint` (Vector3) |
-| +0xa8 | `contactNormal` (Vector3) |
-| +0xb8 | `contactSlipSpeed` (float) |
+Normalises `dir` (fallback `(1, 0)` if length ≤ 1e-6), then scans the profile's
+two ring tables (`+0x10` and `+0x18` float arrays) for the index maximising
+`table1[i] * dir.y + table2[i] * len`. Returns that index.
 
-Static data (`[class + 0x98]`): +0x00 int `0`, +0x04 float `0.009`,
-+0x08 float `4.0`, +0x0c byte `1`, +0x0d byte `1`, +0x10 `Stopwatch` (Timer).
-Exact mapping of these five to the declared statics (`SoftGroundHertz`,
-`SoftMaxDepth`, `SoftMaxPushSpeed`, `Gyroscopic`, `GyroscopicNearGround`,
-`InterimRestitutionScale`, `MaxContacts`) is not established.
+## Helpers
 
-`DiscProfile` fields used: +0x20 `slop` (float). `DiscGroundState` fields used:
-`moldModifier`, `firstContactPending`, `touchedGround`, `groundNormal`,
-`bounceScale`, `rollingResistanceScale`, `surfaceRollingResistance`, `contactSlipSpeed`.
+### `DeepestDepth(Vector3 pos, Quaternion rot, out Vector3 normal)` — lifted
+
+```csharp
+normal = ground.Normal(pos.x, pos.z);            // IGroundShape interface call
+dir = Quaternion.Inverse(rot) * normal;          // disc-local normal
+int idx = profile.SupportRing(dir, out Vector2 n);
+support = (table1[idx], table2[idx]) rotated by rot;   // local disc support point
+world = pos + support;
+return ground.Height(world.x, world.z) - world.y;      // penetration depth
+```
+
+### `FindContacts(Vector3 pos, Quaternion rot, float h, …)` — lifted
+
+```csharp
+int count = patchDegrees > angle ? 3 : 1;       // angle from disc normal vs up
+for (int i = 0; i < count; i++) {
+    float a = baseAngle + i * 2.094395f;        // 120° apart
+    Vector3 support = Rotate(cos(a), sin(a)) * rot + pos;   // ring support point
+    float depth = ground.Height(support.x, support.z) - support.y;
+    if (depth <= -slop) continue;
+    Vector3 n = ground.Normal(support.x, support.z);
+    surface.Sample(support, out friction, out softness, out rolling);  // ISurfaceSource
+    float tilt = angle between disc normal and n (degrees);
+    float f = GroundContact.Friction(friction, tilt, moldModifier);
+    if (firstContactPending) f *= 0.5f;
+    cPoint[i] = support; cNormal[i] = n; cDepth[i] = depth;
+    cFriction[i] = Mathf.Max(0f, f);
+    cRestitution[i] = (1f - softness) * restitutionScale;
+    cRolling[i] = rolling;
+    cNormalImpulse[i] = 0; cTangentImpulse[i] = zero; cTarget[i] = zero;
+}
+return contactCount;
+```
+
+### `ApplyImpulse(Vector3 impulse, Vector3 contactPoint, Quaternion q, Quaternion tensorRotation, Vector3 invInertia, ref Vector3 v, ref Vector3 w)` — lifted
+
+```csharp
+Vector3 r = contactPoint - centreOfMass;          // local frame
+Vector3 torque = Vector3.Cross(r, impulse);
+v += impulse * invMass;
+w += InvInertiaWorld(q, tensorRotation, invInertia, torque);
+```
+
+### `Rotate(Vector3 v, float degrees, Vector3 axis)` — exact
+
+`Quaternion.AngleAxis(degrees * 57.29578f /* rad→deg inverse */, axis) * v` —
+rotates `v` by `degrees` about `axis`.
+
+### `InertiaWorld` / `InvInertiaWorld` — one native body, outline
+
+Transforms a vector between body and world inertia frames using
+`Quaternion.Inverse` and `Quaternion.op_Multiply` with `inertiaTensorRotation`.
+
+### `GyroscopicStep(Quaternion q, Quaternion tensorRotation, Vector3 inertia, Vector3 w, float h)` — outline
+
+Gyroscopic coupling: builds the inertia matrix, inverts it
+(`Matrix4x4.Internal_Inverse`), and integrates `w` with the `w × (I·w)` term.
+Constants: one `1.0`.
+
+### `PushOut(Rigidbody rb)` — lifted
+
+```csharp
+Vector3 pos = rb.position; Quaternion rot = rb.rotation;
+float maxDepth = staticSoftMaxDepth > 0 ? staticSoftMaxDepth : this.??;  // [this+0x18] fallback
+if (DeepestDepth(pos, rot, out n) <= maxDepth) return false;
+pos += n * (depth - maxDepth);
+rb.position = pos; return true;
+```
+
+(Pre-check: returns false early if the disc is more than `slop*1.5 + 0.05` above
+the ground, mirroring `StepInternal`'s early-out.)
 
 ## `StepInternal(Rigidbody rb, DiscGroundState state, float h)` — lifted
 
-Signature from the decompiled stub: `StepInternal(Rigidbody, DiscGroundState, float)`.
-`Step` is a Stopwatch timing wrapper around it.
+`Step` is a `Stopwatch` timing wrapper around it.
 
 ```csharp
-// 1. Snapshot
-if (rb == null || this.ground == null) throw;          // null-check handler
+if (rb == null || ground == null) throw;          // IL2CPP null-check handler
 state.contactSlipSpeed = 0;
 Vector3 pos = rb.position, rot = rb.rotation;
 Vector3 v = rb.linearVelocity, w = rb.angularVelocity;
 float slop = profile.slop;
 
-// 2. Early-out: too far above the ground
-float groundHeight = ground.Height(pos.x, pos.z);
-if (pos.y - groundHeight > slop * 1.5f + 0.05f + h * |v| + slop * |w|)
+// Early-out: too far above the ground
+if (pos.y - ground.Height(pos.x, pos.z) > slop * 1.5f + 0.05f + h * |v| + slop * |w|)
     return false;
 
-// 3. Physics state
-invMass = 1f / rb.mass;
-invInertia = invInertiaTensor * (1 / mass-ish, per component)   // 1/inertiaTensor
-gravity = rb.useGravity ? Physics.gravity : Vector3.zero;
-accForce  = rb.GetAccumulatedForce()  + gravity * mass  (scaled by h)
-accTorque = rb.GetAccumulatedTorque() + gravity-moment terms
-invInertiaWorld = InvInertiaWorld(rotation, inertiaTensorRotation, invInertia)
+// Physics state
+float invMass = 1f / rb.mass;
+Vector3 invInertia = 1f / rb.inertiaTensor;       // per component
+Vector3 gravity = rb.useGravity ? Physics.gravity : Vector3.zero;
+Vector3 accForce  = rb.GetAccumulatedForce()  + gravity * mass;
+Vector3 accTorque = rb.GetAccumulatedTorque() + gravity-moment terms;
 
-// 4. Contact probing
-maxDepth = staticSoftMaxDepth > 0 ? staticSoftMaxDepth : this.???  // [rsi+0x18]
-depth = DeepestDepth(pos, rot, out normal);          // support-ring probe
-if (depth > maxDepth) pos += normal * (depth - maxDepth);   // PushOut-style nudge
-// world-space centre-of-mass position; first-contact flag from state
-contactNormal / contactPoint primed from the ground sample.
+// Contact probing
+float maxDepth = staticSoftMaxDepth > 0 ? staticSoftMaxDepth : this.??;  // [this+0x18]
+if (DeepestDepth(pos, rot, out n) > maxDepth)
+    pos += n * (depth - maxDepth);               // PushOut-style nudge
 
-// 5. Gyroscopic pre-step (only if gyroscopic)
-if (this.gyroscopic && state.firstContactPending)
-    w = GyroscopicStep(q, inertiaTensorRotation, inertiaTensor, w, h);
+if (gyroscopic && state.firstContactPending)
+    w = GyroscopicStep(rot, rb.inertiaTensorRotation, rb.inertiaTensor, w, h);
 
-// 6. FindContacts
-contactCount = FindContacts(pos, rot, h, ...);
-//    fills cPoint/cNormal/cFriction (via GroundContact.Friction)
-//    cDepth/cNormalImpulse(=0)/cTangentImpulse/cTarget/cRestitution/cRolling/cZeta
+int count = FindContacts(pos, rot, h, …);
 
-// 7. Per-contact setup
+// Per-contact setup
 for each contact i:
-    vn = dot(relativeVelocity, normal)               // point velocity at contact
-    if (|vn| > 0) {
-        target = clamp(vn, -restitutionThreshold, ...)   // normal-impulse target
-        cNormalImpulse[i] = (target - vn) / (invMass + rotational term)
-        // rolling target: if vn > 0 use cRolling-based target, else 0
-        // restitution: if vn < -restitutionThreshold, scale by cRestitution
+    float vn = dot(pointVelocity(v, w, cPoint[i]), cNormal[i]);
+    if (vn != 0) {
+        float target = clamp(vn, -restitutionThreshold, +restitutionThreshold);
+        cNormalImpulse[i] = (target - vn) / (invMass + rotationalTerm);
+        if (vn > 0) cTarget[i] = rollingTarget(cRolling[i]);   // rolling
+        else if (vn < -restitutionThreshold) cTarget[i] = cRestitution[i];
         if (soft) cZeta[i] = DampingForRestitution(cRestitution[i]);
     }
-    // cTarget computed from InvInertiaWorld of the tangent direction
+    cTarget[i] = InvInertiaWorld(rot, tensorRotation, invInertia, tangent);
 
-// 8. Substep / iteration loops
-for substep in 0..substeps:
-    for iteration in 0..iterations:
+// Substep × iteration loop (8 × 4)
+for (int s = 0; s < substeps; s++) {
+    for (int it = 0; it < iterations; it++) {
         for each contact:
-            // recompute point velocity from current v/w, apply normal impulse
-            // with Softness(hertz, zeta, h) bias/mass/impulse scales,
-            // tangent impulse capped by cFriction * |normalImpulse|
-//    after iterations: apply accumulated delta-v / delta-w (position advance
-//    via Rotate() about the contact normal, then DeepestDepth re-probe)
+            // recompute point velocity from current v/w
+            // normal impulse with Softness(hertz, zeta, h) bias/mass/impulse scales
+            // tangent impulse capped by cFriction[i] * |normalImpulse|
+    }
+    // advance position by Rotate() about the contact normal, re-probe DeepestDepth
+}
 
-// 9. Commit
+// Commit
 rb.position = pos; rb.rotation = rot;
-rb.AddForce(deltaForce, ForceMode.VelocityChange-ish);   // velocity delta
-rb.AddTorque(deltaTorque);                                // angular velocity delta
+rb.AddForce(deltaForce, velocityChange);   // velocity delta
+rb.AddTorque(deltaTorque);                 // angular velocity delta
 if (state.firstContactPending) {
-    state.contactPoint / contactNormal / bounceScale / rollingResistanceScale /
-    surfaceRollingResistance written from the deepest contact;
+    state.contactPoint = deepest contact point;
+    state.contactNormal = deepest contact normal;
+    state.bounceScale / rollingResistanceScale / surfaceRollingResistance = deepest contact;
     state.firstContactPending = false;
 }
-return touchedGround;   // set from contactCount > 0
+return count > 0;
 ```
 
-Key behaviours visible in the lift: the solver works on **velocity deltas**
-(`AddForce`/`AddTorque` with a `VelocityChange`-style flag), not on absolute
-velocities; it recomputes `DeepestDepth` every substep; and it only writes
-`DiscGroundState` on the first contact of a landing (`firstContactPending`).
+Residual uncertainty: the exact split of `accForce`/`accTorque` gravity terms,
+the `vn` clamp sign convention, and the softness `hertz`/`zeta` source values
+(`SoftGroundHertz` static, 0.009) inside the iteration loop are reconstructed
+from register flow, not verified against a reference.
 
-## Helpers — outline
+## `DiscGroundContact` — state machine
 
-- **`Depth`** — wrapper → `DeepestDepth(pos, rot, out normal)`.
-- **`DeepestDepth`** — probes the ground shape over `DiscProfile.SupportRing`
-  (support points rotated by the disc quaternion), returns deepest penetration.
-- **`FindContacts`** — scans the support ring, builds contact arrays; calls
-  `GroundContact.Friction` per contact (tilt from the disc normal vs ground
-  normal, `2.094395 ≈ 2π/3` angular step).
-- **`ApplyImpulse`** — linear + angular impulse via `InvInertiaWorld`.
-- **`Rotate`** — rotates a vector by an angle about an axis
-  (`Quaternion.AngleAxis`, 57.29578 deg→rad).
-- **`GyroscopicStep`** — inertia/gyroscopic coupling: `w` update through
-  `Matrix4x4.Inverse` of the inertia tensor rotation.
-- **`InertiaWorld` / `InvInertiaWorld`** — one native body, shared; transforms
-  a vector between body and world inertia frames via quaternion inverse/multiply.
-- **`PushOut`** — early-out at `slop * 1.5 + 0.05`; if `DeepestDepth` exceeds the
-  soft max depth, moves the rigidbody by `normal * (depth - max)`; returns bool.
+### `FixedUpdate` — lifted
 
-## `DiscGroundContact` — the state machine (outline)
+```csharp
+if (rb == null || rb.isKinematic || disc == null || !disc.active) { fire Left if onGround; return; }
+if (ChainRig.OwnsStep(rb)) { fire Left if onGround; return; }
+SurfaceMapper mapper = SurfaceMapper.Under(rb.position);
+if (mapper != this.mapper) this.mapper = mapper;
+if (mapper != null && !IgnoresTerrainOf(mapper)) {
+    DiscProfile profile = DiscProfiles.For(moldType);
+    IGroundShape shape = mapper.GroundShape;
+    float moldMod = state != null ? state.moldModifier : 1.0f;
+    solver = new DiscGroundSolver(profile, shape, mapper, moldMod);
+    solver.restitutionScale = state.bounceScale * 0.25f;   // [state+0x24] * 0.25 (uncertain)
+    if (solver.Step(rb, state, Time.fixedDeltaTime)) {
+        if (stepsOffGround < 3 && solver.contactSlipSpeed < 1.0f) { /* no Landed yet */ }
+        else {
+            Landed(contactPoint, contactNormal, slipSpeed, velocity);
+            stepsOffGround = 0; onGround = true;
+            Touching(contactPoint);
+        }
+    } else {
+        stepsOffGround++;
+        if (stepsOffGround >= 3 && onGround) { Left(); onGround = false; }
+    }
+}
+```
 
-- **`FixedUpdate`**: if kinematic or chain-rig-owned, skip. `mapper = SurfaceMapper.Under(rb.position)`;
-  skip if `IgnoresTerrainOf(mapper)` (terrain ignored via `Physics.IgnoreCollision`
-  from `BeginThrow`); `profile = DiscProfiles.For(mold)`; `shape = mapper.GroundShape`;
-  `solver = new DiscGroundSolver(profile, shape, surfaceSource, moldModifier)`;
-  `solver.Step(rb, state, Time.fixedDeltaTime)`.
-- **`BeginThrow`**: `ReleaseIgnored()` then `Physics.IgnoreCollision` between the
-  disc and terrain colliders (so PhysX does not fight the solver).
-- **`AfterPhysicsSteps`**: thin wrapper (112 bytes) that runs the post-physics
-  `PushOut`/state update after `FixedUpdate`.
+### `BeginThrow` — outline
+
+`ReleaseIgnored()` (restores `Physics.IgnoreCollision`), then iterates terrain
+colliders and calls `Physics.IgnoreCollision(rb, collider)` for enabled, active
+colliders — so PhysX does not fight the solver.
+
+### `IgnoresTerrainOf(SurfaceMapper)` — outline
+
+Returns true when the mapper's terrain collider is in the ignored-terrain set
+built by `BeginThrow`.
+
+### `AfterPhysicsSteps` — outline
+
+Returns an iterator state object (`+0x10 = 0`, `+0x20 = this`); the coroutine
+waits until physics has run, then `PushOut` runs. (The decompiled class also
+carries a `_KeepCheckingIfInWater` iterator for water checks.)
+
+## `DiscProfiles.For(int moldType)` — lifted
+
+Static cache per mold type (0, 1, …). Builds a `DiscProfile` from two static
+float arrays (ring cos/sin tables at static +0x00/+0x08 and +0x10/+0x18),
+computes `reach` = max ring radius, caches at static +0x30/+0x38.
 
 ## `DiscFlightBehaviour.GroundResistance` — outline
 
-Reads mass, `Physics.gravity`, angular velocity, rotation, inertia tensor
-rotation, and `Time.fixedDeltaTime`; computes a spin-decay torque through the
-inertia tensor and writes `rb.angularVelocity`. This is the game's rolling/
-ground spin resistance — it is driven by `DiscGroundContact` state
-(`groundBlend`, `RollingResistanceScale`/`RollingResistanceFadeSlip`), which is
-shut on imported maps because the solver never runs.
+Gated by `groundBlend > 0` and a non-null ground state. Resistance torque:
 
-## Implications for the ground-friction plan
+```csharp
+float scale = mass * |gravity| * state.surfaceRollingResistance
+            * state.rollingResistanceScale * staticScale * 0.5f
+            * groundBlend * fade;
+fade = staticFade > 0 ? clamp(1 - state.contactSlipSpeed / staticFade, 0, 1) : 1;
+w -= resistanceTorqueThroughInertiaTensor(w, h);   // writes rb.angularVelocity
+```
 
-- Bounce: `e = 1 - softness` (grass 0.429) — already corrected in the plan.
-- Friction: `GroundContact.Friction` only drops 0.5 × moldModifier at 15°+ tilt;
-  the solver caps impulses, so a velocity-space decel model must be calibrated
-  in game, not derived from the coefficient.
-- The solver's real work is velocity-delta integration with inertia, gyroscopic
-  coupling and a softness spring — the plan's per-step horizontal deceleration +
-  single first-contact reflection is a deliberate, much coarser approximation.
-- `StepInternal`'s early-out (`pos.y - ground.Height(x,z) > slop*1.5 + 0.05 +
-  h*|v| + slop*|w|`) is the shape the plan's contact gate should mirror: a gap
-  scaled by speed, not a fixed 0.55 m window.
+This is the rolling/spin resistance driven by `DiscGroundContact` state, which
+never exists on imported maps because the solver never runs.
+
+## `SurfaceMapper` seams (for context)
+
+`Under(Vector3)` returns the mapper whose terrain bounds contain the point;
+`Sample(worldPos, out friction, out softness, out rollingResistance)` resolves
+the surface from `surfaceMappingList`; `GroundShape` returns `terrainShape`
+(`TerrainGroundShape`) or `groundShape` (`IceOverlayGroundShape`). The loader's
+bridge patches these seams because `DiscGroundContact` needs a native
+`IGroundShape` the mod cannot supply.
