@@ -158,12 +158,14 @@ awareness. All tuning constants live in one place in `ImportedSurfaceFriction`
 
 | Constant | Start value | Range to tune | Meaning |
 |---|---|---|---|
-| `HardGrassDeceleration` | 3.0 m/s² | 2.0–4.0 | Base ground deceleration, all surfaces, all maps |
-| `RollingFactor` | 0.45 | 0.3–0.6 | Multiplier when the disc is edge-on (rolling) |
-| `ContactGapMeters` | 0.12 | 0.08–0.20 | Max gap above ground before friction applies (was 0.55) |
+| `HardGrassDeceleration` | 6.0 m/s² | 4.0–8.0 | Base (sliding/flat) ground deceleration, all surfaces, all maps. Target: a flat landing from 15 m/s stops in ~12–18 m (current grass value gives 8.2 m) |
+| `RollingFactor` | 0.40 | 0.30–0.55 | Multiplier when the disc is edge-on (rolling). Target: a roller from 15 m/s travels ~35–50 m (decel ≈ 2.4 m/s² at the start values) |
+| `ContactGapMeters` | 0.12 | 0.08–0.20 | Max gap above ground before friction applies (was 0.55); see the centre-height note under Rollers |
 | `MaxFallingSpeed` | 0.5 m/s | 0.0–1.0 | Apply only when `velocity.y <= MaxFallingSpeed` |
 | `FadeStartSpeed` | 1.5 m/s | 1.0–2.5 | Deceleration fades linearly to 0 at 0.3 m/s |
 | `MinSupportNormalY` | 0.5 | unchanged | Keep the upward-facing gate |
+| `BounceThreshold` | 1.0 m/s | 0.5–2.0 | Minimum normal impact speed for a bounce (see Bounce) |
+| `Restitution` | from `GroundContact.Restitution(grass softness)` | clamped 0–0.5 | Normal-velocity reflection coefficient on first contact (see Bounce) |
 
 Slope term: add gravity's component along the ground-surface tangent to the
 deceleration (uphill adds, downhill subtracts, clamped so downhill never accelerates
@@ -205,11 +207,67 @@ while `Classify` itself stays for effect/audio presentation. If Phase 0 shows
 `GroundResistance` does not run, this is a no-op safety measure; if it does run, it
 prevents a second, per-type friction layer.
 
+## Rollers — how they should work
+
+A roller is thrown low and flat, arrives rim-first, and travels on its edge, spinning
+about a horizontal axis, with almost no lift. That needs three things the current code
+has none of:
+
+1. **Low resistance while edge-on.** Rolling resistance (the game's `Surface.rollingResistance`
+   = 0.300, scaled by `DiscFlightBehaviour.RollingResistanceScale`/`RollingResistanceFadeSlip`)
+   is far below sliding friction. Current code applies full `mu*g` (13.73 m/s²) whether
+   the disc is flat or on its rim, so a roller is stopped in under a second.
+2. **Rolling detection.** Decide at first contact from the angle between the disc's
+   up-vector (`transform.up`) and the hit normal: edge-on when the angle is at or above
+   the game's `EdgeOnFrom`/`EdgeOnFull` thresholds (read live in Phase 0; fallback 60°).
+   Latch the decision for the landing episode — a rolling disc wobbles, and re-testing
+   every step would flip it back to full friction mid-roll. Unlatch when the disc leaves
+   the ground or drops below the fade speed. While latched, decel is
+   `HardGrassDeceleration * RollingFactor` plus the slope term.
+3. **Centre height.** An edge-on disc's centre sits ~one radius above the ground; a flat
+disc's centre sits ~half its thickness above it. A single fixed ray gap either misses
+   edge-on contact or applies friction too early. Phase 0 logs the actual hit distance
+   at first contact for flat vs edge-on landings; the contact test then uses a gap
+   scaled by tilt (flat gap for flat discs, radius-scaled gap for edge-on discs), or the
+   per-episode latch set at first contact.
+
+Known limit: without the game's solver, nothing actively keeps the disc on its edge —
+PhysX may flatten it on contact, after which the latch is what preserves the roll.
+Orientation is not forced; if Phase 0 shows discs flattening immediately, that is a
+separate follow-up (small corrective torque while latched), not part of this change.
+
+## Bounce — restitution on hard ground
+
+Currently there is **no bounce at all**: `ImportedSurfaceFriction` only scales the
+horizontal velocity and never touches `velocity.y`, and the ground `MeshCollider` uses
+Unity's default `PhysicMaterial` (bounciness 0) via an unassigned `sharedMaterial`. On
+built-in courses the bounce comes from the `DiscGroundSolver`, which reflects the
+normal velocity component with restitution derived from the surface's softness
+(`GroundContact.Restitution(softness)`, `DiscGroundState.bounceScale`,
+`firstContactPending` — one bounce per landing, not per step).
+
+Proposed, in the same first-contact edge as the effect and friction:
+
+- Compute the normal impact speed `vn = velocity · hit.normal` at first contact. If
+  `vn < -BounceThreshold`, reflect it: `velocity -= (1 + e) * vn * hit.normal`, with
+  `e = GroundContact.Restitution(grass softness)` (clamped 0–0.5; constant fallback
+  0.25 if the static call is unavailable). A drive hitting at `vy = -6 m/s` with `e ≈ 0.25`
+  rebounds at +1.5 m/s and rises ~0.11 m — a visible bounce, then a second, softer
+  contact below threshold that settles.
+- Only on the first contact of an episode (re-arm when the disc leaves the ground).
+  Reflecting every step would jitter the disc on the ground forever.
+- Horizontal speed is left to the friction model on that step; angular velocity is
+  untouched initially (spin decay stays with `DiscFlightBehaviour`).
+- PhysX bounciness on the ground material stays **0** deliberately, so the reflection
+  above is the single source of bounce and cannot double-bounce with a `PhysicMaterial`.
+  Phase 0 logs the disc rigidbody's material bounciness to confirm nothing else bounces.
+
 ## Exact change list (implementation session)
 
 1. `Runtime/ImportedSurfaceFriction.cs` — replace the `mu * g` block with the model
-   above; add episode/landing tracking; move the `SpawnGroundEffect` call to the
-   landing edge; keep `LastStep` dedupe and the exception guard. Delete the now-unused
+   above (slope term, rolling latch, fade, contact gate); add landing-episode tracking
+   and the first-contact restitution reflection; move the `SpawnGroundEffect` call to
+   the landing edge; keep `LastStep` dedupe and the exception guard. Delete the now-unused
    per-type `mu` lookup from the friction path (keep `Classify`/`SurfaceFor` calls only
    for the effect, if any).
 2. `Runtime/ImportedSurfaceSupport.cs` — `SupplySurfaceValues`: always use the Grass
@@ -235,7 +293,9 @@ prevents a second, per-type friction layer.
   throwing a roller, a drive, and a flat putter at the ground. Close the game when the
   data is collected.
 - **Phase 1 — friction model** (changes 1–2). Build with the installed game's interop;
-  tune `HardGrassDeceleration`/`RollingFactor` from Phase 0 numbers.
+  tune `HardGrassDeceleration`/`RollingFactor` from Phase 0 numbers. Verify: roller
+  distance (target 35–50 m from 15 m/s), flat landing stop (target 12–18 m), and a
+  hard-hit drive visibly bouncing once before settling.
 - **Phase 2 — landing-edge effect** (change 1, effect half). Verify one burst per
   landing, not a trail of bursts.
 - **Phase 3 — audio** (change 3, per Phase 0 evidence).
