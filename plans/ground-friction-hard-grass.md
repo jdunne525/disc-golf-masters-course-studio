@@ -165,7 +165,7 @@ awareness. All tuning constants live in one place in `ImportedSurfaceFriction`
 | `FadeStartSpeed` | 1.5 m/s | 1.0–2.5 | Deceleration fades linearly to 0 at 0.3 m/s |
 | `MinSupportNormalY` | 0.5 | unchanged | Keep the upward-facing gate |
 | `BounceThreshold` | 1.0 m/s | 0.5–2.0 | Minimum normal impact speed for a bounce (see Bounce) |
-| `Restitution` | from `GroundContact.Restitution(grass softness)` | clamped 0–0.5 | Normal-velocity reflection coefficient on first contact (see Bounce) |
+| `Restitution` | `1 - softness` (decompiled, `docs/SOLVER-DECOMPILATION.md`): grass **0.429** | clamped 0–0.5 | Normal-velocity reflection coefficient on first contact (see Bounce). Call the game's own `GroundContact.Restitution(grass softness)`; the 0.25 fallback in earlier drafts was wrong |
 
 Slope term: add gravity's component along the ground-surface tangent to the
 deceleration (uphill adds, downhill subtracts, clamped so downhill never accelerates
@@ -175,6 +175,10 @@ against the hit normal (edge-on when the disc's up-vector is far from the surfac
 mirroring the game's `EdgeOnFrom`/`EdgeOnFull` idea. If orientation proves unreliable in
 Phase 0, ship the single deceleration without the rolling factor rather than guessing —
 the single value alone already fixes the roller complaint relative to 13.73 m/s².
+Decompiled note (`docs/SOLVER-DECOMPILATION.md`): the game's own friction only drops by
+0.5 × moldModifier once tilt ≥ 15°, so `RollingFactor` must be calibrated in game; it
+cannot be derived from the friction coefficient, which caps impulses rather than
+decelerating the disc.
 
 Effect change: edge-trigger on first grounded step of a landing episode (track a
 per-disc "was airborne" flag, reset when the raycast finds no ground or `velocity.y`
@@ -250,10 +254,11 @@ Proposed, in the same first-contact edge as the effect and friction:
 
 - Compute the normal impact speed `vn = velocity · hit.normal` at first contact. If
   `vn < -BounceThreshold`, reflect it: `velocity -= (1 + e) * vn * hit.normal`, with
-  `e = GroundContact.Restitution(grass softness)` (clamped 0–0.5; constant fallback
-  0.25 if the static call is unavailable). A drive hitting at `vy = -6 m/s` with `e ≈ 0.25`
-  rebounds at +1.5 m/s and rises ~0.11 m — a visible bounce, then a second, softer
-  contact below threshold that settles.
+  `e = GroundContact.Restitution(grass softness)` = **1 − softness = 0.429** for grass
+  (decompiled, `docs/SOLVER-DECOMPILATION.md`; clamped 0–0.5). A drive hitting at
+  `vy = -6 m/s` rebounds at +2.57 m/s and rises ~0.34 m — a visible bounce, then a
+  second, softer contact below threshold that settles. (The 0.25 fallback in earlier
+  drafts was wrong.)
 - Only on the first contact of an episode (re-arm when the disc leaves the ground).
   Reflecting every step would jitter the disc on the ground forever.
 - Horizontal speed is left to the friction model on that step; angular velocity is
