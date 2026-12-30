@@ -2811,7 +2811,7 @@ public static class ThunderHollowBuilder
         // slab. A solid white texture carries the tint (an empty _BaseMap slot draws the
         // magenta missing-texture fill).
         waterMat.SetTexture("_BaseMap", SolidTextureAsset());
-        waterMat.SetColor("_BaseColor", new Color(0.55f, 0.65f, 0.72f, 0.35f));
+        waterMat.SetColor("_BaseColor", new Color(0.16f, 0.16f, 0.16f, 0.35f));
         waterMat.SetColor("_SpecularColor", Color.white);
         waterMat.SetFloat("_Smoothness", 0.97f);
         waterMat.SetFloat("_Metallic", 0f);

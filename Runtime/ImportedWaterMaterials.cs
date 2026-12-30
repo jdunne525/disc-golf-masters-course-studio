@@ -124,9 +124,9 @@ internal static class ImportedWaterMaterials
     /// against the scene's y 0 plane and discards sheets written high above it,
     /// so a tile at a high reach (Dellwood's channel at 5.8 m) painted as
     /// nothing on it while the same mesh painted on Lit. This keeps the URP Lit
-    /// shader the builder shipped and sets the water look on it: a pale,
-    /// unsaturated grey-blue at alpha 0.35 over the muddy bed (much less blue
-    /// and more translucent than a saturated slab), smoothness 0.97 and white
+    /// shader the builder shipped and sets the water look on it: dark neutral
+    /// grey at alpha 0.35 over the muddy bed (no blue in the base colour, so
+    /// only the sky reflection can make it blue), smoothness 0.97 and white
     /// specular for a mirror-like sky reflection, environment reflections on.
     /// Original
     /// state is snapshotted
@@ -151,9 +151,10 @@ internal static class ImportedWaterMaterials
         {
             original = new Material(material);
             if (material.HasProperty("_BaseColor"))
-                // Pale grey-blue, not saturated blue: at alpha 0.35 the sky reflection
-                // and the muddy bed show through, the way the game's water reads.
-                material.SetColor("_BaseColor", new Color(0.55f, 0.65f, 0.72f, 0.35f));
+                // Dark neutral grey, no blue at all: at alpha 0.35 the sky reflection
+                // and the muddy bed show through, and the reflection makes the water
+                // blue only when the sky is blue, the way the game's water reads.
+                material.SetColor("_BaseColor", new Color(0.16f, 0.16f, 0.16f, 0.35f));
             if (material.HasProperty("_Smoothness")) material.SetFloat("_Smoothness", 0.97f);
             if (material.HasProperty("_SpecularColor")) material.SetColor("_SpecularColor", new Color(1f, 1f, 1f, 1f));
             if (material.HasProperty("_Metallic")) material.SetFloat("_Metallic", 0f);

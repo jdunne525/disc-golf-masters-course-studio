@@ -160,7 +160,7 @@ Check(!ImportedWaterMaterials.IsWaterMaterial(tile), "A water tile is not a game
 Check(!ImportedWaterMaterials.IsWaterTileMaterial(new Material(litShader) { name = "Water Surface Mat 2" }), "Only the exact tile name is a tile");
 Check(ImportedWaterMaterials.DressWaterTile(tile, out var tileDiagnostic) && tileDiagnostic.Contains("local level"), "The tile is dressed in place");
 Check(tile.shader == litShader && tile.renderQueue == 3000 && tile.GetTag("RenderType", false, "") == "Transparent", "Dressing keeps the Lit shader and makes the tile transparent");
-Check(tile.GetColor("_BaseColor") == new Color(0.55f, 0.65f, 0.72f, 0.35f) && tile.GetFloat("_Smoothness") == 0.97f && tile.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT"), "Dressing sets the pale, translucent, mirror-like reflective water look");
+Check(tile.GetColor("_BaseColor") == new Color(0.16f, 0.16f, 0.16f, 0.35f) && tile.GetFloat("_Smoothness") == 0.97f && tile.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT"), "Dressing sets the dark grey, translucent, mirror-like reflective water look");
 Check(!ImportedWaterMaterials.DressWaterTile(tile, out var tileRepeat) && tileRepeat == null, "Repeated tile dressing is a silent no-op");
 Check(!ImportedWaterMaterials.DressWaterTile(new Material(sourceWaterShader) { name = "Water Surface Mat" }, out var tileWrongShader) && tileWrongShader == null, "A tile on a non-Lit shader is left untouched");
 
