@@ -39,12 +39,17 @@ material, `Water Surface Mat`, and the loader **dresses that tile in place** ins
 rebinding it. Dressing (`ImportedWaterMaterials.DressWaterTile`) keeps the URP Lit shader
 and sets the water look on it: dark neutral grey `_BaseColor` (no blue at all) at alpha 0.35
 over the muddy bed, so only the sky reflection can make it blue, `_Smoothness` 0.97 and white
-specular for a mirror-like sky reflection
-and white `_SpecularColor` with environment reflections so the sky reflects off it, transparent
+`_SpecularColor` with environment reflections for a mirror-like sky reflection, transparent
 render queue 3000, and (on fresh builds) a ripple `_BumpMap` so it breaks up under the sun.
 The sheet's vertices already carry its local height, so a high reach (Dellwood's channel at
 5.8 m) paints exactly like a low one. The log line is `water tiles dressed on local levels=1`.
 Original material state is snapshotted and restored at course cleanup, like a migration.
+
+**Read in game 2026-12-29/30 (Dellwood hole 2):** the appearance is right — mirror-like
+reflection, pale and translucent, dark grey base with blue only from the sky — and must not
+change. The height was about 3 ft too high over the banks; that was fixed by `LIFT_FT` going
+from 1.5 ft to -1.5 ft (see **Level** above), which moves only the sheet. Re-check the height
+on the next hole 2 look; do not retune the colour or smoothness.
 Gameplay water is unaffected: hazards and OB follow the sheet's own triangle heights via
 `water-manifest.json`, at any elevation.
 
@@ -63,9 +68,13 @@ surface as a hazard from the outlines in `water-manifest.json` beside the bundle
 Studio's document gives an outline, not a depth. Three separate jobs, all in the import chain:
 
 **Level.** `Tools/UnitySceneBuild/waterBed.cjs` reads the banks `OUTER_BANK_FT` (14 ft) *past* the
-outline — a bank is land, and the survey flattens anything under water — and lifts the lowest of them
-by `LIFT_FT` (1.5 ft). Still water keeps one level; a river slopes along its banks, which the scene
-builder recomputes per cell from the nearest bank within `REACH_FT`.
+outline — a bank is land, and the survey flattens anything under water — and sets the sheet at the
+lowest of them plus `LIFT_FT` (-1.5 ft), so the sheet lies 1.5 ft under the lowest nearby bank and
+the banks rise out of the water. Still water keeps one level; a river slopes along its banks, which
+the scene builder recomputes per cell from the nearest bank within `REACH_FT`. The lift went
+0.7 ft → 1.5 ft → -1.5 ft as reads in game moved from "sheet under the ground beside the channel"
+to "about 3 ft too high over the banks" (Dellwood hole 2, 2026-12-29/30); the bed floor is
+`level - LIFT_FT - bedDepthFt`, so the bed does not move when the lift changes — only the sheet does.
 
 **Bed.** The heightmap inside the outline is carved under that level so the water has real depth: the
 floor is `level - LIFT_FT - bedDepthFt(distance to the outline)`, floored at `BED_FLOOR_FT`. Texels

@@ -16,16 +16,16 @@
 
 // How far round a spot its banks set its level (ft), and how far over its banks' level it lies (ft).
 //
-// Studio lifts its sheet 0.2 ft over the banks it reads. The import chain lifts 1.5 ft: read in game
-// on Knoch Knolls hole 3 on 2026-12-23 the draped sheet lay just past the mud at the bank - the river
-// edge read as wet ground with a thin film over it - and the report asked for the level about six
-// inches higher, which the 0.7 ft lift gave. Read on The Canyons at Dellwood hole 2 later the same
-// month the sheet still lay under the ground beside the channel, so the lift went to a foot and a
-// half: the sheet now sits at the lip of the bank rather than in the trough the survey left there.
-// The lift costs nothing on high ground: water is still asked for only where the ground lies below
-// the level.
+// Studio lifts its sheet 0.2 ft over the banks it reads. The import chain went through 0.7 ft
+// (Knoch Knolls hole 3, 2026-12-23, asked for about six inches higher) and 1.5 ft (Dellwood hole 2,
+// later that month, the sheet lay under the ground beside the channel, so it sat at the lip of the
+// bank). Read in game on 2026-12-29/30 the tile's appearance was right but the sheet sat about
+// 3 ft too high over the banks, so the lift is now -1.5 ft: the sheet lies 1.5 ft under the
+// lowest bank within reach and the banks rise out of the water. The bed floor is sheet - lift -
+// bedDepth, so the bed does not move when the lift changes; only the sheet does. The lift costs
+// nothing on high ground: water is still asked for only where the ground lies below the level.
 const REACH_FT = 90;
-const LIFT_FT = 1.5;
+const LIFT_FT = -1.5;
 // How far past the drawn outline the banks are read from (ft). The survey flattens a water body - it
 // cannot see under it - so sampling the outline itself reads the channel's flattened bottom, not a
 // bank, and every spot within reach of that lowest point inherits it. On The Canyons at Dellwood the

@@ -408,7 +408,9 @@ test("a stream line is draped at its drawn width, and its bed is floored", () =>
     const beds = withWaterBeds(doc.terrainHeights, grid, { minX: 0, maxX: 330, minY: 0, maxY: 330 }, polys, at);
     const level = waterLevel(polys[0].points, at);
     assert.ok(level.flows, "a stream line is a flowing outline, so its bed shelves at the channel rate");
-    assert.ok(LIFT_FT >= 0.7, `the sheet lies ${LIFT_FT} ft over its banks; Knoch Knolls read about six inches under where a player expects the river`);
+    // The sheet lies 1.5 ft under its banks: read in game on Dellwood hole 2 the +1.5 ft lift
+    // sat about 3 ft too high over the banks, so the lift is -1.5 ft and the banks rise out.
+    assert.strictEqual(LIFT_FT, -1.5, `the sheet lies ${LIFT_FT} ft over its banks`);
     assert.ok(Math.abs(level.level(44, 121) - 10 - LIFT_FT) < 0.01, `level ${level.level(44, 121).toFixed(2)} ft over the surveyed bank, lift ${LIFT_FT} ft`);
     const bedHere = beds.heights["44,121"];
     const depth = level.level(44, 121) - bedHere;

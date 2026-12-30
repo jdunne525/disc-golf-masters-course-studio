@@ -257,13 +257,13 @@ sheet's local level - at any elevation - instead of rebinding it to the game's y
 and registers hazards. The drape sits at the level Studio
 would show, not at the surveyed ground: `Tools/UnitySceneBuild/waterBed.cjs` ports Studio's
 `lib/waterBed.ts` - banks within 90 ft set a flowing outline's level, a still area flattens to the
-level of the ground around its edge, and the sheet lies `LIFT_FT` over those banks. Studio lifts
-0.2 ft; the import chain lifts 1.5 ft. The first lift was 0.7 ft, because read in game on Knoch
-Knolls hole 3 on 2026-12-23 the sheet lay just past the mud at the bank and the report asked for
-about six inches more; read on The Canyons at Dellwood hole 2 on 2026-12-25 the sheet still lay
-under the ground beside the channel, so the lift went to a foot and a half and the sheet sits at
-the lip of the bank instead of in the trough the survey left there. Water is still asked for only
-where the ground lies below the level, so the lift cannot float water over a bank. The bed is carved
+level of the ground around its edge, and the sheet lies at those banks plus `LIFT_FT`. Studio
+lifts 0.2 ft; the import chain went 0.7 ft (Knoch Knolls hole 3, 2026-12-23, asked for about six
+inches higher) and 1.5 ft (Dellwood hole 2, 2026-12-25, the sheet lay under the ground beside
+the channel), then -1.5 ft on 2026-12-29/30 when the tile's appearance was right but the sheet
+sat about 3 ft too high over the banks. The bed floor is `sheet - LIFT_FT - bedDepthFt`, so the
+lift moves only the sheet, not the bed. Water is still asked for only where the ground lies
+below the level, so the lift cannot float water over a bank. The bed is carved
 up to 9 ft under that level, shallowing from the bank - Studio's 0.5 ft per foot for still water, and
 1 ft per foot (`CHANNEL_SHELVE_FT_PER_FT`) down a river, never shallower than 0.5 ft - so water lies
 in a channel instead of reading as wet ground. Height sampling for the terrain, the tee and basket
