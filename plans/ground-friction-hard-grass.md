@@ -160,7 +160,7 @@ awareness. All tuning constants live in one place in `ImportedSurfaceFriction`
 |---|---|---|---|
 | `HardGrassDeceleration` | 6.0 m/s² | 4.0–8.0 | Base (sliding/flat) ground deceleration, all surfaces, all maps. Target: a flat landing from 15 m/s stops in ~12–18 m (current grass value gives 8.2 m) |
 | `RollingFactor` | 0.40 | 0.30–0.55 | Multiplier when the disc is edge-on (rolling). Target: a roller from 15 m/s travels ~35–50 m (decel ≈ 2.4 m/s² at the start values) |
-| `ContactGapMeters` | 0.12 | 0.08–0.20 | Max gap above ground before friction applies (was 0.55); see the centre-height note under Rollers |
+| `ContactGapMeters` | 0.12 | 0.08–0.20 | Max gap above ground before friction applies (was 0.55); see the centre-height note under Rollers. Decompiled `StepInternal` early-out (`docs/SOLVER-DECOMPILATION.md`): the solver ignores the disc when `pos.y − ground.Height(x,z) > slop·1.5 + 0.05 + h·\|v\| + slop·\|ω\|` — i.e. the contact window scales with speed; consider mirroring that shape instead of a fixed gap |
 | `MaxFallingSpeed` | 0.5 m/s | 0.0–1.0 | Apply only when `velocity.y <= MaxFallingSpeed` |
 | `FadeStartSpeed` | 1.5 m/s | 1.0–2.5 | Deceleration fades linearly to 0 at 0.3 m/s |
 | `MinSupportNormalY` | 0.5 | unchanged | Keep the upward-facing gate |
