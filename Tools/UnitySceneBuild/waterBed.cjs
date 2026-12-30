@@ -26,6 +26,16 @@
 // nothing on high ground: water is still asked for only where the ground lies below the level.
 const REACH_FT = 90;
 const LIFT_FT = -1.5;
+// An outline whose banks are flat (their heights barely vary within reach) gets a higher
+// lift, 0.7 ft, instead of -1.5 ft. On steep banks the lowest bank within reach is a distant
+// low point, so -1.5 ft keeps the sheet below every local bank and the banks rise out of it;
+// on flat floodplain banks the lowest bank is the local bank, so -1.5 ft also puts the sheet
+// under the floodplain ground beside the channel and only the carved ribbon shows (Knoch Knolls
+// read as 1-2 m wide after the -1.5 ft change). 0.7 ft was the lift read in game on Knoch Knolls
+// hole 3, and on flat banks it is only 0.7 ft over the local bank, so it does not float over it.
+// Steep outlines keep -1.5 ft exactly, so a rebuild of Dellwood (bank IQR 8-20 ft) is unchanged.
+const FLAT_BANK_LIFT_FT = 0.7;
+const FLAT_BANK_IQR_FT = 3;
 // How far past the drawn outline the banks are read from (ft). The survey flattens a water body - it
 // cannot see under it - so sampling the outline itself reads the channel's flattened bottom, not a
 // bank, and every spot within reach of that lowest point inherits it. On The Canyons at Dellwood the
@@ -83,8 +93,9 @@ const distanceToPath = (p, pts) => {
   return d;
 };
 
-// Studio draws a stream as a map LINE whose width is the width of the drawn stroke (6 ft by default),
-// The water keeps the outline the map drew. Widening a thin drawn stream to a nominal channel width
+// Studio draws a stream as a map LINE whose width is the drawn stroke (6 ft by default, times
+// each point's `widths` factor when the banks were dragged out), and the water keeps the outline
+// the map drew at those widths. Widening a thin drawn stream to a nominal channel width
 // was tried on 2026-12-25 (a 24 ft floor), and it is the wrong rule: the drawn shoreline is where the
 // course's water ends, so a widened sheet lays water over ground the map shows as bank, and a player
 // standing at the map's river edge sees water where the map says land. Depth comes from the bed floor
@@ -148,8 +159,17 @@ const waterPolygons = (doc) => {
       // The area's own outline, exactly as drawn: the sheet's edge is the map's shoreline.
       polys.push({ source: "area", points: item.points });
     } else if (item.type === "line" && ["stream", "river", "water"].includes(kind) && Array.isArray(item.points) && item.points.length >= 2) {
-      // A drawn stream becomes a ribbon of the width the map drew for it (item.width, default 6 ft).
-      const half = (item.width ?? 6) / 2;
+      // A drawn stream becomes a ribbon of the width the map drew for it: the base width
+      // (item.width, default 6 ft for a stream) times each point's `widths` factor, exactly
+      // Studio's widthFactors/widthAlong - dragging a bank handle out makes the creek wider
+      // there. `widths` are factors, not feet: a value of 1 is the base width, and they only
+      // apply to streams, one per point; anything else keeps the base width everywhere.
+      const baseWidth = item.width ?? 6;
+      const halfAt = (i) => {
+        const factor = kind === "stream" && Array.isArray(item.widths) && item.widths.length === item.points.length
+          && Number.isFinite(item.widths[i]) ? item.widths[i] : 1;
+        return (baseWidth * factor) / 2;
+      };
       const left = [], right = [];
       for (let i = 0; i < item.points.length; i++) {
         const p = item.points[i];
@@ -158,6 +178,7 @@ const waterPolygons = (doc) => {
         let dx = next.x - prev.x, dy = next.y - prev.y;
         const len = Math.hypot(dx, dy) || 1;
         dx /= len; dy /= len;
+        const half = halfAt(i);
         left.push({ x: p.x - dy * half, y: p.y + dx * half });
         right.push({ x: p.x + dy * half, y: p.y - dx * half });
       }
@@ -230,20 +251,31 @@ const stillLevel = (pts, banks, near, at) => {
  * for a river, which keeps the level of its banks nearby so it slopes down its length. The banks are
  * read `OUTER_BANK_FT` past the drawn outline, because the survey inside an outline is the flattened
  * water body rather than the land holding it up. */
+// The lift for one outline: the flat-bank lift only where banks barely vary (interquartile
+// range of bank heights within FLAT_BANK_IQR_FT); every other outline keeps LIFT_FT, so
+// steep-bank water (Dellwood, Thunder Hollow) rebuilds exactly as before.
+const outlineLiftFt = (pts, banks) => {
+  if (!banks || banks.length < 4) return LIFT_FT;
+  const hs = banks.map((b) => b.h).sort((a, b) => a - b);
+  const iqr = hs[Math.floor(hs.length * 0.75)] - hs[Math.floor(hs.length * 0.25)];
+  return iqr <= FLAT_BANK_IQR_FT ? FLAT_BANK_LIFT_FT : LIFT_FT;
+};
+
 const waterLevel = (pts, at) => {
   const bankLine = offsetPolygonOutward(pts, OUTER_BANK_FT);
   const banks = banksOf(bankLine, at);
+  const lift = outlineLiftFt(pts, banks);
   const lowest = banks.length ? Math.min(...banks.map((b) => b.h)) : 0;
   const near = (x, y) => {
     let m = Infinity;
     for (const b of banks) if (Math.abs(b.x - x) < REACH_FT && Math.abs(b.y - y) < REACH_FT && b.h < m) m = b.h;
-    return (Number.isFinite(m) ? m : lowest) + LIFT_FT;
+    return (Number.isFinite(m) ? m : lowest) + lift;
   };
   if (banks.length && !waterFlows(pts)) {
     const still = stillLevel(pts, banks, near, at);
-    if (still !== null) return { flows: false, uniform: still + LIFT_FT, level: () => still + LIFT_FT, banks };
+    if (still !== null) return { flows: false, uniform: still + lift, level: () => still + lift, banks, lift };
   }
-  return { flows: true, uniform: null, level: near, banks };
+  return { flows: true, uniform: null, level: near, banks, lift };
 };
 
 /** How deep the bed sits under the water's level at a spot `d` feet from the outline. Inside the
@@ -265,7 +297,7 @@ const withWaterBeds = (heights, grid, extents, polys, at) => {
   for (const poly of polys) {
     const pts = poly.points;
     if (pts.length < 3) continue;
-    const { flows, uniform, level, banks } = waterLevel(pts, at);
+    const { flows, uniform, level, banks, lift } = waterLevel(pts, at);
     const edge = [...pts, pts[0]];
     let carved = 0;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -281,14 +313,14 @@ const withWaterBeds = (heights, grid, extents, polys, at) => {
         if (heights[key] > bed) { out[key] = bed; carved++; }
       }
     }
-    beds.push({ source: poly.source, points: pts, flows, uniform, level, banks, carved });
+    beds.push({ source: poly.source, points: pts, flows, uniform, level, banks, lift, carved });
   }
   return { heights: out, beds };
 };
 
 module.exports = {
-  REACH_FT, LIFT_FT, OUTER_BANK_FT, BED_MIN_FT, BED_SHELVE_FT_PER_FT, CHANNEL_SHELVE_FT_PER_FT, BED_MAX_FT, BED_FLOOR_FT, SHORE_FT,
+  REACH_FT, LIFT_FT, FLAT_BANK_LIFT_FT, FLAT_BANK_IQR_FT, OUTER_BANK_FT, BED_MIN_FT, BED_SHELVE_FT_PER_FT, CHANNEL_SHELVE_FT_PER_FT, BED_MAX_FT, BED_FLOOR_FT, SHORE_FT,
   WATER_ANCHOR_FT, WATER_BLEND_FT,
   pointInPolygon, distanceToPath, outlineWidthFt, offsetPolygonOutward, bedDepthFt,
-  waterPolygons, waterFlows, waterLevel, withWaterBeds,
+  waterPolygons, waterFlows, waterLevel, outlineLiftFt, withWaterBeds,
 };

@@ -17,7 +17,7 @@
 // its order are checked too. Exit code 1 on any mismatch beyond tolerance.
 const fs = require('fs');
 const path = require('path');
-const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, LIFT_FT, WATER_ANCHOR_FT, SHORE_FT } = require('./UnitySceneBuild/waterBed.cjs');
+const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, WATER_ANCHOR_FT, SHORE_FT } = require('./UnitySceneBuild/waterBed.cjs');
 
 const FT = 0.3048;
 const POS_TOL_M = 0.02;   // positions are stored rounded to centimetres
@@ -100,7 +100,7 @@ function heightAt(xf, yf) {
     const sheet = waterBeds[k].flows ? waterBeds[k].level(xf, yf) : waterBeds[k].uniform;
     const d = distanceToPath({ x: xf, y: yf }, bedEdges[k]);
     if (pointInPolygon({ x: xf, y: yf }, waterBeds[k].points)) {
-      const floor = sheet - LIFT_FT - bedDepthFt(d, true, waterBeds[k].flows);
+      const floor = sheet - waterBeds[k].lift - bedDepthFt(d, true, waterBeds[k].flows);
       if (h > floor) h = floor;
     }
   }

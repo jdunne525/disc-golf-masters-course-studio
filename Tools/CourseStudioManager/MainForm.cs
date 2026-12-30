@@ -421,8 +421,11 @@ public sealed class MainForm : Form
         // Docked rows and a fixed-width button column, so nothing in the header depends on the window's
         // width and the folder lines never sit on top of the tool line.
         var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Padding = new Padding(12, 8, 12, 8) };
+        // The button column must hold every tool in one row: Refresh, Open Course Studio,
+        // GlideLine demo, Folders and the units picker, each with its 2px side margins.
+        // At 500px the last two ran past the window's right edge.
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 500f));
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 620f));
         panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
         panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
@@ -431,19 +434,19 @@ public sealed class MainForm : Form
         panel.Controls.Add(title, 0, 0);
 
         var tools = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
-        _refresh = new Button { Text = "Refresh", Size = new Size(90, 26) };
+        _refresh = new Button { Text = "Refresh", Size = new Size(80, 26), Margin = new Padding(2, 4, 2, 4) };
         _refresh.Click += (_, _) => RefreshState();
         tools.Controls.Add(_refresh);
-        _openEditor = new Button { Text = "Open Course Studio (web)", Size = new Size(180, 26) };
+        _openEditor = new Button { Text = "Open Course Studio (web)", Size = new Size(170, 26), Margin = new Padding(2, 4, 2, 4) };
         _openEditor.Click += (_, _) => _runner.OpenWebEditor();
         tools.Controls.Add(_openEditor);
-        _glideLineDemo = new Button { Text = "GlideLine Studio demo", Size = new Size(180, 26) };
+        _glideLineDemo = new Button { Text = "GlideLine Studio demo", Size = new Size(165, 26), Margin = new Padding(2, 4, 2, 4) };
         _glideLineDemo.Click += (_, _) => OpenLink(GlideLineDemoUrl, "the GlideLine Studio demo");
         tools.Controls.Add(_glideLineDemo);
-        _folders = new Button { Text = "Folders\u2026", Size = new Size(110, 26) };
+        _folders = new Button { Text = "Folders\u2026", Size = new Size(88, 26), Margin = new Padding(2, 4, 2, 4) };
         _folders.Click += (_, _) => ChooseFolders();
         tools.Controls.Add(_folders);
-        _units = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 90 };
+        _units = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 82, Margin = new Padding(2, 4, 2, 4) };
         _units.Items.AddRange(new object[] { "feet", "meters" });
         _units.SelectedItem = _state.Settings.Units;
         _units.SelectedIndexChanged += (_, _) =>
@@ -1314,11 +1317,11 @@ public sealed class MainForm : Form
 
         layout.Buttons.Controls.Add(RowButton("Validate", (_, _) => Run("validating", () => { _runner.ValidateCourse(entry); RefreshCourses(); })));
         layout.Buttons.Controls.Add(RowButton("Open folder", (_, _) => _runner.OpenFolder(string.IsNullOrEmpty(entry.MapFolder) ? _state.CoursesFolder : entry.MapFolder)));
-        // Edit the GlideLine document in the library, then rebuild: layouts are read back
-        // from the installed course, so only the map itself is re-built, not re-entered.
-        var rebuild = RowButton("Rebuild from document", (_, _) => RebuildFromDocument(entry));
-        var ledgerDocument = ImportLedger.Find(_state, entry.Id)?.StudioDocument ?? "";
-        if (string.IsNullOrEmpty(ledgerDocument) || !File.Exists(ledgerDocument)) rebuild.Enabled = false;
+        // Edit the GlideLine document, then rebuild from the JSON file chosen in the picker:
+        // layouts are read back from the installed course, so only the map itself is re-built,
+        // not re-entered. A BONELAB scene has no GlideLine document to rebuild from.
+        var rebuild = RowButton("Rebuild from JSON", (_, _) => RebuildFromJson(entry));
+        if (ledgerBadge == "BONELAB") rebuild.Enabled = false;
         layout.Buttons.Controls.Add(rebuild);
         var export = RowButton("Export as map file", (_, _) => ExportZip(entry));
         layout.Buttons.Controls.Add(export);
@@ -2411,17 +2414,21 @@ public sealed class MainForm : Form
         Run("exporting", () => _runner.ExportZip(entry, dialog.FileName, answer.Permission, answer.Author));
     }
 
-    /// <summary>Rebuild an installed course from its GlideLine document: edit the document in
-    /// the library, then press this. The layouts are read back from the installed course and
-    /// re-applied, so the person changes the map and nothing else.</summary>
-    void RebuildFromDocument(CourseEntry entry)
+    /// <summary>Rebuild an installed course from a GlideLine JSON document the person picks:
+    /// edit the document, then press this and choose its file. The layouts are read back from
+    /// the installed course and re-applied, so the person changes the map and nothing else.
+    /// The picker starts on the document this course was installed from, when one is recorded.</summary>
+    void RebuildFromJson(CourseEntry entry)
     {
-        var path = ImportLedger.Find(_state, entry.Id)?.StudioDocument ?? "";
-        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        var recorded = ImportLedger.Find(_state, entry.Id)?.StudioDocument ?? "";
+        var dialog = new OpenFileDialog
         {
-            WriteLine($"'{entry.Id}' has no GlideLine document in the library to rebuild from. Export the course again with its document packed, or import the document on the Import page.");
-            return;
-        }
+            Filter = "GlideLine course file (*.json)|*.json|All files (*.*)|*.*",
+            Title = "Choose a JSON course document to rebuild from",
+        };
+        if (!string.IsNullOrEmpty(recorded) && File.Exists(recorded)) dialog.FileName = recorded;
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        var path = dialog.FileName;
         var document = StudioDocument.Read(path);
         if (!document.IsStudioDocument)
         {
@@ -2442,7 +2449,7 @@ public sealed class MainForm : Form
         if (!RecoverInstalledLayouts(entry.Id, document)) return;
         _draft.WaterDrop = double.TryParse(_waterDrop.Text, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var drop) && drop >= 0 && drop <= 20 ? drop : 5;
         _draft.PlanLayoutId = _draft.EditedLayoutId;
-        Run("rebuilding from the document", () =>
+        Run("rebuilding from JSON", () =>
         {
             var built = _runner.BuildMap(_draft);
             ReloadLibrary();

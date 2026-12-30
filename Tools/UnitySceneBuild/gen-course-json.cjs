@@ -37,7 +37,7 @@
 // provenance parameters, and the creator toolchain passes it along).
 const fs = require('fs');
 const path = require('path');
-const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, LIFT_FT } = require('./waterBed.cjs');
+const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt } = require('./waterBed.cjs');
 
 const FT = 0.3048;
 
@@ -144,7 +144,7 @@ const bedHeights = waterBedResult.heights;
 const waterBeds = waterBedResult.beds;
 const bedEdges = waterBeds.map((b) => [...b.points, b.points[0]]);
 // Water tiles are local: markers sit on the surveyed ground, and inside an outline on
-// the bed floored at sheet - LIFT_FT - bedDepthFt - the same inside-only floor
+// the bed floored at sheet - the outline's lift - bedDepthFt - the same inside-only floor
 // gen-unity-data writes into the heightmap. There is no datum shift and no high-reach
 // cap: the tile drapes at its banks' level at any elevation. (--water-drop is accepted
 // for compatibility with older import scripts and ignored.)
@@ -172,7 +172,7 @@ function heightAt(xf, yf) {
         const sheet = waterBeds[k].flows ? waterBeds[k].level(xf, yf) : waterBeds[k].uniform;
         const d = distanceToPath({ x: xf, y: yf }, bedEdges[k]);
         if (pointInPolygon({ x: xf, y: yf }, waterBeds[k].points)) {
-            const floor = sheet - LIFT_FT - bedDepthFt(d, true, waterBeds[k].flows);
+            const floor = sheet - waterBeds[k].lift - bedDepthFt(d, true, waterBeds[k].flows);
             if (h > floor) h = floor;
         }
     }

@@ -22,7 +22,7 @@ const path = require('path');
 const DOC = process.argv[2] || 'G:/work/git/DiscGolfMasters_CourseStudio/maps/thunder-hollow.dgcourse (1).json';
 const OUT = process.argv[3] || 'G:/work/git/DiscGolfMasters_CourseStudio/_sandbox/thunder-unity/Assets/Data';
 const FT = 0.3048;
-const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, REACH_FT, LIFT_FT, SHORE_FT } = require('./waterBed.cjs');
+const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, REACH_FT, SHORE_FT } = require('./waterBed.cjs');
 
 const doc = JSON.parse(fs.readFileSync(DOC, 'utf8'));
 const grid = doc.gridSize; // 13 ft
@@ -92,7 +92,7 @@ let hMin = Infinity, hMax = -Infinity;
 // back up to the survey, and the draped sheet then sits over ground that is not below the water's
 // level - the thin-strip report. Every texel inside an outline gets its shelf, floored.
 //
-// Water tiles are local: each sheet sits at its own banks' level (LIFT_FT over the lowest
+// Water tiles are local: each sheet sits at its own banks' level (its outline's lift over the lowest
 // bank within reach, sloping along a river), at any elevation, on the builder's tile
 // material - the loader keeps that material instead of rebinding the sheet to the game's
 // depth-based water shader, which only paints near y 0. There is no datum shift and no
@@ -103,7 +103,7 @@ let hMin = Infinity, hMax = -Infinity;
 // about a cell from the drawn edge. (--water-drop is accepted for compatibility with older
 // import scripts and ignored: the tile needs no drop.)
 const bedEdges = waterBeds.map((b) => [...b.points, b.points[0]]);
-// bed.level and bed.uniform already include LIFT_FT.
+// bed.level and bed.uniform already include the outline's lift (bed.lift).
 const sheetLevelFt = (bed, xf, yf) => bed.flows ? bed.level(xf, yf) : bed.uniform;
 for (let j = 0; j < N; j++) {
   const yf = minY + (j / (N - 1)) * (maxY - minY);
@@ -116,7 +116,7 @@ for (let j = 0; j < N; j++) {
       const inside = pointInPolygon({ x: xf, y: yf }, bed.points);
       const d = distanceToPath({ x: xf, y: yf }, bedEdges[k]);
       if (inside) {
-        const floor = sheet - LIFT_FT - bedDepthFt(d, true, bed.flows);
+        const floor = sheet - bed.lift - bedDepthFt(d, true, bed.flows);
         if (h > floor) h = floor;
       }
     }
@@ -462,9 +462,9 @@ for (let wi = 0; wi < waterBeds.length; wi++) {
     // high-reach cap is applied. A river's uniform level is its lowest bank, used
     // only where no bank is nearby. (Written as sheet-minus-lift, so the builder's
     // `h + liftFt` lands the sheet on its level.)
-    uniformLevelFt: Math.round((bed.uniform !== null ? bed.uniform - LIFT_FT : Math.min(...bed.banks.map((b) => b.h))) * 100) / 100,
+    uniformLevelFt: Math.round((bed.uniform !== null ? bed.uniform - bed.lift : Math.min(...bed.banks.map((b) => b.h))) * 100) / 100,
     reachFt: REACH_FT,
-    liftFt: LIFT_FT,
+    liftFt: bed.lift,
     shoreFt: SHORE_FT,
     // Studio's shore band: the wet mask runs SHORE_FT past the drawn outline and stops where the ground
     // rises out of the water. Narrowing it to 0 (tried on 2026-12-26) broke the drape into isolated 1 m

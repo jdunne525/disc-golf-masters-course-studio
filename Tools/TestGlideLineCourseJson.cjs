@@ -13,7 +13,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { waterPolygons, waterLevel, distanceToPath, pointInPolygon, withWaterBeds, outlineWidthFt, offsetPolygonOutward, bedDepthFt, BED_MIN_FT, BED_MAX_FT, BED_FLOOR_FT, BED_SHELVE_FT_PER_FT, CHANNEL_SHELVE_FT_PER_FT, LIFT_FT, SHORE_FT, OUTER_BANK_FT, WATER_ANCHOR_FT, WATER_BLEND_FT } = require("./UnitySceneBuild/waterBed.cjs");
+const { waterPolygons, waterLevel, distanceToPath, pointInPolygon, withWaterBeds, outlineWidthFt, offsetPolygonOutward, bedDepthFt, BED_MIN_FT, BED_MAX_FT, BED_FLOOR_FT, BED_SHELVE_FT_PER_FT, CHANNEL_SHELVE_FT_PER_FT, LIFT_FT, FLAT_BANK_LIFT_FT, SHORE_FT, OUTER_BANK_FT, WATER_ANCHOR_FT, WATER_BLEND_FT } = require("./UnitySceneBuild/waterBed.cjs");
 
 const repo = path.resolve(__dirname, "..");
 const FT = 0.3048;
@@ -408,14 +408,57 @@ test("a stream line is draped at its drawn width, and its bed is floored", () =>
     const beds = withWaterBeds(doc.terrainHeights, grid, { minX: 0, maxX: 330, minY: 0, maxY: 330 }, polys, at);
     const level = waterLevel(polys[0].points, at);
     assert.ok(level.flows, "a stream line is a flowing outline, so its bed shelves at the channel rate");
-    // The sheet lies 1.5 ft under its banks: read in game on Dellwood hole 2 the +1.5 ft lift
-    // sat about 3 ft too high over the banks, so the lift is -1.5 ft and the banks rise out.
-    assert.strictEqual(LIFT_FT, -1.5, `the sheet lies ${LIFT_FT} ft over its banks`);
-    assert.ok(Math.abs(level.level(44, 121) - 10 - LIFT_FT) < 0.01, `level ${level.level(44, 121).toFixed(2)} ft over the surveyed bank, lift ${LIFT_FT} ft`);
+    // This fixture's banks are flat (all surveyed at 10 ft), so a narrow outline takes the
+    // flat-bank lift 0.7 ft: on flat floodplain banks the -1.5 ft default puts the sheet under
+    // the ground beside the channel and only the carved ribbon shows (Knoch Knolls, 1-2 m wide
+    // after the -1.5 ft change). Steep-bank outlines keep LIFT_FT -1.5 ft, read in game on
+    // Dellwood hole 2, where +1.5 ft sat about 3 ft too high over the banks.
+    assert.strictEqual(LIFT_FT, -1.5, `the steep-bank default lift is ${LIFT_FT} ft`);
+    assert.strictEqual(level.lift, FLAT_BANK_LIFT_FT, `a flat-bank narrow outline takes the flat-bank lift ${FLAT_BANK_LIFT_FT} ft`);
+    assert.ok(Math.abs(level.level(44, 121) - 10 - FLAT_BANK_LIFT_FT) < 0.01, `level ${level.level(44, 121).toFixed(2)} ft over the surveyed bank, lift ${FLAT_BANK_LIFT_FT} ft`);
     const bedHere = beds.heights["44,121"];
     const depth = level.level(44, 121) - bedHere;
     assert.ok(depth >= BED_FLOOR_FT, `a drawn-width channel is still at least ${BED_FLOOR_FT} ft deep in the middle, got ${depth.toFixed(2)} ft`);
     assert.ok(beds.heights["44,121"] < 10, "the surveyed ground in the channel is carved, not left level");
+});
+
+// A stream's `widths` are factors of the base width (Studio's widthFactors): a bank dragged
+// out makes the creek wider at that point, so the ribbon follows them instead of one even width.
+test("a stream ribbon follows its per-point widths", () => {
+    const doc = {
+        version: 1, name: "Variable creek", gridSize: 11, terrainHeights: {},
+        items: [{ type: "line", kind: "stream", width: 6, widths: [1, 3, 1], points: [{ x: 100, y: 100 }, { x: 100, y: 200 }, { x: 100, y: 300 }] }],
+    };
+    const [poly] = waterPolygons(doc);
+    // The ribbon's vertices sit half the local width either side of each point: 3 ft, 9 ft, 3 ft.
+    assert.deepStrictEqual(poly.points, [
+        { x: 97, y: 100 }, { x: 91, y: 200 }, { x: 97, y: 300 },
+        { x: 103, y: 300 }, { x: 109, y: 200 }, { x: 103, y: 100 },
+    ], "ribbon vertices follow the per-point widths");
+    assert.ok(Math.abs(distanceToPath({ x: 100, y: 200 }, [...poly.points, poly.points[0]]) - 9) < 0.2, "middle point widens to 3x the base width");
+    // A widths array that does not match the points, or on a non-stream kind, keeps the base width.
+    const bad = waterPolygons({ items: [{ type: "line", kind: "stream", width: 6, widths: [3], points: [{ x: 100, y: 100 }, { x: 100, y: 200 }] }] })[0];
+    assert.deepStrictEqual(bad.points, [
+        { x: 97, y: 100 }, { x: 97, y: 200 }, { x: 103, y: 200 }, { x: 103, y: 100 },
+    ], "a mismatched widths array is ignored, keeping the base width");
+});
+
+// A narrow outline on steep banks keeps the -1.5 ft lift: the lowest bank within reach is a
+// distant low point, so a higher lift would float the sheet over the local banks (Dellwood's
+// hole 2 read as 3 ft too high at +1.5 ft). Only flat banks earn the 0.7 ft lift.
+test("a narrow outline on steep banks keeps the -1.5 ft lift", () => {
+    const grid = 11;
+    const doc = {
+        version: 1, name: "Steep creek", gridSize: grid, terrainHeights: {},
+        items: [{ type: "line", kind: "stream", width: 6, points: [{ x: 44, y: 44 }, { x: 44, y: 220 }, { x: 121, y: 264 }] }],
+    };
+    // Height rises 1 ft per grid row: banks along the run vary by tens of feet.
+    for (let x = 0; x <= 330; x += grid) for (let y = 0; y <= 330; y += grid) doc.terrainHeights[`${x},${y}`] = 10 + y / grid;
+    const at = (x, y) => doc.terrainHeights[`${Math.round(x / grid) * grid},${Math.round(y / grid) * grid}`];
+    const [poly] = waterPolygons(doc);
+    const level = waterLevel(poly.points, at);
+    assert.strictEqual(level.lift, LIFT_FT, `a steep-bank narrow outline keeps the default lift ${LIFT_FT} ft`);
+    assert.ok(Math.abs(level.level(44, 121) - Math.min(...level.banks.map((b) => b.h)) - LIFT_FT) < 0.01, "the sheet is the lowest bank plus the default lift");
 });
 
 // A water area keeps the outline the document drew, narrow or wide: the sheet's edge is the map's

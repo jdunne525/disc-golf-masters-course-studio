@@ -257,11 +257,16 @@ sheet's local level - at any elevation - instead of rebinding it to the game's y
 and registers hazards. The drape sits at the level Studio
 would show, not at the surveyed ground: `Tools/UnitySceneBuild/waterBed.cjs` ports Studio's
 `lib/waterBed.ts` - banks within 90 ft set a flowing outline's level, a still area flattens to the
-level of the ground around its edge, and the sheet lies at those banks plus `LIFT_FT`. Studio
+level of the ground around its edge, and the sheet lies at those banks plus the outline's lift. Studio
 lifts 0.2 ft; the import chain went 0.7 ft (Knoch Knolls hole 3, 2026-12-23, asked for about six
 inches higher) and 1.5 ft (Dellwood hole 2, 2026-12-25, the sheet lay under the ground beside
 the channel), then -1.5 ft on 2026-12-29/30 when the tile's appearance was right but the sheet
-sat about 3 ft too high over the banks. The bed floor is `sheet - LIFT_FT - bedDepthFt`, so the
+sat about 3 ft too high over the banks. The lift is now per outline, derived from the document:
+`FLAT_BANK_LIFT_FT` (0.7 ft) where the banks barely vary (interquartile range ≤ 3 ft, so the
+lowest bank is the local bank and -1.5 ft buries the sheet under the floodplain ground), and
+`LIFT_FT` (-1.5 ft) everywhere else, so steep-bank water rebuilds exactly as before. The lift is
+written into `ground.json` as `liftFt` per water area, so a rebuild needs no course-specific
+setting. The bed floor is `sheet - lift - bedDepthFt`, so the
 lift moves only the sheet, not the bed. Water is still asked for only where the ground lies
 below the level, so the lift cannot float water over a bank. The bed is carved
 up to 9 ft under that level, shallowing from the bank - Studio's 0.5 ft per foot for still water, and
@@ -282,8 +287,12 @@ run up to `SHORE_FT` (26 ft) past the outline wherever the ground was below the 
 over land the map paints as bank.
 
 A river drawn as a map LINE is expanded into a ribbon before any of that, at the width the map drew
-for it (`item.width`, default 6 ft). The drawn stroke is the shoreline: the sheet and the bed both
-follow it, so the water ends where the map says it ends.
+for it: the base width (`item.width`, default 6 ft for a stream) times each point's `widths`
+factor, exactly Studio's `widthFactors`/`widthAlong` (a bank dragged out makes the creek wider
+there; `widths` are factors, one per point, streams only). The drawn stroke is the shoreline:
+the sheet and the bed both follow it, so the water ends where the map says it ends. Ignoring
+`widths` drew Knoch Knolls' 42-108 ft stream as a uniform 6 ft ribbon, which read as 1-2 m
+wide in game.
 
 A nominal channel width was tried on 2026-12-25 - a 24 ft floor, outward push for narrow areas and
 `max(item.width, 24)` for lines - and it is the wrong rule. Dellwood hole 2 read as no water at all
@@ -341,7 +350,7 @@ channel written at the survey's height read as nothing over the same mesh its Li
 (5.8 m at hole 2), and the same channel brought down to about y 0 painted again. Read in game on
 2026-12-26. That is why the tile exists: `gen-unity-data.cjs` keeps surveyed heights everywhere
 (no datum shift, no high-reach cap), floors the bed inside each outline at
-`sheet - LIFT_FT - bedDepthFt`, and writes the area's banks and `uniformLevelFt` at their local
+`sheet - lift - bedDepthFt`, and writes the area's banks and `uniformLevelFt` at their local
 heights, as sheet-minus-lift, so the builder's `h + liftFt` lands the sheet on its level. The
 dressed tile paints at whatever height the sheet stands; `--water-drop` is accepted and ignored.
 See `docs/IMPORTED_WATER.md`.
