@@ -31,11 +31,14 @@ profile = profile; ground = ground; surface = surface; moldModifier = moldModifi
 // contactPoint/contactNormal initialised from static defaults
 ```
 
-Static data (`[class + 0x98]`): +0x00 int `0`, +0x04 float `0.009`, +0x08 float `4.0`,
-+0x0c byte `1`, +0x0d byte `1`, +0x10 `Stopwatch` (Timer). Mapping of the five
-values to the declared statics (`SoftGroundHertz`, `SoftMaxDepth`, `SoftMaxPushSpeed`,
-`Gyroscopic`, `GyroscopicNearGround`, `InterimRestitutionScale`, `MaxContacts`)
-is not established; the cctor writes them in that order.
+Static data (`[class + 0x98]`, all five cctor writes target this one class):
++0x00 float `0.0`, +0x04 float `0.009`, +0x08 float `4.0`, +0x0c byte `1`,
++0x0d byte `1`, +0x10 `Stopwatch` (Timer), +0x18 `Vector3` (default contact normal,
+used by the ctor for `contactPoint`/`contactNormal`), +0x20 int (MaxContacts?).
+The +0x00/+0x04 pair is a flag + tolerance: when `static+0x00 > 0` the penetration
+tolerance is `static+0x04` (0.009), otherwise it falls back to `slop` (0.002) — so
+with defaults the PushOut/`StepInternal` nudge threshold is 2 mm. +0x00 is also the
+`Softness` `hertz` (see below): default 0 means the hard-contact path always runs.
 
 ## Instance layout
 
@@ -86,6 +89,12 @@ float k = a * denom;
 massScale = k / (k + 1f);
 impulseScale = 1f / (k + 1f);
 ```
+
+`StepInternal` never calls this method — it **inlines** the math. `hertz` is
+static `+0x00` (default 0.0), `zeta` is `cZeta[i] = DampingForRestitution(cRestitution[i])`
+from the per-contact setup. With the default `hertz = 0` the soft path is dead and
+the hard path runs: `cNormalImpulse = (cDepth - h) / effectiveMass + cNormalImpulse`,
+clamped ≥ 0.
 
 ### `DiscGroundSolver.DampingForRestitution(float restitution)`
 
@@ -156,11 +165,18 @@ rotates `v` by `degrees` about `axis`.
 Transforms a vector between body and world inertia frames using
 `Quaternion.Inverse` and `Quaternion.op_Multiply` with `inertiaTensorRotation`.
 
-### `GyroscopicStep(Quaternion q, Quaternion tensorRotation, Vector3 inertia, Vector3 w, float h)` — outline
+### `GyroscopicStep(Quaternion q, Quaternion tensorRotation, Vector3 inertia, Vector3 w, float h)` — lifted algorithm
 
-Gyroscopic coupling: builds the inertia matrix, inverts it
-(`Matrix4x4.Internal_Inverse`), and integrates `w` with the `w × (I·w)` term.
-Constants: one `1.0`.
+```csharp
+Vector3 cross = Vector3.Cross(w, inertia * w);   // inline cross product
+Vector3 body = Quaternion.Inverse(q) * cross;    // into body frame
+body = inertiaTensorRotation * body;             // into inertia frame
+Matrix4x4 invI = Matrix4x4.Inverse(inertiaMatrix);
+Vector3 delta = invI * body * h;                // inverse-inertia torque step
+return w + Quaternion.Inverse(q) * delta;       // back to world frame
+```
+
+Only the `1.0` constant appears; the cross products are inlined (no call).
 
 ### `PushOut(Rigidbody rb)` — lifted
 
@@ -198,9 +214,10 @@ Vector3 accForce  = rb.GetAccumulatedForce()  + gravity * mass;
 Vector3 accTorque = rb.GetAccumulatedTorque() + gravity-moment terms;
 
 // Contact probing
-float maxDepth = staticSoftMaxDepth > 0 ? staticSoftMaxDepth : this.??;  // [this+0x18]
-if (DeepestDepth(pos, rot, out n) > maxDepth)
-    pos += n * (depth - maxDepth);               // PushOut-style nudge
+// Penetration tolerance: static+0x00 > 0 ? static+0x04 (0.009) : slop (0.002)
+float tolerance = (staticFlag > 0f) ? staticTolerance : slop;
+if (DeepestDepth(pos, rot, out n) > tolerance)
+    pos += n * (depth - tolerance);              // PushOut-style nudge
 
 if (gyroscopic && state.firstContactPending)
     w = GyroscopicStep(rot, rb.inertiaTensorRotation, rb.inertiaTensor, w, h);
@@ -211,11 +228,12 @@ int count = FindContacts(pos, rot, h, …);
 for each contact i:
     float vn = dot(pointVelocity(v, w, cPoint[i]), cNormal[i]);
     if (vn != 0) {
-        float target = clamp(vn, -restitutionThreshold, +restitutionThreshold);
+        // Sign convention confirmed: vn < -restitutionThreshold (0.5) -> bounce target
+        // via cRestitution; vn > 0 -> rolling target via cRolling; else target 0.
+        float target = vn < -restitutionThreshold ? cRestitution[i]
+                     : (vn > 0 ? cRolling[i] : 0f);
         cNormalImpulse[i] = (target - vn) / (invMass + rotationalTerm);
-        if (vn > 0) cTarget[i] = rollingTarget(cRolling[i]);   // rolling
-        else if (vn < -restitutionThreshold) cTarget[i] = cRestitution[i];
-        if (soft) cZeta[i] = DampingForRestitution(cRestitution[i]);
+        if (soft) cZeta[i] = DampingForRestitution(cRestitution[i]);  // soft path dead by default
     }
     cTarget[i] = InvInertiaWorld(rot, tensorRotation, invInertia, tangent);
 
@@ -300,16 +318,21 @@ Static cache per mold type (0, 1, …). Builds a `DiscProfile` from two static
 float arrays (ring cos/sin tables at static +0x00/+0x08 and +0x10/+0x18),
 computes `reach` = max ring radius, caches at static +0x30/+0x38.
 
-## `DiscFlightBehaviour.GroundResistance` — outline
+## `DiscFlightBehaviour.GroundResistance` — lifted
 
-Gated by `groundBlend > 0` and a non-null ground state. Resistance torque:
+Gated by `groundBlend > 0` ([this+0x78]) and a non-null ground state ([this+0x70]).
 
 ```csharp
-float scale = mass * |gravity| * state.surfaceRollingResistance
-            * state.rollingResistanceScale * staticScale * 0.5f
-            * groundBlend * fade;
-fade = staticFade > 0 ? clamp(1 - state.contactSlipSpeed / staticFade, 0, 1) : 1;
-w -= resistanceTorqueThroughInertiaTensor(w, h);   // writes rb.angularVelocity
+float scale = mass * |gravity| * state.surfaceRollingResistance      // state+0x28
+            * state.rollingResistanceScale * staticScale * 0.5f       // state+0x2c
+            * [this+0x28] * groundBlend;
+if (staticFade > 0) scale *= clamp(1 - state.contactSlipSpeed / staticFade, 0, 1);
+if (scale <= 0) return;
+Vector3 w = rb.angularVelocity;
+if (|w| <= 1e-4f) return;
+// Spin-decay direction: cross(w, body-axis) through inertiaTensorRotation,
+// inverse-rotated by rb.rotation, then applied as angular-velocity delta:
+rb.angularVelocity = w - scale * h * normalizedCross;
 ```
 
 This is the rolling/spin resistance driven by `DiscGroundContact` state, which
@@ -317,9 +340,11 @@ never exists on imported maps because the solver never runs.
 
 ## `SurfaceMapper` seams (for context)
 
-`Under(Vector3)` returns the mapper whose terrain bounds contain the point;
-`Sample(worldPos, out friction, out softness, out rollingResistance)` resolves
-the surface from `surfaceMappingList`; `GroundShape` returns `terrainShape`
-(`TerrainGroundShape`) or `groundShape` (`IceOverlayGroundShape`). The loader's
-bridge patches these seams because `DiscGroundContact` needs a native
-`IGroundShape` the mod cannot supply.
+- `Under(Vector3)`: iterates the static mapper list; returns the first mapper whose
+  `Terrain.terrainData.size` bounds contain the point. (576 bytes, outline.)
+- `Sample(worldPos, out friction, out softness, out rollingResistance)`: builds a
+  cached `TerrainSurfaceMap` (`BuildSurfaceMap`), samples it, then overrides with
+  `IceSheets.IsIceOnTop` (ice) or `SnowGround.BareAt` (snow) when applicable.
+- `GroundShape`: returns `terrainShape` (`TerrainGroundShape`) or `groundShape`
+  (`IceOverlayGroundShape`). The loader's bridge patches these seams because
+  `DiscGroundContact` needs a native `IGroundShape` the mod cannot supply.
