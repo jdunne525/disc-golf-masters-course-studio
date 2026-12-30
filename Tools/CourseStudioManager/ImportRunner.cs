@@ -18,9 +18,9 @@ public sealed class ConversionDraft
     public string CourseName = "";
     public string BaseCourse = "MinokaSprings";
 
-    /// <summary>How far below the game's water-anchor plane hole 2's water sits (ft). The Import
-    /// page sets it; the default 5 ft lands the sheet at -4 ft, and the same value reaches the
-    /// data stage, the course JSON and the hole check.</summary>
+    /// <summary>Retired water-drop value (ft), kept for compatibility with older import
+    /// scripts. Water tiles sit at their own banks' level at any elevation, so the data
+    /// stage, course JSON and hole check ignore it; passing it is harmless.</summary>
     public double WaterDrop = 5;
 
     /// <summary>Every layout the document holds, rather than only the one being edited.</summary>

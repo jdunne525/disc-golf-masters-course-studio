@@ -2726,7 +2726,7 @@ public static class ThunderHollowBuilder
         // A Lit material with no texture map is the class that shows up magenta in a player: the
         // bundle carries no texture for the slot to sample. Builder paths fill their slots now
         // (GetOrBuildMaterial); anything left here is named so the pink thing is findable, and
-        // the water surface is allowed to stay textureless because the loader rebinds it.
+        // the water tile is exempt: it carries a solid-white _BaseMap and the loader dresses it.
         int bare = 0;
         foreach (var kv in inventory)
         {
@@ -2789,10 +2789,14 @@ public static class ThunderHollowBuilder
     // The document's water areas (the OSM river and lake imports) are painted flat into the ground
     // bake. This pass adds them as real water surfaces the way Studio lays water (lib/waterBed): the
     // surface lies at the water's own level over a bed carved under it, not skin-tight on the
-    // surveyed ground, so it has depth and a shoreline where the ground rises out of the water. The
-    // loader finds them (water-named objects and a water-named material), rebinds them to the game's
-    // own water rendering, and registers the game's water hazards and OB areas over them. Each
-    // surface's designed outline and its depth ship beside the bundle as water-manifest.json.
+    // surveyed ground, so it has depth and a shoreline where the ground rises out of the water.
+    // Each surface is a water TILE: one shared material ("Water Surface Mat") draped at the
+    // sheet's local bank level, at any elevation. The game's water shader is depth-based against
+    // the scene's y 0 plane and discards sheets written high above it (Dellwood's channel at
+    // 5.8 m painted as nothing on it), so the loader dresses the tile in place - transparent,
+    // high-gloss, sky-reflective Lit over the muddy bed - instead of rebinding it to that
+    // shader. The loader also registers the game's water hazards and OB areas over the tiles.
+    // Each surface's designed outline and its depth ship beside the bundle as water-manifest.json.
     const float FeetToMeters = 0.3048f;
 
     static StringBuilder BuildWaterSurfaces(GroundJson g, TerrainDataJson t)
@@ -2801,13 +2805,30 @@ public static class ThunderHollowBuilder
         manifest.Append("{\"surfaces\":[");
         var first = true;
         var waterMat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "Water Surface Mat" };
-        // The loader rebinds this surface to the game's own water material, but until it does - and in
-        // any build where the migration is skipped - an empty map slot draws Unity's magenta fill. A
-        // solid white texture carries the tint below instead.
+        // The tile's look, the same values the loader's DressWaterTile sets on older bundles:
+        // transparent over the muddy bed, high gloss and white specular so the sky reflects
+        // off it, and a ripple normal so it reads as water under the sun, not a flat blue
+        // slab. A solid white texture carries the tint (an empty _BaseMap slot draws the
+        // magenta missing-texture fill).
         waterMat.SetTexture("_BaseMap", SolidTextureAsset());
-        waterMat.SetColor("_BaseColor", new Color(0.16f, 0.42f, 0.55f, 1f));
-        waterMat.SetColor("_SpecularColor", Color.black);
-        waterMat.SetFloat("_Smoothness", 0f);
+        waterMat.SetColor("_BaseColor", new Color(0.45f, 0.62f, 0.72f, 0.45f));
+        waterMat.SetColor("_SpecularColor", new Color(0.85f, 0.9f, 0.95f, 1f));
+        waterMat.SetFloat("_Smoothness", 0.92f);
+        waterMat.SetFloat("_Metallic", 0f);
+        waterMat.SetFloat("_EnvironmentReflections", 1f);
+        waterMat.SetFloat("_GlossyReflections", 1f);
+        waterMat.SetFloat("_ScreenSpaceReflections", 1f);
+        waterMat.SetFloat("_Surface", 1f);
+        waterMat.SetFloat("_ZWrite", 0f);
+        waterMat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        waterMat.renderQueue = 3000;
+        waterMat.SetOverrideTag("RenderType", "Transparent");
+        var ripple = WaterRippleNormalAsset();
+        if (ripple != null)
+        {
+            waterMat.SetTexture("_BumpMap", ripple);
+            waterMat.SetFloat("_BumpScale", 0.6f);
+        }
         System.IO.Directory.CreateDirectory($"{AssetRoot}/Meshes");
         int built = 0;
         for (int wi = 0; wi < g.areas.Count; wi++)
@@ -2995,7 +3016,7 @@ public static class ThunderHollowBuilder
             Debug.Log($"{Cfg.courseId}: water surface {built + 1} over {wetCells} wet cell(s), depth {(minDepth == float.MaxValue ? 0f : minDepth / FeetToMeters):F2}..{maxDepth / FeetToMeters:F2} ft, mean {sumDepth / wetCells / FeetToMeters:F2} ft; inside the outline {bedCells} cell(s) at {(minBedDepth == float.MaxValue ? 0f : minBedDepth / FeetToMeters):F2}..{maxBedDepth / FeetToMeters:F2} ft, mean {(bedCells > 0 ? sumBedDepth / bedCells / FeetToMeters : 0f):F2} ft{(area.flowing ? ", sloping with its banks" : ", one level")}.");
         }
         manifest.Append("]}");
-        Debug.Log($"{Cfg.courseId}: {built} water surface(s) draped at Studio's level over the carved beds; the loader rebinds them to the game water and registers their hazards.");
+        Debug.Log($"{Cfg.courseId}: {built} water surface(s) draped at Studio's level over the carved beds as local water tiles; the loader dresses the tile in place and registers their hazards.");
         return manifest;
     }
 
@@ -3709,6 +3730,53 @@ public static class ThunderHollowBuilder
             tex.Apply(false);
             return tex;
         });
+    }
+
+    // A tileable ripple normal for the water tile: two octaves of wrapped value noise turned
+    // into normals, so the high-gloss tile breaks up under the sun instead of reflecting as
+    // one flat sheet. Deterministic (seeded hash), so rebuilds ship the same water.
+    static Texture2D WaterRippleNormalAsset()
+    {
+        const int size = 128;
+        var path = $"{AssetRoot}/Textures/water-ripple.tex";
+        var pngPath = Path.ChangeExtension(path, "png");
+        var existing = AssetDatabase.LoadAssetAtPath<Texture2D>(pngPath);
+        if (existing != null) return existing;
+        float Lattice(int x, int y, int cell, int seed)
+        {
+            // Wrap the lattice index by the number of cells across the tile, so cell
+            // `size/cell` is cell 0 again and the normal map tiles seamlessly.
+            int cells = size / cell;
+            int ix = (((x / cell) % cells) + cells) % cells, iy = (((y / cell) % cells) + cells) % cells;
+            float h = Mathf.Sin(ix * 127.1f + iy * 311.7f + seed * 74.7f) * 43758.5453f;
+            return h - Mathf.Floor(h);
+        }
+        float Height(int x, int y)
+        {
+            float v = 0f;
+            foreach (var (cell, amp, seed) in new[] { (16, 0.7f, 1), (8, 0.3f, 2) })
+            {
+                float fx = (x % size) / (float)cell, fy = (y % size) / (float)cell;
+                int x0 = (int)Math.Floor(fx), y0 = (int)Math.Floor(fy);
+                float tx = fx - x0, ty = fy - y0;
+                tx = tx * tx * (3f - 2f * tx); ty = ty * ty * (3f - 2f * ty);
+                float a = Lattice(x, y, cell, seed), b = Lattice(x + cell, y, cell, seed);
+                float c = Lattice(x, y + cell, cell, seed), d = Lattice(x + cell, y + cell, cell, seed);
+                v += amp * (a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty);
+            }
+            return v;
+        }
+        var tex = new Texture2D(size, size, TextureFormat.RGBA32, false) { name = "water-ripple" };
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float dx = Height((x + 1) % size, y) - Height((x + size - 1) % size, y);
+                float dy = Height(x, (y + 1) % size) - Height(x, (y + size - 1) % size);
+                var n = new Vector3(dx * 1.6f, dy * 1.6f, 1f).normalized;
+                tex.SetPixel(x, y, new Color(0.5f + 0.5f * n.x, 0.5f + 0.5f * n.y, 0.5f + 0.5f * n.z, 1f));
+            }
+        tex.Apply(false);
+        return WriteTextureAsset(path, tex, true);
     }
 
     static Material GetOrBuildMaterial(string path, string name, Color color, float smoothness)

@@ -235,6 +235,10 @@ internal static partial class CourseScenePatcher
             }
         }
         var gameWaterMaterialCount = 0;
+        // Water tiles (the builder's "Water Surface Mat") stay on their local level and are
+        // dressed in place; they are not rebound to the game's y-0 water shader.
+        var waterTileMaterialCount = 0;
+        var waterTileExamples = new List<string>();
         // Debug-only A/B switches beside the loader (see DebugWaterRenderDebug): hide the sheet, or
         // keep the builder's Lit material so a run can tell a misplaced sheet from a game-water
         // material that draws nothing.
@@ -246,7 +250,7 @@ internal static partial class CourseScenePatcher
         var gameWaterExamples = new List<string>();
         var gameWaterWarningCount = 0;
         if (useGameWater)
-            Plugin.LogSource.LogInfo($"Imported water materials for '{courseName}' will use the game water handling; base-course water material={(baseCourseWater == null ? "<none found>" : $"'{baseCourseWater.name}'[{baseCourseWater.shader?.name}]")}, shader fallback='{(gameWaterFallbackShader == null ? "<none>" : gameWaterFallbackShader.name)}'.");
+            Plugin.LogSource.LogInfo($"Imported water for '{courseName}': builder water tiles ('Water Surface Mat') are dressed in place on their local levels; other water materials use the game water handling (base-course water material={(baseCourseWater == null ? "<none found>" : $"'{baseCourseWater.name}'[{baseCourseWater.shader?.name}]")}, shader fallback='{(gameWaterFallbackShader == null ? "<none>" : gameWaterFallbackShader.name)}').");
         var emissionCandidates = new List<Material>();
         var nativeLitExamples = new List<string>();
         var nativeLitWarningCount = 0;
@@ -626,7 +630,21 @@ internal static partial class CourseScenePatcher
                         continue;
                     }
 
-                    // Water surfaces render through the game's own water handling so a
+                    // The builder's water tile: dressed in place at its local level (transparent,
+                    // reflective Lit) instead of rebound to the game's y-0 water shader, which
+                    // discards sheets written high above its plane. Works at any elevation.
+                    if (ImportedWaterMaterials.IsWaterTileMaterial(material))
+                    {
+                        if (ImportedWaterMaterials.DressWaterTile(material, out var tileDressing))
+                        {
+                            waterTileMaterialCount++;
+                            if (waterTileExamples.Count < 4) waterTileExamples.Add(tileDressing);
+                        }
+                        else if (tileDressing != null && waterTileExamples.Count < 4)
+                            waterTileExamples.Add(tileDressing);
+                        continue;
+                    }
+                    // Other water surfaces render through the game's own water handling so a
                     // custom course uses the same water as the built-in courses.
                     if (useGameWater && ImportedWaterMaterials.IsWaterMaterial(material))
                     {
@@ -987,7 +1005,7 @@ internal static partial class CourseScenePatcher
         Plugin.LogSource.LogInfo(
             $"Imported map render scan for '{courseName}': {rendererCount} renderers, {materialCount} materials, " +
             $"{texturedMaterialCount} with texture maps, {unsupportedMaterialCount} unsupported shaders, " +
-            $"{repairedMaterialCount} repaired, {albedoOnlyMaterialCount} rendered albedo-only; native Lit migrations={nativeLitMaterialCount}, examples={string.Join(" || ", nativeLitExamples)}; game-water migrations={gameWaterMaterialCount}, examples={string.Join(" || ", gameWaterExamples)}; debug-hidden water renderers={hiddenWaterDebugCount}, debug-kept Lit water materials={keptLitWaterDebugCount}; found lightmaps on {lightmappedRendererCount} renderers, cleared {clearedLightmapCount}, preserved={lighting.PreserveLightmaps}; " +
+            $"{repairedMaterialCount} repaired, {albedoOnlyMaterialCount} rendered albedo-only; native Lit migrations={nativeLitMaterialCount}, examples={string.Join(" || ", nativeLitExamples)}; water tiles dressed on local levels={waterTileMaterialCount}, examples={string.Join(" || ", waterTileExamples)}; game-water migrations={gameWaterMaterialCount}, examples={string.Join(" || ", gameWaterExamples)}; debug-hidden water renderers={hiddenWaterDebugCount}, debug-kept Lit water materials={keptLitWaterDebugCount}; found lightmaps on {lightmappedRendererCount} renderers, cleared {clearedLightmapCount}, preserved={lighting.PreserveLightmaps}; " +
             $"active lightmap data={activeLightmapSummary}, renderers with out-of-range baked/realtime indices={invalidLightmapRendererCount}, repaired invalid indices={repairedInvalidLightmapRendererCount}, examples={string.Join(" || ", invalidLightmapExamples)}; " +
             $"widened non-batched mesh renderer bounds={widenedRendererBoundsCount}, examples={string.Join(" || ", widenedRendererBoundsExamples)}; " +
             $"static-batch renderer bounds repairs skipped={skippedStaticBatchBoundsCount}, examples={string.Join(" || ", skippedStaticBatchBoundsExamples)}; " +

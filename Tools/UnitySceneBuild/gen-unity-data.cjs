@@ -22,7 +22,7 @@ const path = require('path');
 const DOC = process.argv[2] || 'G:/work/git/DiscGolfMasters_CourseStudio/maps/thunder-hollow.dgcourse (1).json';
 const OUT = process.argv[3] || 'G:/work/git/DiscGolfMasters_CourseStudio/_sandbox/thunder-unity/Assets/Data';
 const FT = 0.3048;
-const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, REACH_FT, LIFT_FT, SHORE_FT, WATER_ANCHOR_FT } = require('./waterBed.cjs');
+const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, REACH_FT, LIFT_FT, SHORE_FT } = require('./waterBed.cjs');
 
 const doc = JSON.parse(fs.readFileSync(DOC, 'utf8'));
 const grid = doc.gridSize; // 13 ft
@@ -92,47 +92,16 @@ let hMin = Infinity, hMax = -Infinity;
 // back up to the survey, and the draped sheet then sits over ground that is not below the water's
 // level - the thin-strip report. Every texel inside an outline gets its shelf, floored.
 //
-// The whole map is shifted down by one datum offset so the water next to hole 2 sits at
-// WATER_ANCHOR_FT, the one height the game's water shader paints: the sheet level at the
-// water outline point nearest hole 2's tee, minus the anchor. Relative heights are unchanged
-// (terrain, banks, markers all move together), so the course keeps its shape; only absolute
-// Y changes. The sheet keeps its own level - the banks lifted by LIFT_FT, sloping along a
-// river - and only the bed inside the outline is carved below it, at heightmap resolution,
+// Water tiles are local: each sheet sits at its own banks' level (LIFT_FT over the lowest
+// bank within reach, sloping along a river), at any elevation, on the builder's tile
+// material - the loader keeps that material instead of rebinding the sheet to the game's
+// depth-based water shader, which only paints near y 0. There is no datum shift and no
+// high-reach cap any more: the whole map keeps its surveyed absolute heights, and only the
+// bed inside each outline is carved below the sheet's local level, at heightmap resolution,
 // so the sheet never sits over ground that is not below its level. Ground outside the
 // outline keeps its surveyed shape, banks rise out of the water, and the sheet is inset by
-// about a cell from the drawn edge. Other water areas keep their relative levels after the
-// shift; a sheet still well above the target plane is checked in game and lowered locally
-// only if it does not paint.
-// The datum target: hole 2's water sits WATER_DROP_FT below the anchor plane (sheet -4 ft
-// at the default 5 ft drop). The Manager's Import page sets it, ImportStudioCourse.ps1 passes
-// it through, and the same value must reach gen-course-json.cjs and VerifyGlideLineHoles.cjs.
-const waterDropArg = process.argv.indexOf('--water-drop');
-const WATER_DROP_FT = waterDropArg >= 0 && Number.isFinite(Number(process.argv[waterDropArg + 1])) ? Number(process.argv[waterDropArg + 1]) : 5;
-const HIGH_REACH_TARGET_FT = WATER_ANCHOR_FT - WATER_DROP_FT;
-function datumOffsetFt() {
-  if (!waterBeds.length || !doc.holes || doc.holes.length < 2) return 0;
-  const tee = (doc.items || []).find((i) => i.type === 'tee' && i.holeId === doc.holes[1].id && i.position === 'A')
-    || (doc.items || []).find((i) => i.type === 'tee' && i.holeId === doc.holes[1].id);
-  if (!tee) return 0;
-  let best = null;
-  for (const bed of waterBeds) for (const p of bed.points) {
-    const d = Math.hypot(p.x - tee.x, p.y - tee.y);
-    if (!best || d < best.d) best = { d, bed, p };
-  }
-  if (!best) return 0;
-  const sheet = best.bed.flows ? best.bed.level(best.p.x, best.p.y) : best.bed.uniform;
-  return Math.round((sheet - HIGH_REACH_TARGET_FT) * 100) / 100;
-}
-const datumOffset = datumOffsetFt();
-console.log(`datum offset: ${datumOffset} ft (hole 2's water at ${HIGH_REACH_TARGET_FT} ft)`);
-// Sheets more than 15 ft above the anchor plane get the full local datum treatment:
-// the sheet, its bed and the ground around the reach all come down to the anchor
-// plane, fading out over SHORE_FT. A sheet left at 16 ft (the earlier cap)
-// still sits below the channel walls and the game's depth-based water discards it
-// (Lit A/B in game, 2026-12-28); only an anchor-plane sheet paints in a narrow
-// channel, as hole 2's does. Hole 2's water at the anchor and low water are
-// untouched; beyond the blend the surveyed ground is kept.
-const SHEET_CAP_FT = HIGH_REACH_TARGET_FT + 15;
+// about a cell from the drawn edge. (--water-drop is accepted for compatibility with older
+// import scripts and ignored: the tile needs no drop.)
 const bedEdges = waterBeds.map((b) => [...b.points, b.points[0]]);
 // bed.level and bed.uniform already include LIFT_FT.
 const sheetLevelFt = (bed, xf, yf) => bed.flows ? bed.level(xf, yf) : bed.uniform;
@@ -140,18 +109,15 @@ for (let j = 0; j < N; j++) {
   const yf = minY + (j / (N - 1)) * (maxY - minY);
   for (let i = 0; i < N; i++) {
     const xf = mirrorX(minX + (i / (N - 1)) * (maxX - minX));
-    let h = sampleFt(xf, yf) - datumOffset;
+    let h = sampleFt(xf, yf);
     for (let k = 0; k < waterBeds.length; k++) {
       const bed = waterBeds[k];
-      const sheet = sheetLevelFt(bed, xf, yf) - datumOffset;
+      const sheet = sheetLevelFt(bed, xf, yf);
       const inside = pointInPolygon({ x: xf, y: yf }, bed.points);
       const d = distanceToPath({ x: xf, y: yf }, bedEdges[k]);
       if (inside) {
-        const level = sheet > SHEET_CAP_FT ? HIGH_REACH_TARGET_FT : sheet;
-        const floor = level - LIFT_FT - bedDepthFt(d, true, bed.flows);
+        const floor = sheet - LIFT_FT - bedDepthFt(d, true, bed.flows);
         if (h > floor) h = floor;
-      } else if (sheet > SHEET_CAP_FT && d <= SHORE_FT) {
-        h -= (sheet - HIGH_REACH_TARGET_FT) * (1 - d / SHORE_FT);
       }
     }
     raw[j * N + i] = h;
@@ -491,11 +457,12 @@ for (let wi = 0; wi < waterBeds.length; wi++) {
     alpha: AREA_DEFAULTS.water.fill,
     points: bed.points.map(pt),
     flowing: bed.flows,
-    // Banks and uniform level are the survey's own, datum-shifted; a bank above
-    // SHEET_CAP_FT is lowered to the anchor plane (WATER_ANCHOR_FT - LIFT_FT) so
-    // high reaches get the local datum treatment; a river's uniform level is its
-    // lowest bank, used only where no bank is nearby.
-    uniformLevelFt: Math.round((((bed.uniform !== null ? bed.uniform - LIFT_FT : Math.min(...bed.banks.map((b) => b.h))) - datumOffset) > SHEET_CAP_FT - LIFT_FT ? HIGH_REACH_TARGET_FT - LIFT_FT : ((bed.uniform !== null ? bed.uniform - LIFT_FT : Math.min(...bed.banks.map((b) => b.h))) - datumOffset)) * 100) / 100,
+    // Banks and uniform level are the survey's own, at their local heights: the tile
+    // drapes at the bank's level wherever the bank stands, so no datum shift or
+    // high-reach cap is applied. A river's uniform level is its lowest bank, used
+    // only where no bank is nearby. (Written as sheet-minus-lift, so the builder's
+    // `h + liftFt` lands the sheet on its level.)
+    uniformLevelFt: Math.round((bed.uniform !== null ? bed.uniform - LIFT_FT : Math.min(...bed.banks.map((b) => b.h))) * 100) / 100,
     reachFt: REACH_FT,
     liftFt: LIFT_FT,
     shoreFt: SHORE_FT,
@@ -505,7 +472,7 @@ for (let wi = 0; wi < waterBeds.length; wi++) {
     // Dellwood - because a 6 ft drawn stroke spans less than two grid cells. The bed is still carved
     // inside the outline only, so the band stays shallow and the banks still rise out of it.
     banks: bed.flows ? bed.banks.map((b) =>
-      ({ x: Math.round(mirrorX(b.x) * 100) / 100, y: Math.round(b.y * 100) / 100, h: Math.round((b.h - datumOffset > SHEET_CAP_FT - LIFT_FT ? HIGH_REACH_TARGET_FT - LIFT_FT : b.h - datumOffset) * 100) / 100 })) : [],
+      ({ x: Math.round(mirrorX(b.x) * 100) / 100, y: Math.round(b.y * 100) / 100, h: Math.round(b.h * 100) / 100 })) : [],
   });
 }
 // Painted ground squares: one texel per painted square, as Studio's ground paint. The document's

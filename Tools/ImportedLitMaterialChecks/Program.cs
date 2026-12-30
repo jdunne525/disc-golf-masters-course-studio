@@ -148,6 +148,22 @@ Check(graphDescription.Contains("0.02") && graphDescription.Contains("12.00"), "
 Check(ImportedWaterMaterials.DescribeShaderProperties(new Shader("Unlit/Color")) == "<no properties>", "A shader with no inputs says so");
 Check(ImportedWaterMaterials.DescribeShaderProperties(null) == "<none>", "No shader at all is reported, not an exception");
 
+// Water tiles: the builder's "Water Surface Mat" is dressed in place at its local level
+// instead of being rebound to the game's y-0 water shader, so a high reach still paints.
+var litShader = new Shader("Universal Render Pipeline/Lit");
+var tile = new Material(litShader) { name = "Water Surface Mat", renderQueue = 2000 };
+tile.SetColor("_BaseColor", new Color(0.16f, 0.42f, 0.55f, 1));
+tile.SetFloat("_Smoothness", 0f);
+tile.SetOverrideTag("RenderType", "Opaque");
+Check(ImportedWaterMaterials.IsWaterTileMaterial(tile), "The builder's tile material is recognised by name");
+Check(!ImportedWaterMaterials.IsWaterMaterial(tile), "A water tile is not a game-water migration candidate");
+Check(!ImportedWaterMaterials.IsWaterTileMaterial(new Material(litShader) { name = "Water Surface Mat 2" }), "Only the exact tile name is a tile");
+Check(ImportedWaterMaterials.DressWaterTile(tile, out var tileDiagnostic) && tileDiagnostic.Contains("local level"), "The tile is dressed in place");
+Check(tile.shader == litShader && tile.renderQueue == 3000 && tile.GetTag("RenderType", false, "") == "Transparent", "Dressing keeps the Lit shader and makes the tile transparent");
+Check(tile.GetColor("_BaseColor") == new Color(0.45f, 0.62f, 0.72f, 0.45f) && tile.GetFloat("_Smoothness") == 0.92f && tile.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT"), "Dressing sets the pale, translucent reflective water look");
+Check(!ImportedWaterMaterials.DressWaterTile(tile, out var tileRepeat) && tileRepeat == null, "Repeated tile dressing is a silent no-op");
+Check(!ImportedWaterMaterials.DressWaterTile(new Material(sourceWaterShader) { name = "Water Surface Mat" }, out var tileWrongShader) && tileWrongShader == null, "A tile on a non-Lit shader is left untouched");
+
 var unsupportedFallback = new Shader(ImportedWaterMaterials.GameWaterShaderNames[0]) { isSupported = false };
 var strandedWater = new Material(source) { name = "StrandedWater", renderQueue = 2455 };
 Check(!ImportedWaterMaterials.TryUseGameWater(strandedWater, null, unsupportedFallback, out var strandedDiagnostic) && strandedDiagnostic != null, "Missing game water is reported");
@@ -160,6 +176,7 @@ Check(importedWater.shader == sourceWaterShader && importedWater.renderQueue == 
 Check(importedWater.GetTexture("_BaseMap") != null && importedWater.GetColor("_Color") == new Color(0.1f, 0.4f, 0.7f, 1), "Cleanup restores the source water textures and tint");
 Check(importedWater.GetTag("RenderType", false, "") == "SourceWaterTag", "Cleanup restores the original RenderType");
 Check(fallbackWater.shader == source && fallbackWater.renderQueue == 2470 && fallbackWater.IsKeywordEnabled("_SOURCE_ONLY_WATER_VARIANT"), "Fallback cleanup restores the source state");
+Check(tile.renderQueue == 2000 && tile.GetFloat("_Smoothness") == 0f && tile.GetColor("_BaseColor") == new Color(0.16f, 0.42f, 0.55f, 1) && tile.GetTag("RenderType", false, "") == "Opaque" && !tile.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT"), "Cleanup restores the undressed tile");
 Check(Material.LiveClones == 0, "All water snapshot resources must be released");
 ImportedWaterMaterials.RestoreAll(waterWarnings.Add);
 Check(waterWarnings.Count == 0, "Water cleanup is idempotent");

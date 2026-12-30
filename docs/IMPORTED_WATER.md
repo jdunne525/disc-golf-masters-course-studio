@@ -25,11 +25,34 @@ Reads that establish this, all in game:
 So the cutoff is somewhere between 1.5 m and 5 m, and the safe place is **within a metre or two of
 y 0**.
 
-The loader rebinds an imported sheet onto that graph (`Runtime/ImportedWaterMaterials.cs`): it copies a
-live course water material when the loaded scene exposes one, otherwise it takes the graph on its own
-inputs. The log line says which: `game-water migrations=1`, `Rebound imported water material
-'Water Surface Mat' to the game water from <shader fallback [Shader Graphs/WaterShader]> (queue=3000)`.
-Keeping the builder's Lit sheet is the last resort, only when no game water shader exists at all.
+Other imported water (foreign maps, not the GlideLine builder's sheets) is rebound onto that
+ graph (`Runtime/ImportedWaterMaterials.cs`): it copies a live course water material when the loaded
+scene exposes one, otherwise it takes the graph on its own inputs. The log line says which:
+`game-water migrations=1`, `Rebound imported water material 'PondWater' to the game water from
+<shader fallback [Shader Graphs/WaterShader]> (queue=3000)`.
+
+## The water tile (GlideLine imports)
+
+Because the game shader only paints near y 0, GlideLine imports do not use it for their rivers:
+the builder drapes each sheet at its own banks' level - at any elevation - on one shared
+material, `Water Surface Mat`, and the loader **dresses that tile in place** instead of
+rebinding it. Dressing (`ImportedWaterMaterials.DressWaterTile`) keeps the URP Lit shader
+and sets the water look on it: a pale, unsaturated `_BaseColor` at alpha 0.45 over the muddy
+bed (much less blue and more translucent than a saturated slab), `_Smoothness` 0.92
+and white `_SpecularColor` with environment reflections so the sky reflects off it, transparent
+render queue 3000, and (on fresh builds) a ripple `_BumpMap` so it breaks up under the sun.
+The sheet's vertices already carry its local height, so a high reach (Dellwood's channel at
+5.8 m) paints exactly like a low one. The log line is `water tiles dressed on local levels=1`.
+Original material state is snapshotted and restored at course cleanup, like a migration.
+Gameplay water is unaffected: hazards and OB follow the sheet's own triangle heights via
+`water-manifest.json`, at any elevation.
+
+There is no datum shift and no high-reach cap any more. The old plan shifted the whole map so
+hole 2's water sat at `WATER_ANCHOR_FT - WATER_DROP_FT` and lowered ground around high reaches
+to that plane; that distorted surveyed terrain to satisfy a shader that no longer renders
+the sheets. `gen-unity-data.cjs`, `gen-course-json.cjs` and `VerifyGlideLineHoles.cjs` now
+keep surveyed heights everywhere and carve only the bed inside each outline below the sheet's
+local level. `--water-drop` is accepted by the import scripts for compatibility and ignored.
 
 The game also has a `Water` layer. A disc that lands on it reads as wet, and the loader registers each
 surface as a hazard from the outlines in `water-manifest.json` beside the bundle.
@@ -50,20 +73,12 @@ to the surveyed bank — the ground past the outline is not carved, so banks ris
 they do in Studio. The bake paints the bed as mud and silt and
 leaves it out of the hillshade, so a trough does not read as a dry ditch.
 
-**The datum.** The whole map is shifted down by one offset so hole 2's water sits at
-`WATER_ANCHOR_FT - WATER_DROP_FT` ft (-4 ft, -1.22 m at the default 5 ft drop),
-relative heights unchanged. The drop is set on the Course Studio Manager's Import page
-("Water drop (ft)"), passed through `ImportStudioCourse.ps1 -WaterDrop` to the data stage,
-the course JSON and the hole check, so all three agree on one datum; raise it to lower
-the water, lower it to raise it. Sheets more than 15 ft
-above that target (hole 9's reach) get the same local treatment: sheet, bed and the ground
-around the reach come down to the target, fading out over `SHORE_FT`. The area's banks and
-`uniformLevelFt` are datum-shifted and written as sheet-minus-lift, so the builder's `h + liftFt`
-lands the sheet on its level; the sheet is inset by about a cell from the drawn edge, where the
-mesh interpolates from the bed up to the bank. A sheet left above the target (the earlier
-cap at 16 ft) still sits below channel walls and the game's depth-based water discards it;
-only a target-plane sheet paints in a narrow channel. Dellwood's hole 2 channel now sits at
--1.22 m (probes, 2026-12-28).
+**No datum.** The map keeps its surveyed absolute heights. Each sheet's level, bed and
+banks are written at their local heights (sheet-minus-lift for `uniformLevelFt`, so the
+builder's `h + liftFt` lands the sheet on its level), and the tile drapes at that level
+wherever it stands. The sheet is inset by about a cell from the drawn edge, where the mesh
+interpolates from the bed up to the bank. High reaches are not lowered: Dellwood's hole 2
+channel keeps its surveyed height and paints on the dressed tile.
 
 ## Where the sheet actually ends
 
@@ -116,10 +131,11 @@ Things that still bite:
   easy to leave behind. Check the doc server actually serves the document you think it does.
 - **Unity can hand a batch build its cached import** of a data file the generator rewrote; the builder
   reads `Assets/Data/*.json` from disk for that reason.
-- **Water far above y 0 in the survey** becomes a deep bed inside its own outline only: the sheet
-  sits at the anchor plane and the bed is carved below it, while the ground outside the outline stays
-  surveyed. Tee pads and baskets near a river keep their surveyed heights — read a hole near the
-  water once after exporting a hilly course to confirm the channel, not the fairway, is what moved.
+- **Water far above y 0 in the survey** keeps its local level: the sheet drapes at the banks'
+  height and the bed inside the outline is carved below it, while the ground outside the outline
+  stays surveyed. Tee pads and baskets near a river keep their surveyed heights — read a hole
+  near the water once after exporting a hilly course to confirm the channel, not the fairway,
+  is what moved.
 
 ## Proving it in game
 

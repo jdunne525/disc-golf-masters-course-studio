@@ -53,11 +53,13 @@ const BED_MAX_FT = 9;
 const BED_FLOOR_FT = 3;
 // How far past the drawn outline the water keeps its level before the ground rises out of it (ft).
 const SHORE_FT = 26;
-// The height the game's own water sits at (ft above the scene's y 0), and how far around an outline the
-// ground comes down with its surface. The game's water shader graph paints a sheet near that plane and
-// discards one written high above it: Knoch Knolls' river sits near y 0 and reads as reflective water,
-// while Dellwood's channel written at the survey's height (5.8 m at hole 2) read as nothing over the
-// same mesh its Lit material painted. Read in game on 2026-12-26.
+// RETIRED global-plane constants (kept exported so older callers and tests still resolve them):
+// the game's water shader graph paints a sheet near y 0 and discards one written high above it,
+// which forced every imported sheet onto one datum plane and distorted high reaches (Dellwood's
+// channel at 5.8 m at hole 2 read as nothing on the game shader). Water is now a local tile:
+// each sheet sits at its own banks' level, at any elevation, on the builder's tile material, and
+// the loader keeps that material instead of rebinding it to the game shader. No generator reads
+// these constants any more; the datum shift and the high-reach cap that used them are gone.
 const WATER_ANCHOR_FT = 1.0;
 const WATER_BLEND_FT = 80;
 

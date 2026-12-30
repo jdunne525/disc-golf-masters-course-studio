@@ -37,7 +37,7 @@
 // provenance parameters, and the creator toolchain passes it along).
 const fs = require('fs');
 const path = require('path');
-const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, LIFT_FT, WATER_ANCHOR_FT, SHORE_FT } = require('./waterBed.cjs');
+const { waterPolygons, withWaterBeds, pointInPolygon, distanceToPath, bedDepthFt, LIFT_FT } = require('./waterBed.cjs');
 
 const FT = 0.3048;
 
@@ -143,32 +143,11 @@ const waterBedResult = withWaterBeds(heights, grid, { minX, maxX, minY, maxY }, 
 const bedHeights = waterBedResult.heights;
 const waterBeds = waterBedResult.beds;
 const bedEdges = waterBeds.map((b) => [...b.points, b.points[0]]);
-// The whole map is shifted down by the datum offset (the sheet level at the water point
-// nearest hole 2's tee, minus WATER_ANCHOR_FT), matching gen-unity-data, so markers sit
-// on the shifted terrain. Inside an outline the heightmap floors the bed at
-// sheet - LIFT_FT - bedDepthFt, one lift lower than the bed withWaterBeds writes, so
-// heightAt applies that same inside-only floor in shifted space.
-// The datum target: hole 2's water sits WATER_DROP_FT below the anchor plane; the
-// Manager's Import page sets it and ImportStudioCourse.ps1 passes it through, so the
-// course JSON heights land on the same datum the data stage built.
-const waterDropArg = process.argv.indexOf('--water-drop');
-const WATER_DROP_FT = waterDropArg >= 0 && Number.isFinite(Number(process.argv[waterDropArg + 1])) ? Number(process.argv[waterDropArg + 1]) : 5;
-const HIGH_REACH_TARGET_FT = WATER_ANCHOR_FT - WATER_DROP_FT;
-function datumOffsetFt() {
-    if (!waterBeds.length || !doc.holes || doc.holes.length < 2) return 0;
-    const tee = (doc.items || []).find((i) => i.type === 'tee' && i.holeId === doc.holes[1].id && i.position === 'A')
-        || (doc.items || []).find((i) => i.type === 'tee' && i.holeId === doc.holes[1].id);
-    if (!tee) return 0;
-    let best = null;
-    for (const bed of waterBeds) for (const p of bed.points) {
-        const d = Math.hypot(p.x - tee.x, p.y - tee.y);
-        if (!best || d < best.d) best = { d, bed, p };
-    }
-    if (!best) return 0;
-    const sheet = best.bed.flows ? best.bed.level(best.p.x, best.p.y) : best.bed.uniform;
-    return Math.round((sheet - HIGH_REACH_TARGET_FT) * 100) / 100;
-}
-const datumOffset = datumOffsetFt();
+// Water tiles are local: markers sit on the surveyed ground, and inside an outline on
+// the bed floored at sheet - LIFT_FT - bedDepthFt - the same inside-only floor
+// gen-unity-data writes into the heightmap. There is no datum shift and no high-reach
+// cap: the tile drapes at its banks' level at any elevation. (--water-drop is accepted
+// for compatibility with older import scripts and ignored.)
 function heightAt(xf, yf) {
     const gx = Math.min(Math.max((xf - minX) / grid, 0), (maxX - minX) / grid);
     const gy = Math.min(Math.max((yf - minY) / grid, 0), (maxY - minY) / grid);
@@ -188,16 +167,13 @@ function heightAt(xf, yf) {
     };
     const h00 = read(cellX, cellY), h10 = read(cellX + grid, cellY);
     const h01 = read(cellX, cellY + grid), h11 = read(cellX + grid, cellY + grid);
-    let h = h00 * (1 - tx) * (1 - ty) + h10 * tx * (1 - ty) + h01 * (1 - tx) * ty + h11 * tx * ty - datumOffset;
+    let h = h00 * (1 - tx) * (1 - ty) + h10 * tx * (1 - ty) + h01 * (1 - tx) * ty + h11 * tx * ty;
     for (let k = 0; k < waterBeds.length; k++) {
         const sheet = waterBeds[k].flows ? waterBeds[k].level(xf, yf) : waterBeds[k].uniform;
-        const shifted = sheet - datumOffset;
         const d = distanceToPath({ x: xf, y: yf }, bedEdges[k]);
         if (pointInPolygon({ x: xf, y: yf }, waterBeds[k].points)) {
-            const floor = (shifted > HIGH_REACH_TARGET_FT + 15 ? HIGH_REACH_TARGET_FT : shifted) - LIFT_FT - bedDepthFt(d, true, waterBeds[k].flows);
+            const floor = sheet - LIFT_FT - bedDepthFt(d, true, waterBeds[k].flows);
             if (h > floor) h = floor;
-        } else if (shifted > HIGH_REACH_TARGET_FT + 15 && d <= SHORE_FT) {
-            h -= (shifted - HIGH_REACH_TARGET_FT) * (1 - d / SHORE_FT);
         }
     }
     return h * FT;
@@ -210,7 +186,7 @@ const mapWorldBounds = {
     maxX: Math.round((maxX - minX) * FT * 100) / 100,
     minZ: 0,
     maxZ: Math.round((maxY - minY) * FT * 100) / 100,
-    groundY: Math.round((hMin - datumOffset) * FT * 100) / 100,
+    groundY: Math.round(hMin * FT * 100) / 100,
 };
 
 // ---- Hole order and pairing ----

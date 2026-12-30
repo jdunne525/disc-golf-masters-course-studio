@@ -49,13 +49,25 @@ internal static class ImportedWaterMaterials
     }
 
     /// <summary>
+    /// True when this material is the import builder's water tile: the one shared
+    /// material every draped water sheet carries. A tile sits at its own banks'
+    /// level, at any elevation, and is dressed in place (see DressWaterTile)
+    /// instead of being rebound to the game's depth-based water shader, which
+    /// only paints near y 0. The name is the contract: the builder names it
+    /// "Water Surface Mat" and the loader recognises exactly that name.
+    /// </summary>
+    internal static bool IsWaterTileMaterial(Material material)
+        => material != null && string.Equals(material.name, "Water Surface Mat", StringComparison.Ordinal);
+
+    /// <summary>
     /// True when this material stands for a water surface: its source shader is
     /// a water family, or its name carries a water token. Materials already on a
-    /// game water shader are not water candidates for migration.
+    /// game water shader are not water candidates for migration, and neither are
+    /// water tiles, which DressWaterTile handles instead.
     /// </summary>
     internal static bool IsWaterMaterial(Material material)
     {
-        if (material == null || IsGameWaterShader(material.shader))
+        if (material == null || IsGameWaterShader(material.shader) || IsWaterTileMaterial(material))
             return false;
         var shaderName = material.shader?.name;
         if (!string.IsNullOrEmpty(shaderName) && shaderName.IndexOf("Water", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -103,6 +115,71 @@ internal static class ImportedWaterMaterials
                 return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// Dresses the builder's water tile in place so it reads like the game's
+    /// water - transparent, high-gloss and reflecting the sky - without moving
+    /// the sheet off its local level. The game water shader is depth-based
+    /// against the scene's y 0 plane and discards sheets written high above it,
+    /// so a tile at a high reach (Dellwood's channel at 5.8 m) painted as
+    /// nothing on it while the same mesh painted on Lit. This keeps the URP Lit
+    /// shader the builder shipped and sets the water look on it: a pale,
+    /// unsaturated blue at alpha 0.45 over the muddy bed (much less blue and
+    /// more translucent than a saturated slab), smoothness near 1 and white
+    /// specular for the sky reflection, environment reflections on. Original
+    /// state is snapshotted
+    /// and restored by RestoreAll, like a migration. Returns false, untouched,
+    /// when the tile is not on a supported Lit shader; repeated calls are
+    /// silent no-ops.
+    /// </summary>
+    internal static bool DressWaterTile(Material material, out string diagnostic)
+    {
+        diagnostic = null;
+        if (material == null || material.shader == null || !material.shader.isSupported)
+            return false;
+        if (!string.Equals(material.shader.name, "Universal Render Pipeline/Lit", StringComparison.Ordinal))
+            return false;
+        var id = material.GetInstanceID();
+        if (Originals.ContainsKey(id))
+            return false;
+        Material original = null;
+        var queue = material.renderQueue;
+        var renderType = material.GetTag("RenderType", false, "");
+        try
+        {
+            original = new Material(material);
+            if (material.HasProperty("_BaseColor"))
+                // Pale steel-blue, not saturated blue: at alpha 0.45 the sky reflection
+                // and the muddy bed show through, the way the game's water reads.
+                material.SetColor("_BaseColor", new Color(0.45f, 0.62f, 0.72f, 0.45f));
+            if (material.HasProperty("_Smoothness")) material.SetFloat("_Smoothness", 0.92f);
+            if (material.HasProperty("_SpecularColor")) material.SetColor("_SpecularColor", new Color(0.85f, 0.9f, 0.95f, 1f));
+            if (material.HasProperty("_Metallic")) material.SetFloat("_Metallic", 0f);
+            if (material.HasProperty("_EnvironmentReflections")) material.SetFloat("_EnvironmentReflections", 1f);
+            if (material.HasProperty("_GlossyReflections")) material.SetFloat("_GlossyReflections", 1f);
+            if (material.HasProperty("_ScreenSpaceReflections")) material.SetFloat("_ScreenSpaceReflections", 1f);
+            if (material.HasProperty("_Surface")) material.SetFloat("_Surface", 1f);
+            if (material.HasProperty("_ZWrite")) material.SetFloat("_ZWrite", 0f);
+            material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            material.renderQueue = 3000;
+            material.SetOverrideTag("RenderType", "Transparent");
+            Originals[id] = new WaterSnapshot(material, original, queue);
+            diagnostic = $"Dressed water tile '{material.name}' on its local level (transparent Lit, smoothness 0.92, sky-reflective) instead of the game water shader.";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            var rollback = "";
+            if (original != null)
+            {
+                try { Restore(material, original, queue); }
+                catch (Exception restoreError) { rollback = $" Rollback failed: {restoreError.Message}"; }
+                UnityEngine.Object.Destroy(original);
+            }
+            diagnostic = $"Could not dress water tile '{material.name}': {ex.Message}.{rollback}";
+            return false;
+        }
     }
 
     /// <summary>

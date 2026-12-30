@@ -251,8 +251,10 @@ your custom courses and maps live"). The installed layout is:
 ```
 
 The scene builder drapes a real water surface over every `water` area of the document (the OSM
-river and lake imports), named `Water Surface n` with the `Water Surface Mat` material, so the
-loader rebinds them to the game water and registers hazards. The drape sits at the level Studio
+river and lake imports), named `Water Surface n` with the `Water Surface Mat` material. That
+material is a water tile: the loader dresses it in place (transparent, reflective Lit) at the
+sheet's local level - at any elevation - instead of rebinding it to the game's y-0 water shader,
+and registers hazards. The drape sits at the level Studio
 would show, not at the surveyed ground: `Tools/UnitySceneBuild/waterBed.cjs` ports Studio's
 `lib/waterBed.ts` - banks within 90 ft set a flowing outline's level, a still area flattens to the
 level of the ground around its edge, and the sheet lies `LIFT_FT` over those banks. Studio lifts
@@ -332,17 +334,17 @@ texels take mud and silt, and they are left out of the hillshade and the turf sq
 real slopes. The draped mesh carries the water; what shows through it is the bottom, and a dark one
 made the carved trough read as a dry ditch - the "no water at all" report on Dellwood.
 
-Each surface sits at the plane the game's own water sits at, and only the bed inside its outline is
-carved below it. `Shader Graphs/WaterShader` paints a sheet near y 0 and discards one written high
-above it: Knoch Knolls' river sits near y 0 and reads as reflective water, while Dellwood's channel
-written at the survey's height read as nothing over the same mesh its Lit material painted (5.8 m at
-hole 2), and the same channel brought down to about y 0 painted again. Read in game on 2026-12-26.
-`gen-unity-data.cjs` shifts the whole map down by the datum offset (hole 2's water at
-`WATER_ANCHOR_FT - WATER_DROP_FT` ft; 5 ft by default, set on the Manager's Import page
-and passed through `-WaterDrop`) and floors the bed inside each outline at `sheet - LIFT_FT - bedDepthFt`
-in shifted space, dropping high reaches locally to the same target; the ground outside the
-outline keeps its shifted surveyed shape. The area's banks and `uniformLevelFt` are datum-shifted
-and written as sheet-minus-lift, so the builder's `h + liftFt` lands the sheet on its level.
+Each surface sits at its own banks' level, at any elevation, and only the bed inside its outline
+is carved below it. `Shader Graphs/WaterShader` paints a sheet near y 0 and discards one written
+high above it: Knoch Knolls' river sits near y 0 and reads as reflective water, while Dellwood's
+channel written at the survey's height read as nothing over the same mesh its Lit material painted
+(5.8 m at hole 2), and the same channel brought down to about y 0 painted again. Read in game on
+2026-12-26. That is why the tile exists: `gen-unity-data.cjs` keeps surveyed heights everywhere
+(no datum shift, no high-reach cap), floors the bed inside each outline at
+`sheet - LIFT_FT - bedDepthFt`, and writes the area's banks and `uniformLevelFt` at their local
+heights, as sheet-minus-lift, so the builder's `h + liftFt` lands the sheet on its level. The
+dressed tile paints at whatever height the sheet stands; `--water-drop` is accepted and ignored.
+See `docs/IMPORTED_WATER.md`.
 
 `water-manifest.json` carries each surface's outline (`{"surfaces":[{"name":"Water Surface 1",
 "outline":[[x,z],...]}]}`, scene metres) plus the depth the bed actually gave: `depthFt` over the

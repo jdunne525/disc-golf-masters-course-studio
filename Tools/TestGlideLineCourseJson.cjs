@@ -532,10 +532,41 @@ test("the heightmap keeps the drawn ground under a narrow sheet below the water'
     assert.strictEqual(outside, 0, `the lowered ground stays within ${envelopeFt} ft of the outline; ${outside} texels were lowered further off`);
 }));
 
+// A water tile sits at its own banks' level at any elevation: a high reach (survey at 200 ft,
+// the Dellwood shape) keeps its local level in the heightmap, ground.json and course JSON
+// instead of being datum-shifted onto the game's y-0 water plane or capped to it.
+test("a high water reach keeps its local level - no datum shift, no cap", () => withTempDir((dir) => {
+    const doc = readFixture();
+    const grid = doc.gridSize;
+    doc.terrainHeights = {};
+    for (let x = 0; x <= doc.canvas.width; x += grid) for (let y = 0; y <= doc.canvas.height; y += grid) doc.terrainHeights[`${x},${y}`] = 200;
+    doc.items.push({
+        type: "area", kind: "water",
+        points: [{ x: 200, y: 60 }, { x: 200, y: 700 }, { x: 210, y: 700 }, { x: 210, y: 60 }],
+    });
+    const file = writeDoc(dir, doc, "high-river.dgcourse.json");
+    const dataDir = path.join(dir, "data");
+    assert.strictEqual(run("UnitySceneBuild/gen-unity-data.cjs", [file, dataDir]).status, 0);
+    const terrain = JSON.parse(fs.readFileSync(path.join(dataDir, "terrain.json"), "utf8"));
+    // The sheet level is the bank (200 ft) plus LIFT_FT; the bed inside the outline sits
+    // below it by at least BED_FLOOR_FT, so carved texels read ~198 ft, not a datum-shifted
+    // ~-4 ft or a capped ~16 ft.
+    assert.ok(terrain.maxHeightMeters / FT > 199, `the heightmap keeps surveyed heights, max ${terrain.maxHeightMeters / FT} ft`);
+    const ground = JSON.parse(fs.readFileSync(path.join(dataDir, "ground.json"), "utf8"));
+    const [area] = ground.areas.filter((a) => (a.kind || "").toLowerCase() === "water");
+    assert.ok(area, "the high water area reaches the scene data");
+    assert.ok(Math.abs(area.uniformLevelFt - 200) < 1, `the uniform level is the local bank height, got ${area.uniformLevelFt} ft`);
+    assert.strictEqual(run("UnitySceneBuild/gen-course-json.cjs", [file, "--base-course", "MinokaSprings", "--out", dir]).status, 0);
+    const course = JSON.parse(fs.readFileSync(path.join(dir, "synthetic-hollow-three.json"), "utf8"));
+    assert.ok(course.mapWorldBounds.groundY / FT > 199, `course groundY keeps the surveyed height, got ${course.mapWorldBounds.groundY / FT} ft`);
+    const verify = run("VerifyGlideLineHoles.cjs", [file, path.join(dir, "synthetic-hollow-three.json"), path.join(dataDir, "trees.json")]);
+    assert.strictEqual(verify.status, 0, verify.stdout + verify.stderr);
+}));
+
 // A tee or basket inside a water outline must be written at the carved bed height the built
-// ground mesh sits at, not at the bank-level bed the survey reads: the heightmap carves the bed
-// inside an outline down to the water's anchor floor, and heightAt must apply the same
-// inside-only carve. Ground outside an outline stays surveyed, so markers near water keep
+// ground mesh sits at: the heightmap carves the bed inside an outline to the sheet's own
+// level minus bedDepthFt, the same bed withWaterBeds writes, so heightAt's bedded height is
+// the built ground. Ground outside an outline stays surveyed, so markers near water keep
 // their surveyed heights. This moves the fixture's hole 1 basket into the water outline and
 // asserts every generated marker height matches the terrain.json the build actually writes,
 // and that the verifier agrees.

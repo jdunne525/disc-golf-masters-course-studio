@@ -71,28 +71,9 @@ const waterBedResult = withWaterBeds(heights, grid, { minX, maxX, minY, maxY }, 
 heights = waterBedResult.heights;
 const waterBeds = waterBedResult.beds;
 const bedEdges = waterBeds.map((b) => [...b.points, b.points[0]]);
-// The whole map is shifted down by the datum offset (the sheet level at the water point
-// nearest hole 2's tee, minus WATER_ANCHOR_FT), matching gen-unity-data. The datum
-// target is WATER_DROP_FT below the anchor plane, set on the Manager's Import page and
-// passed through ImportStudioCourse.ps1, so the check reads the same datum the build used.
-const waterDropArg = process.argv.indexOf('--water-drop');
-const WATER_DROP_FT = waterDropArg >= 0 && Number.isFinite(Number(process.argv[waterDropArg + 1])) ? Number(process.argv[waterDropArg + 1]) : 5;
-const HIGH_REACH_TARGET_FT = WATER_ANCHOR_FT - WATER_DROP_FT;
-function datumOffsetFt() {
-  if (!waterBeds.length || !doc.holes || doc.holes.length < 2) return 0;
-  const tee = (doc.items || []).find((i) => i.type === 'tee' && i.holeId === doc.holes[1].id && i.position === 'A')
-    || (doc.items || []).find((i) => i.type === 'tee' && i.holeId === doc.holes[1].id);
-  if (!tee) return 0;
-  let best = null;
-  for (const bed of waterBeds) for (const p of bed.points) {
-    const d = Math.hypot(p.x - tee.x, p.y - tee.y);
-    if (!best || d < best.d) best = { d, bed, p };
-  }
-  if (!best) return 0;
-  const sheet = best.bed.flows ? best.bed.level(best.p.x, best.p.y) : best.bed.uniform;
-  return Math.round((sheet - HIGH_REACH_TARGET_FT) * 100) / 100;
-}
-const datumOffset = datumOffsetFt();
+// Water tiles are local (no datum shift, no high-reach cap): the check reads the same
+// surveyed heights and inside-outline bed floor gen-unity-data and gen-course-json build.
+// (--water-drop is accepted for compatibility and ignored.)
 
 // Studio's terrainGrid.heightAt: bilinear over the plan grid, clamped at the edges.
 function heightAt(xf, yf) {
@@ -114,16 +95,13 @@ function heightAt(xf, yf) {
   };
   const h00 = read(cellX, cellY), h10 = read(cellX + grid, cellY);
   const h01 = read(cellX, cellY + grid), h11 = read(cellX + grid, cellY + grid);
-  let h = h00 * (1 - tx) * (1 - ty) + h10 * tx * (1 - ty) + h01 * (1 - tx) * ty + h11 * tx * ty - datumOffset;
+  let h = h00 * (1 - tx) * (1 - ty) + h10 * tx * (1 - ty) + h01 * (1 - tx) * ty + h11 * tx * ty;
   for (let k = 0; k < waterBeds.length; k++) {
     const sheet = waterBeds[k].flows ? waterBeds[k].level(xf, yf) : waterBeds[k].uniform;
-    const shifted = sheet - datumOffset;
     const d = distanceToPath({ x: xf, y: yf }, bedEdges[k]);
     if (pointInPolygon({ x: xf, y: yf }, waterBeds[k].points)) {
-      const floor = (shifted > HIGH_REACH_TARGET_FT + 15 ? HIGH_REACH_TARGET_FT : shifted) - LIFT_FT - bedDepthFt(d, true, waterBeds[k].flows);
+      const floor = sheet - LIFT_FT - bedDepthFt(d, true, waterBeds[k].flows);
       if (h > floor) h = floor;
-    } else if (shifted > HIGH_REACH_TARGET_FT + 15 && d <= SHORE_FT) {
-      h -= (shifted - HIGH_REACH_TARGET_FT) * (1 - d / SHORE_FT);
     }
   }
   return h;

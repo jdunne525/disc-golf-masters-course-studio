@@ -52,9 +52,9 @@ param(
     [string]$UnityExe = '',
     # Where the loader course JSONs and provenance.json are written.
     [string]$OutputDir = '',
-    # How far below the game's water-anchor plane hole 2's water sits (ft). The Manager's
-    # Import page sets it; the default 5 ft lands the sheet at -4 ft. The same value reaches
-    # the data stage, the course JSON and the hole check, so all three agree on one datum.
+    # Retired water-drop value (ft), kept for compatibility. Water tiles sit at their own
+    # banks' level at any elevation, so the data stage, course JSON and hole check ignore
+    # it; passing it is harmless.
     [double]$WaterDrop = 5,
     # Studio tree export and the Unity build are optional; pass to force-skip them.
     [switch]$SkipTreeExport,

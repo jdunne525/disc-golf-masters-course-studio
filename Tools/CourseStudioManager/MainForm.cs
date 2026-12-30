@@ -1054,7 +1054,7 @@ public sealed class MainForm : Form
         Tip(_courseName, "The name the game shows. Blank keeps the document's own name.");
         Tip(_courseId, "The course id: the file in Courses, the map folder and the scene name.");
         Tip(_baseCourse, "The game course whose runtime layout these holes are placed over. Its hole lengths come from the catalog the game wrote.");
-        Tip(_waterDrop, "How far below the game's water-anchor plane hole 2's water sits. 5 ft puts the sheet at -4 ft; raise it to lower the water, lower it to raise it. The same value reaches the data stage, the course JSON and the hole check.");
+        Tip(_waterDrop, "Retired: water tiles now sit at their own banks' level at any elevation, so this value is ignored by the build. Kept so older import scripts still run.");
         Tip(_playBuild, "Build the scene: Studio assets, tree export, Unity build, then the bundle in the library. Minutes.");
         Tip(_playOnBase, "No Unity build: holes, tee pads, pins, card and par from the document over a game course.");
         Tip(_installButton, "Do whatever the How it plays choice above says. Enter also runs it.");
