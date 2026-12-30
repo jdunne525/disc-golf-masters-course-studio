@@ -7,9 +7,7 @@ param(
 
     # The course library folder, overriding the pointer file and the default. The setup program and
     # the test fixtures pass it; a normal install leaves it empty and uses the pointer or the default.
-    [string]$CourseLibrary = '',
-
-    [switch]$AllowDraft
+    [string]$CourseLibrary = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -74,9 +72,6 @@ $manifest = if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
     throw 'package-manifest.json is missing. Run this installer from the extracted Course Studio release folder.'
 }
 
-if ($manifest.draft -and -not $AllowDraft) {
-    throw "This Course Studio archive is marked DRAFT. Pass -AllowDraft only when intentionally installing a local review build."
-}
 if ([string]::IsNullOrWhiteSpace([string]$manifest.pluginVersion)) {
     throw 'The package manifest does not contain a plugin version.'
 }
@@ -277,4 +272,3 @@ Write-Host "Updated $editorFilesCopied editor files; preserved existing course, 
 if ($editorFilesInPlace) {
     Write-Host "  $editorFilesInPlace editor files were already in the folder this package sits in, which is the loader's plugin folder: nothing was copied over itself."
 }
-if ($manifest.draft) { Write-Warning 'This is a local DRAFT build; do not redistribute it as a release.' }

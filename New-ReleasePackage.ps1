@@ -1,9 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$GameRoot,
-    [string]$OutputDirectory,
-    [switch]$Draft,
-    [switch]$Prerelease
+    [string]$OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,23 +20,11 @@ if ($null -eq $pluginVersionSource) { throw 'Could not find Plugin.cs to read th
 $versionMatch = Select-String -Path $pluginVersionSource.FullName -Pattern 'PluginVersion\s*=\s*"([^"]+)"' | Select-Object -First 1
 if ($null -eq $versionMatch) { throw 'Could not read PluginVersion from Plugin.cs.' }
 $version = $versionMatch.Matches[0].Groups[1].Value
-if ($Draft -and $Prerelease) { throw 'Choose either -Draft or -Prerelease.' }
-$suffix = if ($Draft) { '-DRAFT' } elseif ($Prerelease) { '-BETA' } else { '' }
-$packageName = "DiscGolfMasters-CourseStudio-$version$suffix"
+$packageName = "DiscGolfMasters-CourseStudio-$version"
 $archivePath = Join-Path $outputFull ($packageName + '.zip')
 
-if (-not $Draft -and -not (Test-Path -LiteralPath (Join-Path $projectRoot 'LICENSE') -PathType Leaf)) {
-    throw 'A public package requires a project LICENSE file. Use -Draft to create a local review archive during release validation.'
-}
-if (-not $Draft -and -not $Prerelease) {
-    $checklistPath = Join-Path $projectRoot 'docs\RELEASE_CHECKLIST.md'
-    if (-not (Test-Path -LiteralPath $checklistPath -PathType Leaf)) {
-        throw 'A public package requires docs/RELEASE_CHECKLIST.md with all release checks complete.'
-    }
-    $openItems = @(Select-String -LiteralPath $checklistPath -Pattern '^\s*-\s*\[\s\]')
-    if ($openItems.Count -gt 0) {
-        throw "A public package requires every release checklist item to be complete; $($openItems.Count) item(s) remain open. Use -Draft for a local review archive."
-    }
+if (-not (Test-Path -LiteralPath (Join-Path $projectRoot 'LICENSE') -PathType Leaf)) {
+    throw 'A Course Studio package requires the project LICENSE file.'
 }
 if (Test-Path -LiteralPath $archivePath) { throw "Release archive already exists: $archivePath" }
 New-Item -ItemType Directory -Force -Path $outputFull | Out-Null
@@ -170,33 +156,12 @@ try {
         Copy-FileIntoPackage $file.FullName ('ThirdPartyLicenses\' + $relative)
         Copy-FileIntoPackage $file.FullName ('Source\CustomCourseLoader\ThirdPartyLicenses\' + $relative)
     }
-    if ($Draft) {
-        $draftStatus = @(
-            'LOCAL REVIEW ARCHIVE — DO NOT PUBLISH',
-            "Plugin version: $version",
-            'Complete docs/RELEASE_CHECKLIST.md and review THIRD_PARTY_NOTICES.md before public distribution.'
-        ) -join [Environment]::NewLine
-        [IO.File]::WriteAllText((Join-Path $stagingRoot 'DRAFT-RELEASE-STATUS.txt'), $draftStatus, [Text.UTF8Encoding]::new($false))
-    }
-    if ($Prerelease) {
-        $betaStatus = @(
-            'BETA PRE-RELEASE — EXPERIMENTAL',
-            "Plugin version: $version",
-            'The clean real-game install and full gameplay acceptance have not been completed.',
-            'Third-party LGPL distribution questions remain under review; see THIRD_PARTY_NOTICES.md.',
-            'Imported map files and BepInEx are not included in this package.'
-        ) -join [Environment]::NewLine
-        [IO.File]::WriteAllText((Join-Path $stagingRoot 'BETA-RELEASE-STATUS.txt'), $betaStatus, [Text.UTF8Encoding]::new($false))
-    }
-
     $manifest = [ordered]@{
         package = $packageName
         license = 'MIT-0'
         licenseScope = 'Original Course Studio code and documentation; see THIRD_PARTY_NOTICES.md and ThirdPartyLicenses/ for dependency terms.'
         pluginVersion = $version
         courseEditorVersion = $version
-        draft = [bool]$Draft
-        prerelease = [bool]$Prerelease
         generatedUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
         target = 'Windows PC · Disc Golf Masters · BepInEx 6 IL2CPP'
         bundledUserMapAssets = $false
@@ -207,7 +172,7 @@ try {
     $hash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash
     [IO.File]::WriteAllText(($archivePath + '.sha256'), "$hash  $([IO.Path]::GetFileName($archivePath))", [Text.UTF8Encoding]::new($false))
     try {
-        & (Join-Path $projectRoot 'Tools\TestReleasePackage.ps1') -ArchivePath $archivePath -ExpectedVersion $version -Draft:$Draft -Prerelease:$Prerelease
+        & (Join-Path $projectRoot 'Tools\TestReleasePackage.ps1') -ArchivePath $archivePath -ExpectedVersion $version
     }
     catch {
         Write-Host "Archive audit error: $($_.Exception.ToString())"

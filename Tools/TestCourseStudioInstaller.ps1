@@ -66,11 +66,11 @@ try {
 
     $versionLine = Select-String -LiteralPath (Join-Path $projectRoot 'Plugin.cs') -Pattern 'PluginVersion\s*=\s*"([^"]+)"' | Select-Object -First 1
     $version = $versionLine.Matches[0].Groups[1].Value
-    $manifest = [ordered]@{ pluginVersion = $version; draft = $true }
+    $manifest = [ordered]@{ pluginVersion = $version }
     [IO.File]::WriteAllText((Join-Path $packageRoot 'package-manifest.json'), ($manifest | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
 
     New-FakeGameRoot $freshGameRoot
-    & (Join-Path $packageRoot 'Install-CourseStudio.ps1') -GameRoot $freshGameRoot -AllowDraft
+    & (Join-Path $packageRoot 'Install-CourseStudio.ps1') -GameRoot $freshGameRoot
     $freshPluginRoot = Join-Path $freshGameRoot 'BepInEx\plugins\CustomCourseLoader'
     Assert-True ((Get-Hash (Join-Path $freshPluginRoot 'CustomCourseLoader.dll')) -eq (Get-Hash $buildDll)) 'fresh install did not copy the plugin DLL.'
     Assert-True (Test-Path -LiteralPath (Join-Path $freshPluginRoot 'course-library.txt') -PathType Leaf) 'fresh install did not write the course library pointer.'
@@ -123,7 +123,7 @@ try {
         @{ Source = $existingMap; Target = (Join-Path $updateLibrary 'Maps\ExistingMap\scene.bundle') }
     )
     $movedHashes = @($movedPreserved | ForEach-Object { Get-Hash $_.Source })
-    & (Join-Path $packageRoot 'Install-CourseStudio.ps1') -GameRoot $updateGameRoot -AllowDraft
+    & (Join-Path $packageRoot 'Install-CourseStudio.ps1') -GameRoot $updateGameRoot
 
     Assert-True ((Get-Hash $oldPlugin) -eq (Get-Hash $buildDll)) 'update did not replace the plugin DLL.'
     Assert-True ((Get-Hash $existingEditorIndex) -eq (Get-Hash (Join-Path $editorSource 'index.html'))) 'update did not refresh the editor page.'
@@ -135,13 +135,6 @@ try {
         Assert-True ((Get-Hash $movedPreserved[$i].Target) -eq $movedHashes[$i]) "update changed or lost player data migrated to the library: $($movedPreserved[$i].Source)"
         Assert-True (-not (Test-Path -LiteralPath $movedPreserved[$i].Source)) "update left migrated player data behind in the plugin folder: $($movedPreserved[$i].Source)"
     }
-
-    $releaseGameRoot = Join-Path $tempRoot 'BlockedDraftGame'
-    New-FakeGameRoot $releaseGameRoot
-    $blocked = $false
-    try { & (Join-Path $packageRoot 'Install-CourseStudio.ps1') -GameRoot $releaseGameRoot }
-    catch { $blocked = $_.Exception.Message -match 'DRAFT' }
-    Assert-True $blocked 'the installer must refuse a DRAFT archive unless -AllowDraft is passed.'
 
     if (-not [string]::IsNullOrWhiteSpace($ArchivePath)) {
         $archiveFullPath = (Resolve-Path -LiteralPath $ArchivePath).Path
@@ -170,14 +163,8 @@ try {
 
         $archiveLibrary = Join-Path $tempRoot 'ArchiveLibrary'
         $env:DGM_COURSE_LIBRARY = $archiveLibrary
-        $extractedManifest = Get-Content -LiteralPath (Join-Path $extractedPackageRoot 'package-manifest.json') -Raw | ConvertFrom-Json
         $extractedInstaller = Join-Path $extractedPackageRoot 'Install-CourseStudio.ps1'
-        if ($extractedManifest.draft) {
-            & $extractedInstaller -GameRoot $archiveGameRoot -AllowDraft
-        }
-        else {
-            & $extractedInstaller -GameRoot $archiveGameRoot
-        }
+        & $extractedInstaller -GameRoot $archiveGameRoot
 
         $archiveInstalledDll = Join-Path $archivePluginRoot 'CustomCourseLoader.dll'
         $archivePackagedDll = Join-Path $extractedPackageRoot 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll'
@@ -206,7 +193,6 @@ try {
         [IO.File]::WriteAllText($portableNode, 'fake portable node')
         $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         $setupArguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $setupScript, '-GameRoot', $directGameRoot, '-NoShortcut')
-        if ($extractedManifest.draft) { $setupArguments += '-AllowDraft' }
         & $windowsPowerShell @setupArguments
         Assert-True ($LASTEXITCODE -eq 0) 'direct Windows PowerShell -File setup failed.'
         Assert-True ((Get-Hash (Join-Path $directGameRoot 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll')) -eq (Get-Hash $archivePackagedDll)) 'direct setup did not install the packaged plugin.'
@@ -233,7 +219,6 @@ try {
         New-FakeGameRoot $noGuiGameRoot
         [IO.File]::WriteAllText((Join-Path $noGuiGameRoot 'Disc Golf Masters.exe'), '')
         $noGuiArguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $noGuiPackage 'Setup-CourseStudio.ps1'), '-GameRoot', $noGuiGameRoot, '-NoShortcut')
-        if ($extractedManifest.draft) { $noGuiArguments += '-AllowDraft' }
         & $windowsPowerShell @noGuiArguments
         Assert-True ($LASTEXITCODE -eq 0) 'setup of a package without the manager failed.'
         $noGuiRegistry = Get-Content -LiteralPath (Join-Path $noGuiGameRoot 'loader-mods.json') -Raw | ConvertFrom-Json
@@ -241,7 +226,7 @@ try {
         Assert-True ($fallbackPanel -eq (Join-Path $noGuiPackage 'CourseStudioEditor.cmd')) "without the manager the panel should be the editor, not '$fallbackPanel'."
     }
 
-    $result = 'fresh install, update preservation, and default DRAFT refusal'
+    $result = 'fresh install and update preservation with the normal package manifest'
     if (-not [string]::IsNullOrWhiteSpace($ArchivePath)) { $result += ', plus extracted archive install, preservation, and direct Windows PowerShell setup' }
     Write-Host "Course Studio package installer checks passed: $result."
 }

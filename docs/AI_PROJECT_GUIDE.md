@@ -62,10 +62,10 @@ For the full offline preflight, run the project script below before release. It 
 ~~~powershell
 .\Tools\TestReleasePreflight.ps1 -ReferenceGameRoot 'C:\Games\Disc Golf Masters'
 
-# Optionally include a DRAFT archive for content and exact-extraction/install checks.
+# Optionally include the normal archive for content and exact-extraction/install checks.
 .\Tools\TestReleasePreflight.ps1 `
   -ReferenceGameRoot 'C:\Games\Disc Golf Masters' `
-  -DraftArchivePath '<path to the exact DRAFT ZIP>'
+  -ArchivePath '<path to the exact ZIP>'
 ~~~
 
 ~~~powershell
@@ -90,16 +90,16 @@ $gameRoot = 'C:\Games\Disc Golf Masters'
 # Install into the selected game folder. Preserves installed courses and generated catalog/previews.
 .\build.ps1 -GameRoot $gameRoot
 
-# Create a local candidate archive without installing it. Each run gets a fresh review directory.
-$reviewDirectory = Join-Path '.\dist' ('review-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-.\New-ReleasePackage.ps1 -Draft -GameRoot $gameRoot -OutputDirectory $reviewDirectory
+# Create the normal installable archive without installing it. Each run gets a fresh output directory.
+$reviewDirectory = Join-Path '.\dist' ('package-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+.\New-ReleasePackage.ps1 -GameRoot $gameRoot -OutputDirectory $reviewDirectory
 
-# Audit an already-created candidate archive and its checksum/content boundaries.
+# Audit an already-created archive and its checksum/content boundaries.
 $version = [regex]::Match((Get-Content .\Plugin.cs -Raw), 'PluginVersion\s*=\s*"([^"]+)"').Groups[1].Value
-.\Tools\TestReleasePackage.ps1 -ArchivePath (Join-Path $reviewDirectory "DiscGolfMasters-CourseStudio-$version-DRAFT.zip") -ExpectedVersion $version -Draft
+.\Tools\TestReleasePackage.ps1 -ArchivePath (Join-Path $reviewDirectory "DiscGolfMasters-CourseStudio-$version.zip") -ExpectedVersion $version
 
 # Test the exact archive's extraction and install behavior in a disposable game fixture.
-.\Tools\TestCourseStudioInstaller.ps1 -ArchivePath (Join-Path $reviewDirectory "DiscGolfMasters-CourseStudio-$version-DRAFT.zip")
+.\Tools\TestCourseStudioInstaller.ps1 -ArchivePath (Join-Path $reviewDirectory "DiscGolfMasters-CourseStudio-$version.zip")
 
 # Validate course packages before sharing. A course-library.txt pointer beside the plugin dll moves the
 # root the bundle paths are read against; -PackageRoot names that root by hand for a staged package.

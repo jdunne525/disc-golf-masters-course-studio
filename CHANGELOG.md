@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.5.124 candidate
+## 0.5.124
+- **The normal package workflow has no review-mode suffix.** `New-ReleasePackage.ps1`, the setup builder and both installers now use one ordinary version and manifest; the separate DRAFT/BETA archive modes and `-AllowDraft` forwarding are gone. Player course/map preservation and the release archive safety audit remain in force.
+- **Installed layouts keep their selected tee and pin.** Legacy saved plans repair explicit document tee/pin choices instead of leaving White/A behind, while schema-2 customizations and every installed layout are preserved. The course-row **Export as map file** and **Remove installed course** buttons wrap inside the row.
 - **The Import page's build needs are blocks that answer for themselves.** Each of the five things a map
   build needs - the Unity editor, a Unity project, Node.js, the GlideLine checkout and `npm install` run in
   that checkout - is now its own unbordered block on its own row, left aligned: the thing, whether this

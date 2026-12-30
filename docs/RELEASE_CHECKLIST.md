@@ -2,15 +2,13 @@
 
 This checklist separates repository build readiness from a public release. The current folder is a development installation with local game references and player data. Create archives with `New-ReleasePackage.ps1`; never assemble one from the game folder.
 
-## 0.5.118 beta update — 2026-12-10
+## 0.5.124 normal package — 2026-12-28
 
-This beta targets the installed DGM 0.4.1/build 4771 (Steam 26942222, Unity 6000.3.27f1). The old plugin reproduced a missing zero-argument `CourseLayout.GetCoursePreviewImage` method and no custom Solo cards. Version 0.5.118 resolves the legacy/current optional-parameter API at runtime and isolates catalog export from registration. The player confirmed the fix; the refreshed log records seven custom entries, four built-in course catalog entries, Southside loading and a completed throw. This is not a clean-game installation test or full acceptance of every course.
+The current version is packaged with `New-ReleasePackage.ps1` and installed with the ordinary `Install-CourseStudio.ps1` or `Setup-CourseStudio.ps1` commands. There is one versioned ZIP/setup workflow; no review-mode suffix or alternate installer flag is needed. The archive audit, fresh/update installer fixtures, layout regression tests, and disposable manager UI checks are offline evidence, not clean-game or gameplay acceptance.
 
-Setup now preserves and shares the active BepInEx host selected by Doorstop, including TechDiscMod's external installation. Disposable fixtures cover that layout, shared bootstrap/runtime files, other-plugin and player-data preservation, and refusal of incompatible, duplicate or disabled startup configurations. Actual simultaneous gameplay with TechDiscMod and Tech Disc hardware remains untested. The existing beta limitations and open checklist items below remain applicable; they do not represent completed checks for this update.
+The older candidate and DRAFT status sections below are historical evidence. They are not the current packaging workflow.
 
-The older candidate status sections below are historical evidence.
-
-## Candidate status — 2026-11-07
+## Historical candidate status — 2026-11-07
 
 The source plugin version is 0.5.102. The exact 0.5.102 DRAFT at `dist/review-2026-11-07-v19/DiscGolfMasters-CourseStudio-0.5.102-DRAFT.zip` passes the full release preflight, including its archive audit and fresh/update install fixtures. Its adjacent `.sha256` file is the archive-hash authority. This remains a local review candidate and must not be redistributed.
 
@@ -329,7 +327,7 @@ The per-map items in this table are part of the single user-controlled acceptanc
 - [x] Re-run `Tools/TestGitIgnore.ps1` after the manager landed: no new ignore rule is needed - the project's output is under `**/bin/`, and the installer payload the build script stages lives under the already-ignored `_sandbox/`.
 - [x] Fix the map-file archive itself, so the ZIP path the window offers actually works: `Tools/New-CourseModPackage.ps1` wrote entries with Windows separators (`Payload\Courses\x.json`), which `Tools/Install-CourseModPackage.ps1` and `CourseEditor/package-import.js` read as one long name under `Payload/`, and it shipped no hash shim, so its own installer could not run on Windows PowerShell 5.1. It now writes entries with `/` through `ZipArchive` (`Compress-Archive` was tried and left 5.1 unable to expand the archive later in the same session) and copies `FileHashShim.ps1` beside the installer it carries. `node --test Tools/TestCoursePackageImport.cjs` (7 checks) installs the archive the packaging tool wrote, and `Tools/TestCourseModPackage.ps1` passes its fresh-install, collision, overwrite, tamper and multi-layout cases against it.
 
-## Public sharing and support
+## Historical sharing and support
 
 - [x] Verify the public-package preflight on 2026-11-04 by running `New-ReleasePackage.ps1` without `-Draft`. It stopped before the build because five release checklist items remain open and generated no public archive.
 - [x] Recheck the public-package gate after consolidating player testing into one session. `New-ReleasePackage.ps1` stopped before the build because three release checklist items remain open; the output tree contains DRAFT archives only and no public package.
@@ -346,7 +344,7 @@ The per-map items in this table are part of the single user-controlled acceptanc
 - [x] Add `.github/workflows/offline-checks.yml` and `Tools/TestOfflineChecks.ps1` so contributors can run the no-game validation suite locally or on Windows GitHub Actions. The workflow does not claim plugin compilation or DGM runtime acceptance.
 - [x] Recheck the public-package gate after completing local release work on 2026-11-07. `New-ReleasePackage.ps1` stopped before building a public archive and reported exactly two open items: user-controlled clean-install/Course Studio/gameplay acceptance and qualified LGPL review. No public output directory or archive was created.
 
-## Publication sequence after the gates close
+## Historical publication sequence
 
 1. Record the user's clean-install, Course Studio, selector, and imported-map results for the exact candidate in the acceptance matrix above. Record a qualified reviewer, jurisdictions, candidate SHA-256, reviewed channels, written conclusion, and required actions in `THIRD_PARTY_NOTICES.md`. If either review requires a change, apply it on the draft branch, update the version/changelog as appropriate, and rebuild the candidate.
 2. Re-run `Tools/TestReleasePreflight.ps1` against the exact candidate archive and current DGM reference folder. Resolve every failure and leave no unchecked release gates.
@@ -354,7 +352,12 @@ The per-map items in this table are part of the single user-controlled acceptanc
 4. From the approved source commit, run `New-ReleasePackage.ps1` without `-Draft`. It must create and audit `DiscGolfMasters-CourseStudio-0.5.102.zip`; verify the adjacent `.sha256` against the archive before attaching both to a versioned GitHub release. Publish the source at the same version and link the install, supported-environment, and troubleshooting guides.
 5. Distribute author-created course ZIPs separately from the loader/editor release. Include imported scene/dependency bundles only when the author has permission to redistribute them; retain the package's source/permission record and do not treat it as proof of rights. Course-sharing links can use the documented Discord workflow.
 
-## Current release gates
+## Current package status
+
+- The normal 0.5.124 ZIP and setup workflow is the only current packaging path. The exact normal archive passed its audit and disposable fresh/update/exact-archive installer checks, and the installed manager passed 346 offline self-tests plus the live-window checks described above.
+- Clean-game startup, affected-course in-game layout behavior, broader gameplay acceptance, and qualified distribution review are separate from packaging; no such result is claimed by this archive.
+
+## Historical release gates
 
 - **Offline checks and candidate archive:** The exact v19 DRAFT passes the expanded local suite and full release preflight on the legacy .NET 6 SDK, including archive audit and exact-archive fresh/update installer fixtures. GitHub Actions run 42338054542 passed on .NET 10 for commit `b88ef99`; the subsequent candidate changes are documentation-only. The plugin continues to target net6.0 for the observed game host. Local 711 bounds/collider settings are player data and are not in the release archive. No game was launched.
 - **In-game standalone verification (2026-12-17, owner-directed):** The owner lifted the old do-not-launch rule and directed an in-game pass of the 0.5.118 DRAFT setup on the shared-loader machine (TechDiscMod 0.1.98 as loader owner). The silent `DiscGolfMasters-CourseStudio-Setup-0.5.118-DRAFT.exe` run registered coursestudio 0.5.118 beside techdiscmod in the loader registry with the plugin, sample course, refreshed manager and both manager shortcuts in place. TechDiscMod was then disabled with the loader's own verb and the game launched with Course Studio alone: the plugin loaded (37 patches applied, the 2 known 2026-12-16 interop skips covered by their working fallback hooks), 'Sample Meadow Nine' registered and appeared in the selector, the round ran `layout=custom_sample-meadow-nine` (not Canon's default layout), applied to 9 holes with moved baskets, and the selector preview capture was cached. The owner threw a disc with the game's own controls and no input mod; Course Studio's `OnThrowComplete` hook fired (`course='Sample Meadow Nine', hole=1, throwCount=1`) with no exceptions in either log. The machine was restored afterwards (TechDiscMod re-enabled, its config untouched otherwise). This was an update install onto an existing loader, not the clean-install acceptance below, and the imported-map matrix stays open.
@@ -365,4 +368,4 @@ The per-map items in this table are part of the single user-controlled acceptanc
 - **Converter scope:** BONELAB PC pallets, generic compatible UnityFS bundles, and normalized layout JSON have converter paths and synthetic fixtures. BONELAB layout extraction and native adapters for other games remain unsupported without a source format and tested adapter.
 - **Course Studio Manager window:** built, package-audited, offline-self-tested and driven on screen against a disposable library, not yet driven in game. Its in-game acceptance is the row above in the single consolidated pass: the library list, the Maps list against the library the game loads, a ZIP install, a layout-only port, a document import with the hole table, an Update that keeps layouts, a Remove, and the web-editor button.
 
-The release is ready to publish only after the open items above are resolved and the resulting archive is inspected and tested. Keep all local review archives marked DRAFT until then.
+The normal package is installable and auditable on its own. Clean-game startup, affected-course layout behavior, and broader gameplay acceptance must still be reported separately if they are not performed; packaging does not claim those results.

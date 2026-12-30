@@ -5,7 +5,7 @@ Read `README.md`, `docs/ARCHITECTURE.md`, and `docs/AI_PROJECT_GUIDE.md` before 
 ## Project safety
 
 - Treat `BepInEx/plugins/CustomCourseLoader` as a live player data folder. Preserve existing `Courses`, `Maps`, `CourseEditor/catalog.js`, and `CourseEditor/assets/maps` content.
-- `build.ps1` installs into the game folder. Use `dotnet build` for compile-only work and `New-ReleasePackage.ps1 -Draft` for a release candidate. Prefer `.tools\dotnet\dotnet.exe` when present and keep CLI first-use data under `.tools\cli-home`; see `docs/AI_PROJECT_GUIDE.md` for the PowerShell setup.
+- `build.ps1` installs into the game folder. Use `dotnet build` for compile-only work and `New-ReleasePackage.ps1` for the normal installable package. Prefer `.tools\dotnet\dotnet.exe` when present and keep CLI first-use data under `.tools\cli-home`; see `docs/AI_PROJECT_GUIDE.md` for the PowerShell setup.
 - Never package the user's game directory, original game assets, BONELAB pallet contents, generated map previews, logs, or installed course bundles.
 - Keep user-provided BONELAB mod pages as source URLs and attribution notes in `docs/PORTING_GUIDE.md`; never commit original pallets, converted user map bundles/assets, or generated map previews. Converter fixtures in the source tree must remain synthetic.
 - Do not change a course JSON schema or runtime behavior without updating `docs/COURSE_FORMAT.md` and an example.
@@ -27,7 +27,7 @@ Read `README.md`, `docs/ARCHITECTURE.md`, and `docs/AI_PROJECT_GUIDE.md` before 
 - Run `Tools/TestCourseConverters.ps1` for synthetic layout, Unity scene, BONELAB adapter, and rollback coverage.
 - Run `Tools/TestBuildInstall.ps1 -ReferenceGameRoot <DGM game root>` to exercise the install script against a disposable fake game folder; this does not substitute for clean-game startup verification.
 - Use the project-local .NET CLI setup in `docs/AI_PROJECT_GUIDE.md` before running isolated `dotnet` checks; a runtime-only `dotnet` on `PATH` is not enough to run SDK commands.
-- Run `Tools/TestCourseStudioInstaller.ps1` to verify fresh installs, update preservation, and default DRAFT refusal; pass `-ArchivePath <candidate.zip>` to extract and install the actual archive into a disposable fake game folder.
+- Run `Tools/TestCourseStudioInstaller.ps1` to verify fresh installs and update preservation; pass `-ArchivePath <package.zip>` to extract and install the actual archive into a disposable fake game folder.
 - Run `Tools/TestGitIgnore.ps1` after changing `.gitignore`; it uses a disposable repository to check nested build-output, local-map, generated-catalog, and source inclusion rules.
 - Run `node --test .\Tools\TestCourseEditorExport.cjs` for direct-install and fallback export paths against an isolated Course Editor server fixture.
 - Parse JavaScript with `node --check`; parse PowerShell scripts before packaging.

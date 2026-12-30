@@ -31,8 +31,7 @@
   #error AppVersion must be defined: build this with Tools\build-installer.ps1
 #endif
 ; The numeric version Windows reads out of the setup's properties, passed by the build script:
-; it cannot be derived here because AppVersion may carry a -DRAFT or -BETA suffix, and Inno
-; rejects a suffixed VersionInfoVersion.
+; it is the bare numeric version passed by the build script; no release suffix is added.
 #ifndef AppVersionNumeric
   #error AppVersionNumeric must be defined: build this with Tools\build-installer.ps1
 #endif
@@ -322,23 +321,6 @@ begin
     end;
 end;
 
-// The package this setup installed says whether it is a local review build: Setup-CourseStudio.ps1
-// refuses a draft package unless it is told to go ahead, and a silent setup must not stop on a box
-// nobody is watching.
-function PackageIsDraft: Boolean;
-var
-  Lines: TArrayOfString;
-  I: Integer;
-begin
-  Result := False;
-  if LoadStringsFromFile(AddBackslash(ExpandConstant('{app}')) + 'package-manifest.json', Lines) then
-    for I := 0 to GetArrayLength(Lines) - 1 do
-      if (Pos('draft', Lowercase(Lines[I])) > 0) and (Pos('true', Lowercase(Lines[I])) > 0) then begin
-        Result := True;
-        Break;
-      end;
-end;
-
 function GameProcessRunning: Boolean;
 var
   Params: string;
@@ -410,8 +392,6 @@ begin
   if Desktop <> '' then
     ShortcutDirs := ShortcutDirs + ';' + Desktop;
   Result := Result + ' -ShortcutDir "' + ShortcutDirs + '"';
-  if PackageIsDraft then
-    Result := Result + ' -AllowDraft';
 end;
 
 function HasFileIn(const Dir: string): Boolean;

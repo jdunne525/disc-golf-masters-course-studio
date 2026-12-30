@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$ReferenceGameRoot,
 
-    [string]$DraftArchivePath
+    [string]$ArchivePath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -116,16 +116,15 @@ try {
         # reads no game, and writes only temporary fixtures.
         Invoke-ExternalCheck 'Course Studio Manager self test' $dotnetCommand @('run', '--project', 'Tools\CourseStudioManager\CourseStudioManager.csproj', '--configuration', 'Release', '--', '--selftest')
 
-        if (-not [string]::IsNullOrWhiteSpace($DraftArchivePath)) {
-            $archiveFullPath = (Resolve-Path -LiteralPath $DraftArchivePath).Path
+        if (-not [string]::IsNullOrWhiteSpace($ArchivePath)) {
+            $archiveFullPath = (Resolve-Path -LiteralPath $ArchivePath).Path
             $versionMatch = [regex]::Match((Get-Content -LiteralPath (Join-Path $projectRoot 'Plugin.cs') -Raw), 'PluginVersion\s*=\s*"([^"]+)"')
             if (-not $versionMatch.Success) { throw 'Could not read PluginVersion from Plugin.cs.' }
-            Invoke-PowerShellCheck 'DRAFT archive audit' (Join-Path $projectRoot 'Tools\TestReleasePackage.ps1') @{
+            Invoke-PowerShellCheck 'Course Studio archive audit' (Join-Path $projectRoot 'Tools\TestReleasePackage.ps1') @{
                 ArchivePath = $archiveFullPath
                 ExpectedVersion = $versionMatch.Groups[1].Value
-                Draft = $true
             }
-            Invoke-PowerShellCheck 'Exact DRAFT archive install fixtures' (Join-Path $projectRoot 'Tools\TestCourseStudioInstaller.ps1') @{ ArchivePath = $archiveFullPath }
+            Invoke-PowerShellCheck 'Exact archive install fixtures' (Join-Path $projectRoot 'Tools\TestCourseStudioInstaller.ps1') @{ ArchivePath = $archiveFullPath }
         }
     }
     finally {

@@ -28,7 +28,6 @@ param(
     [switch]$NoDesktopShortcut,
     # The course library folder; empty leaves the installer to use the pointer file or its default.
     [string]$CourseLibrary = '',
-    [switch]$AllowDraft,
     [switch]$NoShortcut,
     [string]$BepInExArchive,
     [string]$NodeBinary,
@@ -147,13 +146,6 @@ $PackageRoot = (Resolve-Path -LiteralPath $PackageRoot).Path
 if (-not (Test-Path -LiteralPath (Join-Path $GameRoot 'Disc Golf Masters.exe') -PathType Leaf)) { throw 'The selected folder does not contain Disc Golf Masters.exe.' }
 if (@(Get-Process -Name 'Disc Golf Masters' -ErrorAction SilentlyContinue).Count) { throw 'Close Disc Golf Masters and run setup again.' }
 $manifest = Get-Content -LiteralPath (Join-Path $PackageRoot 'package-manifest.json') -Raw | ConvertFrom-Json
-if ($manifest.draft -and -not $AllowDraft) {
-    Add-Type -AssemblyName System.Windows.Forms
-    $answer = [Windows.Forms.MessageBox]::Show('This is a local review build. Continue with the test installation?', 'Course Studio test build', 'OKCancel', 'Warning')
-    if ($answer -ne [Windows.Forms.DialogResult]::OK) { throw 'Test installation cancelled.' }
-    $AllowDraft = $true
-}
-
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('DgmCourseSetup-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temp | Out-Null
 if ($InstallLog) {
@@ -322,7 +314,7 @@ try {
     if (Test-Path -LiteralPath $packageManifest -PathType Leaf) {
         $studioVersion = [string]((Get-Content -LiteralPath $packageManifest -Raw | ConvertFrom-Json).pluginVersion)
     }
-    $installArgs = @{ GameRoot = $GameRoot; BepInExRoot = $bepInExRoot; AllowDraft = $AllowDraft }
+    $installArgs = @{ GameRoot = $GameRoot; BepInExRoot = $bepInExRoot }
     if (-not [string]::IsNullOrWhiteSpace($CourseLibrary)) { $installArgs.CourseLibrary = $CourseLibrary }
     & (Join-Path $PackageRoot 'Install-CourseStudio.ps1') @installArgs
     # This setup put BepInEx into the game folder itself, so this folder is now a loader. The mod

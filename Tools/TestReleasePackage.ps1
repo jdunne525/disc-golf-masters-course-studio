@@ -1,9 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$ArchivePath,
-    [Parameter(Mandatory = $true)][string]$ExpectedVersion,
-    [switch]$Draft,
-    [switch]$Prerelease
+    [Parameter(Mandatory = $true)][string]$ExpectedVersion
 )
 
 $ErrorActionPreference = 'Stop'
@@ -338,8 +336,7 @@ try {
     $manifestEntry = Get-ZipEntryByPath 'package-manifest.json'
     $manifestReader = [IO.StreamReader]::new($manifestEntry.Open())
     try { $manifest = $manifestReader.ReadToEnd() | ConvertFrom-Json } finally { $manifestReader.Dispose() }
-    if ($Draft -and $Prerelease) { throw 'Choose either draft or prerelease audit mode.' }
-    $expectedPackage = "DiscGolfMasters-CourseStudio-$ExpectedVersion" + $(if ($Draft) { '-DRAFT' } elseif ($Prerelease) { '-BETA' } else { '' })
+    $expectedPackage = "DiscGolfMasters-CourseStudio-$ExpectedVersion"
     if ($manifest.pluginVersion -ne $ExpectedVersion -or $manifest.courseEditorVersion -ne $ExpectedVersion -or $manifest.package -ne $expectedPackage) {
         throw "Package manifest version/name does not match expected version '$ExpectedVersion'."
     }
@@ -347,8 +344,6 @@ try {
     if ($manifest.licenseScope -ne 'Original Course Studio code and documentation; see THIRD_PARTY_NOTICES.md and ThirdPartyLicenses/ for dependency terms.') {
         throw 'Package manifest must limit MIT-0 to original project code and documentation and point to third-party terms.'
     }
-    if ([bool]$manifest.draft -ne [bool]$Draft) { throw 'Package manifest draft status does not match the requested audit mode.' }
-    if ([bool]$manifest.prerelease -ne [bool]$Prerelease) { throw 'Package manifest prerelease status does not match the requested audit mode.' }
     if ($manifest.bundledUserMapAssets -ne $false -or $manifest.bundledOriginalGameAssets -ne $false) {
         throw 'Package manifest must state that user map and original game assets are excluded.'
     }
@@ -364,7 +359,7 @@ try {
     $changelogEntry = Get-ZipEntryByPath 'CHANGELOG.md'
     $changelogReader = [IO.StreamReader]::new($changelogEntry.Open())
     try { $changelog = $changelogReader.ReadToEnd() } finally { $changelogReader.Dispose() }
-    $latestChangelogMatch = [regex]::Match($changelog, '(?m)^##\s+([0-9]+\.[0-9]+\.[0-9]+)\s+(?:development|candidate|draft)\s*$')
+    $latestChangelogMatch = [regex]::Match($changelog, '(?m)^##\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$')
     if (-not $latestChangelogMatch.Success -or $latestChangelogMatch.Groups[1].Value -ne $ExpectedVersion) {
         throw "Changelog top version does not match expected version '$ExpectedVersion'."
     }
@@ -385,20 +380,10 @@ try {
         }
     }
 
-    $draftMarker = $pathSet.Contains('DRAFT-RELEASE-STATUS.txt')
-    $betaMarker = $pathSet.Contains('BETA-RELEASE-STATUS.txt')
     $licenseEntry = $pathSet.Contains('LICENSE')
-    if ($Draft) {
-        if (-not $draftMarker) { throw 'Draft archive is missing DRAFT-RELEASE-STATUS.txt.' }
-        if ($betaMarker) { throw 'Draft archive must not contain a beta marker.' }
-    }
-    else {
-        if ($draftMarker) { throw 'Public archive must not contain DRAFT-RELEASE-STATUS.txt.' }
-        if (-not $licenseEntry) { throw 'Public archive is missing LICENSE.' }
-        if ($Prerelease -ne $betaMarker) { throw 'Beta archive marker does not match prerelease status.' }
-    }
+    if (-not $licenseEntry) { throw 'Course Studio archive is missing LICENSE.' }
 
-    Write-Host "Release archive audit passed: $($entries.Count) entries, version $ExpectedVersion, draft=$([bool]$Draft)."
+    Write-Host "Release archive audit passed: $($entries.Count) entries, version $ExpectedVersion."
     Write-Host "SHA256: $actualHash"
 }
 finally {

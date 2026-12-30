@@ -32,7 +32,7 @@ try {
         Copy-Item -LiteralPath $sourceSetup -Destination $setup -Force
         Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $sourceSetup) 'Install-CourseStudio.ps1') -Destination (Join-Path $package 'Install-CourseStudio.ps1') -Force
     }
-    & $setup -GameRoot $game -PackageRoot $package -AllowDraft -NoShortcut -BepInExArchive $BepInExArchive -NodeBinary $NodeBinary
+    & $setup -GameRoot $game -PackageRoot $package -NoShortcut -BepInExArchive $BepInExArchive -NodeBinary $NodeBinary
     $plugin = Join-Path $game 'BepInEx\plugins\CustomCourseLoader'
     Assert-Test (Test-Path -LiteralPath (Join-Path $game 'winhttp.dll')) 'BepInEx bootstrap was not installed'
     Assert-Test (Test-Path -LiteralPath (Join-Path $game 'BepInEx\core\BepInEx.Unity.IL2CPP.dll')) 'BepInEx IL2CPP was not installed'
@@ -50,7 +50,7 @@ try {
     [IO.File]::AppendAllText($doorstop, "`r`n# Other mod installer settings must survive Course Studio setup.`r`n")
     $oldConfig = (Get-FileHash -LiteralPath $doorstop).Hash
     $oldCore = (Get-FileHash -LiteralPath (Join-Path $game 'BepInEx\core\BepInEx.Core.dll')).Hash
-    & $setup -GameRoot $game -PackageRoot $package -AllowDraft -NoShortcut
+    & $setup -GameRoot $game -PackageRoot $package -NoShortcut
     # The update moved the plugin folder's course and map content into the course library; the bytes
     # must survive the move, and the plugin folder must not keep a second copy.
     $libraryCourse = Join-Path $env:DGM_COURSE_LIBRARY 'Courses\player-course.json'
@@ -82,7 +82,7 @@ try {
     $sharedIni = Join-Path $sharedGame 'doorstop_config.ini'
     [IO.File]::WriteAllText($sharedIni, (Get-Content -LiteralPath $sharedIni -Raw).Replace($game, $sharedGame))
     $sharedConfigHash = (Get-FileHash -LiteralPath $sharedIni).Hash
-    & $setup -GameRoot $sharedGame -PackageRoot $package -AllowDraft -NoShortcut -BepInExArchive $BepInExArchive -NodeBinary $NodeBinary
+    & $setup -GameRoot $sharedGame -PackageRoot $package -NoShortcut -BepInExArchive $BepInExArchive -NodeBinary $NodeBinary
     Assert-Test ((Get-FileHash -LiteralPath $sharedIni).Hash -eq $sharedConfigHash) 'shared Doorstop config was not preserved'
     Assert-Test ((Get-Content -LiteralPath $sharedPlugin -Raw) -eq 'preserve-other-plugin') 'shared other plugin was changed'
     Assert-Test (Test-Path -LiteralPath (Join-Path $sharedGame 'BepInEx\core\BepInEx.Unity.IL2CPP.dll')) 'BepInEx was not installed beside compatible shared files'
@@ -109,7 +109,7 @@ try {
     $externalCourseDir = Join-Path $externalBep 'plugins\CustomCourseLoader\Courses'
     New-Item -ItemType Directory -Force -Path $externalCourseDir | Out-Null
     [IO.File]::WriteAllText((Join-Path $externalCourseDir 'player-course.json'), 'preserve-course')
-    & $setup -GameRoot $externalGame -PackageRoot $package -AllowDraft -NoShortcut
+    & $setup -GameRoot $externalGame -PackageRoot $package -NoShortcut
     Assert-Test (Test-Path -LiteralPath (Join-Path $externalBep 'plugins\CustomCourseLoader\CustomCourseLoader.dll')) 'external active host did not receive Course Studio'
     Assert-Test (-not (Test-Path -LiteralPath (Join-Path $externalGame 'BepInEx'))) 'a second inactive BepInEx was created in the game'
     Assert-Test ((Get-Content -LiteralPath (Join-Path $externalGame 'doorstop_config.ini') -Raw) -eq $externalConfig) 'TechDiscMod configuration was changed'
@@ -138,7 +138,7 @@ try {
         }
         $fileCount = @(Get-ChildItem -LiteralPath $conflictGame -File -Recurse).Count
         $rejected = $false
-        try { & $setup -GameRoot $conflictGame -PackageRoot $package -AllowDraft -NoShortcut -BepInExArchive $BepInExArchive }
+        try { & $setup -GameRoot $conflictGame -PackageRoot $package -NoShortcut -BepInExArchive $BepInExArchive }
         catch { $rejected = $_.Exception.Message -match $expectedError }
         Assert-Test $rejected "$case was not diagnosed before installation"
         Assert-Test ((Get-Content -LiteralPath $conflictConfig -Raw) -eq $configText) "$case configuration was changed"
@@ -149,7 +149,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $badGame 'Disc Golf Masters.exe'), 'fixture')
     [IO.File]::WriteAllText((Join-Path $badGame 'winhttp.dll'), 'existing')
     $rejected = $false
-    try { & $setup -GameRoot $badGame -PackageRoot $package -AllowDraft -NoShortcut -BepInExArchive $BepInExArchive }
+    try { & $setup -GameRoot $badGame -PackageRoot $package -NoShortcut -BepInExArchive $BepInExArchive }
     catch { $rejected = $_.Exception.Message -match 'overwritten' }
     Assert-Test $rejected 'setup did not reject an existing winhttp.dll'
     Assert-Test ((Get-Content -LiteralPath (Join-Path $badGame 'winhttp.dll') -Raw) -eq 'existing') 'conflicting file was changed'

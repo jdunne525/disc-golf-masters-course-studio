@@ -1,7 +1,7 @@
 # build-installer.ps1 - Course Studio's setup program, the same way the Tech Disc mod builds its own.
 #
 #   powershell -File Tools\build-installer.ps1 [-GameRoot <DGM install>] [-Version <ver>]
-#                                             [-LoaderPackage <loader package>] [-NoBuild] [-Draft] [-Prerelease]
+#                                             [-LoaderPackage <loader package>] [-NoBuild]
 #   tools\build-installer.cmd
 #   -> installer\DiscGolfMasters-CourseStudio-Setup-<version>.exe
 #
@@ -28,9 +28,7 @@ param(
     [string]$Version = '',
     [string]$GameRoot = '',
     [string]$LoaderPackage = '',
-    [switch]$NoBuild,
-    [switch]$Draft,
-    [switch]$Prerelease
+    [switch]$NoBuild
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,11 +59,8 @@ $pluginSource = Join-Path $RepoDir 'Plugin.cs'
 $found = Select-String -LiteralPath $pluginSource -Pattern 'PluginVersion\s*=\s*"([^"]+)"' | Select-Object -First 1
 if (-not $found) { throw 'no PluginVersion in Plugin.cs to name the setup program for' }
 if (-not $Version) { $Version = $found.Matches[0].Groups[1].Value }
-if ($Draft -and $Prerelease) { throw 'choose either -Draft or -Prerelease' }
-# The numeric version Inno writes into the setup's properties: the bare x.y.z, without a -DRAFT or
-# -BETA suffix, which Inno rejects in VersionInfoVersion.
-$VersionNumeric = $Version -replace '-.*$', ''
-if ($Draft) { $Version = $Version + '-DRAFT' } elseif ($Prerelease) { $Version = $Version + '-BETA' }
+# The numeric version Inno writes into the setup's properties is the bare x.y.z version.
+$VersionNumeric = $Version
 Write-Host "version: $Version"
 
 # ---- the plugin -------------------------------------------------------------------------------
@@ -264,8 +259,6 @@ $manifest = [ordered]@{
     package = "DiscGolfMasters-CourseStudio-Setup-$Version"
     pluginVersion = (Select-String -LiteralPath $pluginSource -Pattern 'PluginVersion\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
     courseEditorVersion = (Select-String -LiteralPath $pluginSource -Pattern 'PluginVersion\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
-    draft = [bool]$Draft
-    prerelease = [bool]$Prerelease
     generatedUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     target = 'Windows PC - Disc Golf Masters - BepInEx 6 IL2CPP'
     modLoader = (Get-Content -LiteralPath (Join-Path $vendorSrc 'pin.json') -Raw | ConvertFrom-Json).version

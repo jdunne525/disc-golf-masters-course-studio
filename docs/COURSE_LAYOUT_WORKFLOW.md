@@ -41,9 +41,10 @@ With `--course` it writes every installed layout, including custom ids and per-h
 choices. Pass the map's saved plan with `--plan <hole-plan.json>` when tee levels share a position;
 a schema-1 saved plan still supplies its uniform tee/pin even though it has no `holeCount` or source
 rows. That is the mapping an update needs when the newer document renumbers its holes, and it is
-import metadata — the course JSON the loader reads keeps no mapping field. A version 1 file still
-reads and keeps the behaviour it had; in particular, its generated base holes retain the historical
-`Default` pad/pin behavior.
+import metadata — the course JSON the loader reads keeps no mapping field. A version 1 file keeps its
+historical hole-order and fallback rules, but it also writes the selected pad and pin. When recovery
+has an explicit legacy tee/pin, it repairs an old White/A omission from that document selection; if
+the selected pairing is absent, it recovers the installed course's actual fallback instead of guessing.
 
 ## The CSV face of the same plan
 
@@ -89,6 +90,8 @@ back.
    Add `--plan "<saved hole-plan.json>"` when the map folder has one; this disambiguates duplicate
    tee positions and preserves custom layout ids and remaps. Review the recovered `pad`, `pinVariant`,
    `par` and `length` values rather than assuming the document's names are the installed choices.
+   A schema-1 plan's explicit tee/pin is repaired into the correct pad/pin override; a schema-2 plan
+   retains the installed course's actual choices, including genuine customizations.
 3. **Re-import the newer document**, passing the layout file:
    `pwsh Tools/ImportStudioCourse.ps1 -DocumentPath "<new doc>" -BaseCourse <game course> -CourseId <id> -LayoutFile layouts.json`
    The document remains the source of geometry, trees and its own layouts; the layout file only
@@ -110,19 +113,22 @@ document the ledger recorded (and its saved plan when available), then re-import
 hole the new document cannot supply. Without a ledger record, the manager also looks for the saved
 plan beside the bundle named by the installed course's `mapScene`. The Import page's **Include every layout in the document**
 choice is checked by default; uncheck it to install only the active layout. **Keep your current
-layouts** preserves the installed course's actual variants and customizations. **Use the document's
-layouts** discards those customizations and is also the explicit repair path for an old course whose
-legacy generator omitted pad/pin overrides. It runs the scripts in `Tools/`; it implements none of them.
+layouts** preserves the installed course's actual variants and customizations. A schema-1 saved plan
+with an explicit tee/pin is repaired from the newer document instead of retaining the old White/A
+omission; a genuinely missing pairing still uses and reports the installed fallback. **Use the
+document's layouts** remains the explicit choice when you intentionally want to discard installed
+customizations. It runs the scripts in `Tools/`; it implements none of them.
 
 ### Repairing an old White/A course
 
-Older version-1 plans intentionally generate `Default` pads and pins, and older ordinary-document
-imports could omit a layout's pad/pin override while moving its geometry. Keeping those installed
-values is correct when the choice is a real customization, but it does not repair that legacy omission.
-To repair it, either choose **Use the document's layouts** in the manager, or export a schema-2 plan,
-set the intended `pad`/`pinVariant` values explicitly, and run the full built-map re-import above.
-Never round a document's green or purple tee level onto a nearby game pad; name the level and choose
-the pad explicitly.
+Older generators could move a layout's geometry while omitting its pad/pin override, leaving every
+hole on White/A. A schema-1 saved plan with an explicit layout tee/pin is now repaired during export:
+the pad and pin variant come from that document selection, so Blue A, Red A and the B-pin layouts no
+longer inherit White/A. If the selected pairing is absent from the old document, recovery keeps the
+installed course's actual fallback and reports it rather than inventing a pair. Schema-2 plans retain
+actual pad/pin choices, including deliberate customizations; choose **Use the document's layouts**
+only when you intentionally want to replace them. Never round a document's green or purple tee level
+onto a nearby game pad; name the level and choose the pad explicitly.
 
 ## How many holes a course can have
 
