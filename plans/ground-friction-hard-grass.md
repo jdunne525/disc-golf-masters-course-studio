@@ -262,6 +262,28 @@ Proposed, in the same first-contact edge as the effect and friction:
   above is the single source of bounce and cannot double-bounce with a `PhysicMaterial`.
   Phase 0 logs the disc rigidbody's material bounciness to confirm nothing else bounces.
 
+## Why not rebuild the solver from the game's code
+
+There is no game code to rebuild from. `DiscGroundSolver.Step` / `StepInternal` /
+`ApplyImpulse` / `Softness` are native IL2CPP methods: the decompiled output is only
+interop stubs that invoke native code, with no managed bodies, constants or formulas.
+"Rebuilding it" would mean reverse-engineering the native binary and reimplementing a
+substep/iteration impulse solver (contact depth, normal/tangent impulses, inertia
+tensor, gyroscopic step, softness spring, restitution damping) from disassembly —
+large, unverifiable, and high-risk next to a native physics path that has already
+produced an uncatchable `AccessViolationException` once in this codebase
+(`Dgm.FoliageSweep.Classify`, 0.5.18). And a reimplementation would still need the two
+inputs the game has: an `IGroundShape` (native-only, see above) and the
+`DiscGroundContact` state machine (begin-throw, `PushOut` timing, `Landed`/`Touching`
+events, `groundBlend` feeding) — i.e. rebuilding half the disc system, not just the
+solver. The velocity-space model in this plan reuses the game's own constants where
+they are callable (`GroundContact.Restitution`, `EdgeOnFrom`/`EdgeOnFull`, `Surface`
+values) and approximates the rest. Revisit only if Phase 0 shows the approximation
+fails in a way a spike can fix — e.g. test whether a `Terrain` component auto-creates
+a usable `TerrainData` with `SetHeights` in this interop, or whether `DiscGroundSolver`
+can be constructed directly with a cloned base `TerrainData`; both are untested and
+neither restores the contact state machine.
+
 ## Exact change list (implementation session)
 
 1. `Runtime/ImportedSurfaceFriction.cs` — replace the `mu * g` block with the model
