@@ -50,6 +50,9 @@ reflection, pale and translucent, dark grey base with blue only from the sky —
 change. The height was about 3 ft too high over the banks; that was fixed by `LIFT_FT` going
 from 1.5 ft to -1.5 ft (see **Level** above), which moves only the sheet. Re-check the height
 on the next hole 2 look; do not retune the colour or smoothness.
+
+**Good viewing spot (future reference):** (614.21, 5.23, 209.82), turned roughly 45° right
+of the hole 1 basket from that location — the water reads correctly from there.
 Gameplay water is unaffected: hazards and OB follow the sheet's own triangle heights via
 `water-manifest.json`, at any elevation.
 
