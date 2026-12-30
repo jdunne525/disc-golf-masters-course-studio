@@ -25,22 +25,37 @@ Y0, Y1 = 0.343, 0.659
 THRESHOLD = 0.5
 
 
+def green_surround(im):
+    """The bright-green surround of the selected card on the course list.
+    Measured on 1920x1080: while the list is loading the count is ~160
+    (dark page); when loading finishes it jumps to ~11921, with bands
+    at rows 180-220 and 560 and columns 80-840, and then stays stable.
+    Returns True only when both bands are present."""
+    mask = (im[:, :, 1] > 120) & (im[:, :, 1] > im[:, :, 0] + 60) & (im[:, :, 1] > im[:, :, 2] + 60)
+    h, w = im.shape[:2]
+    top = int(mask[int(0.16 * h):int(0.23 * h), int(0.04 * w):int(0.45 * w)].sum())
+    lower = int(mask[int(0.50 * h):int(0.55 * h), int(0.04 * w):int(0.45 * w)].sum())
+    # The main menu's green top band is only ~2k; the course list's is ~21k.
+    return top > 10000 and lower > 100, top, lower
+
+
 def main(path):
     im = np.array(Image.open(path).convert("RGB"))
     h, w = im.shape[:2]
     region = im[int(Y0 * h):int(Y1 * h), int(X0 * w):int(X1 * w)]
     frac = float(np.all(region == DIALOG_COLOUR, axis=2).mean())
-    # Bright-green (67, 255, 176) is the surround of the selected card:
-    # reported for diagnosis only - the course-list wait is made on the
-    # loader's log, not on this count.
-    bright_green = int(((im[:, :, 1] > 120) & (im[:, :, 1] > im[:, :, 0] + 60)
-                        & (im[:, :, 1] > im[:, :, 2] + 60)).sum())
-    print(f"dialog panel-dark fraction={frac:.4f} threshold={THRESHOLD} size={w}x{h} bright-green={bright_green} -> {'DIALOG' if frac >= THRESHOLD else 'no dialog'}")
+    present, top, lower = green_surround(im)
+    print(f"dialog panel-dark fraction={frac:.4f} threshold={THRESHOLD} size={w}x{h} bright-green top={top} lower={lower} green-surround={'yes' if present else 'no'} -> {'DIALOG' if frac >= THRESHOLD else 'no dialog'}")
     return 0 if frac >= THRESHOLD else 1
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        print("usage: python dialog-detect.py <capture.png>", file=sys.stderr)
+    if len(sys.argv) not in (2, 3):
+        print("usage: python dialog-detect.py <capture.png> [--green]", file=sys.stderr)
         sys.exit(2)
+    if len(sys.argv) == 3 and sys.argv[2] == "--green":
+        im = np.array(Image.open(sys.argv[1]).convert("RGB"))
+        present, top, lower = green_surround(im)
+        print(f"green-surround={'yes' if present else 'no'} top={top} lower={lower}")
+        sys.exit(0 if present else 1)
     sys.exit(main(sys.argv[1]))

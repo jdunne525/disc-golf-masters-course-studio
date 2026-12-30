@@ -20,9 +20,9 @@
        up, then check once more - only then navigate.
     3. Up x5, Enter - straight, with short gaps between presses. That
        opens the course list; the custom courses take a few seconds to
-       load, so wait on the log ("Selector grid children after
-       injection") and press nothing meanwhile. The green surround on
-       the selected card is the same "finished" moment on screen.
+       load. Wait for the green surround of the selected card
+       (dialog-detect.py --green) - navigating before it lands on a
+       still-building list.
     4. Up x5, Down x5, Enter. The solo controller binds and the
        autostart gate starts the named course directly instead of
        picking a card. If the dialog reappears during this wait,
@@ -168,6 +168,28 @@ function DismissDialogs {
     Write-Host "dialog confirmed clear (seen=$seen)"
 }
 
+# Wait for the green surround of the selected card: the course list
+# has finished loading. Poll captures every second; Escape any dialog
+# that pops up meanwhile. Returns $true when the surround appears.
+function Wait-GreenSurround {
+    param([int]$Seconds)
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        if (DialogPresent) {
+            Write-Host "dismissing dialog during green wait with Escape"
+            Send-Key 'esc'
+            Start-Sleep -Milliseconds 100
+            continue
+        }
+        $green = python $Detect $FramePath --green
+        Write-Host "green check: $green"
+        if ($LASTEXITCODE -eq 0) { Write-Host "green surround present - course list finished loading"; return $true }
+        Start-Sleep -Seconds 1
+    }
+    Write-Host "WARN: green surround not seen in $Seconds s" -ForegroundColor Yellow
+    return $false
+}
+
 # ---- validate before touching anything -----------------------------------------
 if (-not (Test-Path $DeployRoot)) { throw "deploy root not found: $DeployRoot" }
 if (-not (Test-Path $PluginDir)) { throw "loader folder not found: $PluginDir" }
@@ -185,7 +207,7 @@ if ($Probes) {
 }
 
 Write-Host "plan: course='$CourseId' deploy='$DeployRoot' log='$LogPath'"
-Write-Host "plan: mouse top-left once, before launch; dialog poll+Escape; Up x5, Enter; wait cards added; Up x5, Down x5, Enter; spawn wait ${SpawnWaitSec}s; probes=$($probeLines.Count); KeepGame=$KeepGame; DryRun=$DryRun"
+Write-Host "plan: mouse top-left once, before launch; dialog poll+Escape; Up x5, Enter; wait green surround; Up x5, Down x5, Enter; spawn wait ${SpawnWaitSec}s; probes=$($probeLines.Count); KeepGame=$KeepGame; DryRun=$DryRun"
 if ($DryRun) { exit 0 }
 
 # ---- back up, then stage --------------------------------------------------------
@@ -253,10 +275,8 @@ try {
     # Straight into solo: Up x5, Enter, then wait for the course list
     # to finish loading (custom courses take a few seconds).
     Send-Sequence 'up,up,up,up,up,enter'
-    # The grid signal fires before the cards are added; wait for the
-    # cards themselves, so Up/Down lands on a finished list.
-    $listReady = Wait-LogPattern @("Added '", 'Course list loading timed out') 20 'course cards added'
-    if (-not $listReady) { Write-Host "WARN: card signal not seen; continuing to Up/Down/Enter anyway" -ForegroundColor Yellow }
+    $listReady = Wait-GreenSurround 20
+    if (-not $listReady) { Write-Host "WARN: green surround not seen; continuing to Up/Down/Enter anyway" -ForegroundColor Yellow }
 
     # Up x5, Down x5, Enter: the solo controller binds and the
     # autostart gate starts the named course directly.
