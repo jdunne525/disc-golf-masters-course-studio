@@ -37,8 +37,9 @@ Because the game shader only paints near y 0, GlideLine imports do not use it fo
 the builder drapes each sheet at its own banks' level - at any elevation - on one shared
 material, `Water Surface Mat`, and the loader **dresses that tile in place** instead of
 rebinding it. Dressing (`ImportedWaterMaterials.DressWaterTile`) keeps the URP Lit shader
-and sets the water look on it: a pale, unsaturated `_BaseColor` at alpha 0.45 over the muddy
-bed (much less blue and more translucent than a saturated slab), `_Smoothness` 0.92
+and sets the water look on it: a pale, unsaturated grey-blue `_BaseColor` at alpha 0.35 over
+the muddy bed (much less blue and more translucent than a saturated slab), `_Smoothness` 0.97
+and white specular for a mirror-like sky reflection
 and white `_SpecularColor` with environment reflections so the sky reflects off it, transparent
 render queue 3000, and (on fresh builds) a ripple `_BumpMap` so it breaks up under the sun.
 The sheet's vertices already carry its local height, so a high reach (Dellwood's channel at

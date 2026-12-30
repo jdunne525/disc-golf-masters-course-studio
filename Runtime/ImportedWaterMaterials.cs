@@ -125,9 +125,10 @@ internal static class ImportedWaterMaterials
     /// so a tile at a high reach (Dellwood's channel at 5.8 m) painted as
     /// nothing on it while the same mesh painted on Lit. This keeps the URP Lit
     /// shader the builder shipped and sets the water look on it: a pale,
-    /// unsaturated blue at alpha 0.45 over the muddy bed (much less blue and
-    /// more translucent than a saturated slab), smoothness near 1 and white
-    /// specular for the sky reflection, environment reflections on. Original
+    /// unsaturated grey-blue at alpha 0.35 over the muddy bed (much less blue
+    /// and more translucent than a saturated slab), smoothness 0.97 and white
+    /// specular for a mirror-like sky reflection, environment reflections on.
+    /// Original
     /// state is snapshotted
     /// and restored by RestoreAll, like a migration. Returns false, untouched,
     /// when the tile is not on a supported Lit shader; repeated calls are
@@ -150,11 +151,11 @@ internal static class ImportedWaterMaterials
         {
             original = new Material(material);
             if (material.HasProperty("_BaseColor"))
-                // Pale steel-blue, not saturated blue: at alpha 0.45 the sky reflection
+                // Pale grey-blue, not saturated blue: at alpha 0.35 the sky reflection
                 // and the muddy bed show through, the way the game's water reads.
-                material.SetColor("_BaseColor", new Color(0.45f, 0.62f, 0.72f, 0.45f));
-            if (material.HasProperty("_Smoothness")) material.SetFloat("_Smoothness", 0.92f);
-            if (material.HasProperty("_SpecularColor")) material.SetColor("_SpecularColor", new Color(0.85f, 0.9f, 0.95f, 1f));
+                material.SetColor("_BaseColor", new Color(0.55f, 0.65f, 0.72f, 0.35f));
+            if (material.HasProperty("_Smoothness")) material.SetFloat("_Smoothness", 0.97f);
+            if (material.HasProperty("_SpecularColor")) material.SetColor("_SpecularColor", new Color(1f, 1f, 1f, 1f));
             if (material.HasProperty("_Metallic")) material.SetFloat("_Metallic", 0f);
             if (material.HasProperty("_EnvironmentReflections")) material.SetFloat("_EnvironmentReflections", 1f);
             if (material.HasProperty("_GlossyReflections")) material.SetFloat("_GlossyReflections", 1f);
@@ -165,7 +166,7 @@ internal static class ImportedWaterMaterials
             material.renderQueue = 3000;
             material.SetOverrideTag("RenderType", "Transparent");
             Originals[id] = new WaterSnapshot(material, original, queue);
-            diagnostic = $"Dressed water tile '{material.name}' on its local level (transparent Lit, smoothness 0.92, sky-reflective) instead of the game water shader.";
+            diagnostic = $"Dressed water tile '{material.name}' on its local level (transparent Lit, smoothness 0.97, sky-reflective) instead of the game water shader.";
             return true;
         }
         catch (Exception ex)
