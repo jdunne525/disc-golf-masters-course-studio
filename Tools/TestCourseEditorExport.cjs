@@ -14,7 +14,7 @@ const editorFilesSource = path.join(editorSource, "app-files.js");
 function createServerHarness(editorHostRoot, dataRoot = editorHostRoot, readOnly = false) {
   const editorRoot = path.join(editorHostRoot, "CourseEditor");
   fs.mkdirSync(editorRoot, { recursive: true });
-  fs.mkdirSync(path.join(dataRoot, "Courses"), { recursive: true });
+  fs.mkdirSync(path.join(dataRoot, "Data"), { recursive: true });
   fs.mkdirSync(path.join(dataRoot, "Maps"), { recursive: true });
   fs.copyFileSync(path.join(editorSource, "server.js"), path.join(editorRoot, "server.js"));
   fs.copyFileSync(path.join(editorSource, "map-catalog.js"), path.join(editorRoot, "map-catalog.js"));
@@ -229,8 +229,8 @@ test("Course Editor exports through direct install and both fallback flows", asy
     direct.state.draft._legacyObPreviewBounds = { minX: -18, maxX: 18, minZ: -9, maxZ: 9 };
     await direct.exportCourse();
 
-    const coursePath = path.join(pluginRoot, "Courses", "export-fixture.json");
-    const cardPath = path.join(pluginRoot, "Courses", "export-fixture-hole-01.png");
+    const coursePath = path.join(pluginRoot, "Data", "export-fixture.json");
+    const cardPath = path.join(pluginRoot, "Maps", "export-fixture-hole-01.png");
     const scenePath = path.join(pluginRoot, "Maps", "export-fixture", "scene.bundle");
     const dependencyPath = path.join(pluginRoot, direct.dependencyPath.replace(/\//g, path.sep));
     assert.ok(fs.existsSync(coursePath), "direct install writes course JSON");
@@ -254,7 +254,7 @@ test("Course Editor exports through direct install and both fallback flows", asy
     assert.equal(maps[0].bundleExists, true);
     assert.equal(maps[0].dependencies[0].exists, true);
 
-    const rejectedNestedCourse = await server.fetch("/api/install/Courses/nested/course.json", { method: "PUT", body: "blocked" });
+    const rejectedNestedCourse = await server.fetch("/api/install/Data/nested/course.json", { method: "PUT", body: "blocked" });
     const rejectedDll = await server.fetch("/api/install/Config/plugin.dll", { method: "PUT", body: "blocked" });
     assert.equal(rejectedNestedCourse.status, 400, "install API rejects nested course paths");
     assert.equal(rejectedDll.status, 400, "install API rejects non-package extensions");
@@ -265,7 +265,7 @@ test("Course Editor exports through direct install and both fallback flows", asy
       window: { showDirectoryPicker: async function () { return fallbackRoot; } }
     });
     await folderFallback.exportCourse();
-    const courseFolder = fallbackRoot.directories.get("Courses");
+    const courseFolder = fallbackRoot.directories.get("Data");
     const mapsFolder = fallbackRoot.directories.get("Maps");
     assert.ok(courseFolder.files.has("export-fixture.json"), "folder fallback writes the course JSON");
     assert.ok(courseFolder.files.has("export-fixture-hole-01.png"), "folder fallback writes the hole card");
@@ -295,7 +295,7 @@ test("source editor server can browse and export to a selected installed plugin 
   const editorHostRoot = path.join(tempRoot, "source-project");
   const dataRoot = path.join(tempRoot, "installed-plugin");
   try {
-    const courseFiles = path.join(dataRoot, "Courses");
+    const courseFiles = path.join(dataRoot, "Data");
     const scenePath = path.join(dataRoot, "Maps", "installed-fixture", "scene.bundle");
     const installedEditorRoot = path.join(dataRoot, "CourseEditor");
     const installedPreviewPath = path.join(installedEditorRoot, "assets", "maps", "imported-installed-fixture.png");
@@ -338,26 +338,26 @@ test("source editor server can browse and export to a selected installed plugin 
     assert.equal(await previewResponse.text(), "installed preview fixture",
       "the selected plugin folder supplies generated map previews");
 
-    const writeResponse = await server.fetch("/api/install/Courses/source-editor-export.json", {
+    const writeResponse = await server.fetch("/api/install/Data/source-editor-export.json", {
       method: "PUT",
       body: JSON.stringify({ id: "source-editor-export", holes: [] })
     });
     assert.equal(writeResponse.status, 403, "read-only review mode blocks package writes");
     assert.equal(fs.existsSync(path.join(courseFiles, "source-editor-export.json")), false,
       "read-only review mode leaves the selected plugin data folder unchanged");
-    assert.equal(fs.existsSync(path.join(editorHostRoot, "Courses", "source-editor-export.json")), false,
+    assert.equal(fs.existsSync(path.join(editorHostRoot, "Data", "source-editor-export.json")), false,
       "exports do not write into the source editor checkout");
 
     const writableEditorHost = path.join(tempRoot, "writable-source-project");
     const writableServer = createServerHarness(writableEditorHost, dataRoot);
-    const writableResponse = await writableServer.fetch("/api/install/Courses/source-editor-export.json", {
+    const writableResponse = await writableServer.fetch("/api/install/Data/source-editor-export.json", {
       method: "PUT",
       body: JSON.stringify({ id: "source-editor-export", holes: [] })
     });
     assert.equal(writableResponse.status, 204);
     assert.equal(fs.existsSync(path.join(courseFiles, "source-editor-export.json")), true,
       "writable source editor exports to the selected plugin data folder");
-    assert.equal(fs.existsSync(path.join(writableEditorHost, "Courses", "source-editor-export.json")), false,
+    assert.equal(fs.existsSync(path.join(writableEditorHost, "Data", "source-editor-export.json")), false,
       "selected data-root exports do not write into the source editor checkout");
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
