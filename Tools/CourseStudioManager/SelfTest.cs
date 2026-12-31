@@ -225,6 +225,24 @@ public static class SelfTest
         File.WriteAllText(notDocument, """{"id":"something","holes":[]}""");
         var refused = StudioDocument.Read(notDocument);
         Check(!refused.IsStudioDocument && refused.ProbeLine.Contains("not a GlideLine Studio course document"), "a file that is not a Studio document is refused, with a use named");
+
+        // The generated game course file shares the source's stem without the .dgcourse part, so picking
+        // it must name it as the installed course file, not as a version error, and a rebuild must fall
+        // back to the recorded source instead of failing on it.
+        var courseJson = Path.Combine(root, "selftest-course.json");
+        File.WriteAllText(courseJson, """{"schemaVersion":2,"id":"selftest-course","name":"Self Test Course","baseCourse":"MinokaSprings","holes":[{"par":3,"lengthMeters":96}]}""");
+        var picked = StudioDocument.Read(courseJson);
+        Check(!picked.IsStudioDocument && picked.IsInstalledCourseJson && picked.SchemaVersion == 2 && picked.CourseJsonId == "selftest-course",
+            "an installed course file is recognised by its schema, not by a version error");
+        Check(picked.Problems.Any(line => line.Contains("installed course file") && line.Contains(".dgcourse.json")),
+            "the refusal says the picked file is the installed course file and a rebuild needs its source");
+        var resolved = StudioDocument.ResolveRebuildDocument(courseJson, Path.Combine(root, "read.dgcourse.json"), "selftest-course");
+        Check(resolved.IsStudioDocument && resolved.FallbackPickedPath == Path.GetFullPath(courseJson) && resolved.FilePath == Path.GetFullPath(Path.Combine(root, "read.dgcourse.json")),
+            "a rebuild picking the installed course file falls back to the recorded source document");
+        var otherCourse = StudioDocument.ResolveRebuildDocument(courseJson, Path.Combine(root, "read.dgcourse.json"), "some-other-course");
+        Check(!otherCourse.IsStudioDocument && otherCourse.FallbackPickedPath.Length == 0, "a course file for another course does not fall back to this course's source");
+        var missingRecord = StudioDocument.ResolveRebuildDocument(courseJson, Path.Combine(root, "no-such.dgcourse.json"), "selftest-course");
+        Check(!missingRecord.IsStudioDocument && missingRecord.Problems.Count > 0, "a missing recorded source stays refused, with the reason kept");
     }
 
     static void CsvPlanRules(string root)

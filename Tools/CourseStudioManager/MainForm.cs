@@ -2423,18 +2423,24 @@ public sealed class MainForm : Form
         var recorded = ImportLedger.Find(_state, entry.Id)?.StudioDocument ?? "";
         var dialog = new OpenFileDialog
         {
-            Filter = "GlideLine course file (*.json)|*.json|All files (*.*)|*.*",
+            Filter = "GlideLine course document (*.dgcourse.json)|*.dgcourse.json|JSON files (*.json)|*.json|All files (*.*)|*.*",
             Title = "Choose a JSON course document to rebuild from",
         };
         if (!string.IsNullOrEmpty(recorded) && File.Exists(recorded)) dialog.FileName = recorded;
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         var path = dialog.FileName;
-        var document = StudioDocument.Read(path);
+        var document = StudioDocument.ResolveRebuildDocument(path, recorded, entry.Id);
         if (!document.IsStudioDocument)
         {
             WriteLine($"'{Path.GetFileName(path)}' is not a GlideLine Studio course document.");
+            foreach (var problem in document.Problems) WriteLine(problem);
+            if (!string.IsNullOrEmpty(recorded) && File.Exists(recorded))
+                WriteLine($"This course was built from '{recorded}'; choose that .dgcourse.json file.");
             return;
         }
+        if (!string.IsNullOrEmpty(document.FallbackPickedPath))
+            WriteLine($"'{Path.GetFileName(document.FallbackPickedPath)}' is the installed course file, not the Studio source, so rebuilding from the recorded source document '{document.FilePath}' instead.");
+        path = document.FilePath;
         _document = document;
         _documentPath.Text = path;
         _draft = new ConversionDraft
@@ -2482,7 +2488,7 @@ public sealed class MainForm : Form
 
     void ChooseDocument()
     {
-        var dialog = new OpenFileDialog { Filter = "GlideLine course file (*.json)|*.json|All files (*.*)|*.*", Title = "Choose a GlideLine course file" };
+        var dialog = new OpenFileDialog { Filter = "GlideLine course document (*.dgcourse.json)|*.dgcourse.json|JSON files (*.json)|*.json|All files (*.*)|*.*", Title = "Choose a GlideLine course file" };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         LoadDocument(dialog.FileName);
     }

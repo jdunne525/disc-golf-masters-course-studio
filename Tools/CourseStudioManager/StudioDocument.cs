@@ -55,6 +55,15 @@ public sealed class StudioDocument
     public List<string> TeeLevelsPresent = new();
     public List<string> PinLabelsPresent = new();
     public List<string> Problems = new();
+    /// <summary>
+    /// The generated game course file (schemaVersion, baseCourse, holes) rather than a Studio source.
+    /// It shares the course's file stem with its .dgcourse.json, so picking it must say what it is.
+    /// </summary>
+    public bool IsInstalledCourseJson;
+    public int SchemaVersion;
+    public string CourseJsonId = "";
+    /// <summary>Set when ResolveRebuildDocument substitutes the recorded source for a picked course file.</summary>
+    public string FallbackPickedPath = "";
 
     public bool IsStudioDocument => Version == 1 && Holes.Count > 0;
 
@@ -64,7 +73,11 @@ public sealed class StudioDocument
         get
         {
             if (!IsStudioDocument)
-                return "This is not a GlideLine Studio course document. Use Install map file for a course ZIP.";
+                return "This is not a GlideLine Studio course document." +
+                    (IsInstalledCourseJson
+                        ? " It is the installed course file, not the .dgcourse.json it was built from."
+                        : " Use Install map file for a course ZIP.") +
+                    (Problems.Count > 0 ? " " + Problems[0] : "");
             var parts = new List<string>
             {
                 string.IsNullOrEmpty(Name) ? "(no name in the document)" : Name,
@@ -109,9 +122,19 @@ public sealed class StudioDocument
         }
 
         document.Version = ReadInt(root, "version");
+        if (root.TryGetProperty("schemaVersion", out var schema) && schema.TryGetInt32(out var schemaVersion)
+            && root.TryGetProperty("holes", out var holeArray) && holeArray.ValueKind == JsonValueKind.Array
+            && root.TryGetProperty("baseCourse", out var baseCourse) && baseCourse.ValueKind == JsonValueKind.String)
+        {
+            document.IsInstalledCourseJson = true;
+            document.SchemaVersion = schemaVersion;
+            document.CourseJsonId = LibraryState.ReadString(root, "id");
+        }
         if (document.Version != 1)
         {
-            document.Problems.Add("GlideLine course document version must be 1; found " + document.Version + ".");
+            document.Problems.Add(document.IsInstalledCourseJson
+                ? "This is an installed course file (schemaVersion " + document.SchemaVersion + "), not a GlideLine Studio course document. A rebuild needs the .dgcourse.json it was built from."
+                : "GlideLine course document version must be 1; found " + document.Version + ".");
             return document;
         }
 
@@ -232,6 +255,26 @@ public sealed class StudioDocument
         if (document.Holes.Count > HolePlan.MaxHoles)
             document.Problems.Add("The document carries " + document.Holes.Count + " holes; a course holds at most " + HolePlan.MaxHoles + ".");
         return document;
+    }
+
+    /// <summary>
+    /// The document a rebuild should use for a picked file. A picked .dgcourse.json is used as picked.
+    /// A picked installed course file for the same course is the output of a previous rebuild, not its
+    /// source, so the recorded source document is substituted when it reads as a Studio document; the
+    /// returned document then names the picked file in FallbackPickedPath so the window can say why.
+    /// Anything else is returned refused, with its problems intact.
+    /// </summary>
+    public static StudioDocument ResolveRebuildDocument(string pickedPath, string recordedPath, string expectedCourseId)
+    {
+        var picked = Read(pickedPath);
+        if (picked.IsStudioDocument || !picked.IsInstalledCourseJson || string.IsNullOrEmpty(recordedPath) || !File.Exists(recordedPath))
+            return picked;
+        if (!string.IsNullOrEmpty(expectedCourseId) && !string.Equals(picked.CourseJsonId, expectedCourseId, StringComparison.OrdinalIgnoreCase))
+            return picked;
+        var recorded = Read(recordedPath);
+        if (!recorded.IsStudioDocument) return picked;
+        recorded.FallbackPickedPath = Path.GetFullPath(pickedPath);
+        return recorded;
     }
 
     static int OrderIn(string[] order, string value)
