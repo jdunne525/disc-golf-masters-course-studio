@@ -9,6 +9,8 @@ Course Studio is a local course editor and custom course loader for offline roun
 1. Close Disc Golf Masters and download the latest Course Studio **setup EXE** from [GitHub Releases](https://github.com/josesantosdigital/disc-golf-masters-course-studio/releases). Run it and select your game folder if asked. This installs the editor and loader together.
 2. Start the game once and open its offline course selector, then use the **Disc Golf Course Studio** desktop shortcut.
 3. Install a separate custom course package or create and export a layout in the editor. Restart the game, open the offline course selector, and choose its custom course card.
+   Course files are here made using Glideline Studio:
+   [https://mega.nz/folder/zbRUwLKb#wZAsphYeZZCKXPBB8jwM_g]
 
 Follow the [player guide](docs/PLAYER_GUIDE.md) for step-by-step setup, map installation, editing, exporting, updates, and troubleshooting. For converting a BONELAB PC map, see the [conversion guide](docs/PORTING_GUIDE.md#convert-a-bonelab-pc-map). The installer and loader do not include imported maps; obtain them separately.
 
