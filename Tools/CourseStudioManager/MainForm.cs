@@ -2426,13 +2426,19 @@ public sealed class MainForm : Form
             Filter = "GlideLine course document (*.dgcourse.json)|*.dgcourse.json|JSON files (*.json)|*.json|All files (*.*)|*.*",
             Title = "Choose a JSON course document to rebuild from",
         };
-        if (!string.IsNullOrEmpty(recorded) && File.Exists(recorded)) dialog.FileName = recorded;
+        // Pre-select only a recorded file that is itself a Studio document: a recorded plain .json is
+        // the generated course file, and opening the picker on it makes it look like the source file.
+        if (StudioDocument.IsStudioDocumentFile(recorded))
+        {
+            dialog.FileName = recorded;
+            WriteLine($"Rebuilding '{entry.Id}' from the recorded source document '{recorded}' (pre-selected in the picker).");
+        }
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         var path = dialog.FileName;
         var document = StudioDocument.ResolveRebuildDocument(path, recorded, entry.Id);
         if (!document.IsStudioDocument)
         {
-            WriteLine($"'{Path.GetFileName(path)}' is not a GlideLine Studio course document.");
+            WriteLine($"'{path}' is not a GlideLine Studio course document.");
             foreach (var problem in document.Problems) WriteLine(problem);
             if (!string.IsNullOrEmpty(recorded) && File.Exists(recorded))
                 WriteLine($"This course was built from '{recorded}'; choose that .dgcourse.json file.");

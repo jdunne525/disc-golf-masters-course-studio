@@ -243,6 +243,8 @@ public static class SelfTest
         Check(!otherCourse.IsStudioDocument && otherCourse.FallbackPickedPath.Length == 0, "a course file for another course does not fall back to this course's source");
         var missingRecord = StudioDocument.ResolveRebuildDocument(courseJson, Path.Combine(root, "no-such.dgcourse.json"), "selftest-course");
         Check(!missingRecord.IsStudioDocument && missingRecord.Problems.Count > 0, "a missing recorded source stays refused, with the reason kept");
+        Check(StudioDocument.IsStudioDocumentFile(Path.Combine(root, "read.dgcourse.json")) && !StudioDocument.IsStudioDocumentFile(courseJson) && !StudioDocument.IsStudioDocumentFile(Path.Combine(root, "no-such.dgcourse.json")),
+            "only a real Studio document is pre-selected in the rebuild picker, never the generated course file");
     }
 
     static void CsvPlanRules(string root)

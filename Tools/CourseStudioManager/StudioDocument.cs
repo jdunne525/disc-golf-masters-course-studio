@@ -264,6 +264,10 @@ public sealed class StudioDocument
     /// returned document then names the picked file in FallbackPickedPath so the window can say why.
     /// Anything else is returned refused, with its problems intact.
     /// </summary>
+    /// <summary>True only when the path exists and reads as a Studio document, so a picker can
+    /// pre-select it without pre-selecting a generated course file that shares the course's name.</summary>
+    public static bool IsStudioDocumentFile(string path) => !string.IsNullOrEmpty(path) && File.Exists(path) && Read(path).IsStudioDocument;
+
     public static StudioDocument ResolveRebuildDocument(string pickedPath, string recordedPath, string expectedCourseId)
     {
         var picked = Read(pickedPath);
