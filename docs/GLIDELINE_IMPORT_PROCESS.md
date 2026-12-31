@@ -264,7 +264,8 @@ the channel), then -1.5 ft on 2026-12-29/30 when the tile's appearance was right
 sat about 3 ft too high over the banks. The lift is now per outline, derived from the document:
 `FLAT_BANK_LIFT_FT` (0.7 ft) where the banks barely vary (interquartile range ≤ 3 ft, so the
 lowest bank is the local bank and -1.5 ft buries the sheet under the floodplain ground), and
-`LIFT_FT` (-1.5 ft) everywhere else, so steep-bank water rebuilds exactly as before. The lift is
+`LIFT_FT` (-1.5 ft) everywhere else, so steep-bank water rebuilds at the same level (its stream
+ribbon still follows its drawn `widths`). The lift is
 written into `ground.json` as `liftFt` per water area, so a rebuild needs no course-specific
 setting. The bed floor is `sheet - lift - bedDepthFt`, so the
 lift moves only the sheet, not the bed. Water is still asked for only where the ground lies

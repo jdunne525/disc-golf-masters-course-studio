@@ -114,7 +114,11 @@ So:
   stops where the ground rises out of the water. That is intentional: Studio's outline is only roughly
   where the water ends. Knoch Knolls' stream is drawn with per-point `widths` factors (42-108 ft
   across), so its ribbon covers 10,328 outline cells, all wet inside, instead of the 6 ft even
-  ribbon the chain used before `widths` were honoured.
+  ribbon the chain used before `widths` were honoured. A Dellwood rebuild with the current chain
+  keeps all three lifts at -1.5 ft and both area surfaces byte-identical; only its stream ribbon
+  follows its drawn `widths` (up to ~3.9 m wider where Studio dragged the banks out), at the same
+  level. Verified in game 2026-12-30/31: all 12 Knoch river-centre probes read the sheet above the
+  ground, and Dellwood's stream probes read above the ground at the installed bundle.
 - **The edge stair-steps** at 1 m where the mask alternates wet and dry. It is visible looking across
   the near bank. Ramping the bed out to the shoreline would smooth it, at the cost of laying water over
   ground the map draws as bank, so it is left alone.

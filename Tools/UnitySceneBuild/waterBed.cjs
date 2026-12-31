@@ -33,7 +33,8 @@ const LIFT_FT = -1.5;
 // under the floodplain ground beside the channel and only the carved ribbon shows (Knoch Knolls
 // read as 1-2 m wide after the -1.5 ft change). 0.7 ft was the lift read in game on Knoch Knolls
 // hole 3, and on flat banks it is only 0.7 ft over the local bank, so it does not float over it.
-// Steep outlines keep -1.5 ft exactly, so a rebuild of Dellwood (bank IQR 8-20 ft) is unchanged.
+// Steep outlines keep -1.5 ft exactly, so a rebuild of Dellwood (bank IQR 8-20 ft) keeps the
+// same water level; its stream ribbon still follows its drawn `widths`, like every stream.
 const FLAT_BANK_LIFT_FT = 0.7;
 const FLAT_BANK_IQR_FT = 3;
 // How far past the drawn outline the banks are read from (ft). The survey flattens a water body - it
@@ -253,7 +254,7 @@ const stillLevel = (pts, banks, near, at) => {
  * water body rather than the land holding it up. */
 // The lift for one outline: the flat-bank lift only where banks barely vary (interquartile
 // range of bank heights within FLAT_BANK_IQR_FT); every other outline keeps LIFT_FT, so
-// steep-bank water (Dellwood, Thunder Hollow) rebuilds exactly as before.
+// steep-bank water (Dellwood, Thunder Hollow) rebuilds at the same level.
 const outlineLiftFt = (pts, banks) => {
   if (!banks || banks.length < 4) return LIFT_FT;
   const hs = banks.map((b) => b.h).sort((a, b) => a - b);
