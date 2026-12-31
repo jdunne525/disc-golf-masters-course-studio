@@ -46,6 +46,7 @@ public static class SelfTest
             LayoutRules(root);
             ScriptResolution(appDirectory);
             SourceGuardRules(appDirectory);
+            SteamLaunchRule();
         }
         finally
         {
@@ -61,6 +62,13 @@ public static class SelfTest
         _checks++;
         if (!condition) Failures.Add(what + (detail.Length == 0 ? "" : " -- " + detail));
         else Console.WriteLine("ok   " + what);
+    }
+
+    /// <summary>The header's Play via Steam button launches the game through Steam's run URL for
+    /// App ID 2819400 - the appmanifest the installers read - not a guessed exe path.</summary>
+    static void SteamLaunchRule()
+    {
+        Check(MainForm.SteamRunUrl == "steam://run/2819400", "Play via Steam opens steam://run/2819400");
     }
 
     static void ZipHeaderRules(string root)

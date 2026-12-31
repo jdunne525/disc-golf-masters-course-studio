@@ -23,8 +23,14 @@ public sealed class MainForm : Form
     Label _catalogLine = null!;
     ComboBox _units = null!;
     Button _refresh = null!;
+    Button _playSteam = null!;
     Button _openEditor = null!;
     Button _glideLineDemo = null!;
+
+    /// <summary>Steam's run URL for Disc Golf Masters (Steam App ID 2819400, the appmanifest the
+    /// installers read). Opening it through the shell lets Steam start the game, or focus it if
+    /// it is already running.</summary>
+    internal const string SteamRunUrl = "steam://run/2819400";
 
     /// <summary>The public GlideLine Studio demo, where a course document is made before it is imported here.</summary>
     internal const string GlideLineDemoUrl = "https://demo.glidelinestudio.com";
@@ -421,11 +427,11 @@ public sealed class MainForm : Form
         // Docked rows and a fixed-width button column, so nothing in the header depends on the window's
         // width and the folder lines never sit on top of the tool line.
         var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Padding = new Padding(12, 8, 12, 8) };
-        // The button column must hold every tool in one row: Refresh, Open Course Studio,
-        // GlideLine demo, Folders and the units picker, each with its 2px side margins.
-        // At 500px the last two ran past the window's right edge.
+        // The button column must hold every tool in one row: Refresh, Play via Steam,
+        // Open Course Studio, GlideLine demo, Folders and the units picker, each with its
+        // 2px side margins. At 500px the last two ran past the window's right edge.
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 620f));
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 770f));
         panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
         panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
@@ -437,6 +443,9 @@ public sealed class MainForm : Form
         _refresh = new Button { Text = "Refresh", Size = new Size(80, 26), Margin = new Padding(2, 4, 2, 4) };
         _refresh.Click += (_, _) => RefreshState();
         tools.Controls.Add(_refresh);
+        _playSteam = new Button { Text = "Play via Steam", Size = new Size(130, 26), Margin = new Padding(2, 4, 2, 4) };
+        _playSteam.Click += (_, _) => _runner.Scripts.OpenUrl(SteamRunUrl);
+        tools.Controls.Add(_playSteam);
         _openEditor = new Button { Text = "Open Course Studio (web)", Size = new Size(170, 26), Margin = new Padding(2, 4, 2, 4) };
         _openEditor.Click += (_, _) => _runner.OpenWebEditor();
         tools.Controls.Add(_openEditor);
@@ -1051,6 +1060,7 @@ public sealed class MainForm : Form
     {
         Tip(_units, "Units this window shows. The course files always hold metres.");
         Tip(_refresh, "Re-read the game, the plugin folder, the library and the catalog.");
+        Tip(_playSteam, "Launch Disc Golf Masters through Steam (steam://run/2819400). Steam starts the game, or focuses it if it is already running.");
         Tip(_openEditor, "Open the offline Course Studio editor for this plugin folder.");
         Tip(_glideLineDemo, "Open the public GlideLine Studio demo in the browser, where a course document is made before it is imported here.");
         Tip(_documentPath, "A GlideLine course file: JSON, whatever the extension Studio gave it. Drop it anywhere in this window instead.");
@@ -2371,6 +2381,11 @@ public sealed class MainForm : Form
         });
     }
 
+    /// <summary>The course ids this zip would write onto files the library already holds, so the
+    /// install can ask to replace them instead of failing. Reads the manifest the way the
+    /// installer does: the <c>files</c> list (Courses/&lt;id&gt;.json), the <c>courseIds</c> of a
+    /// multi-layout map file, and the manifest <c>id</c> - the <c>courses</c> shape some older
+    /// drafts used is kept as a fallback.</summary>
     List<string> CourseConflictNames(string zipPath)
     {
         try
@@ -2380,11 +2395,19 @@ public sealed class MainForm : Form
             var entry = archive.Entries.FirstOrDefault(candidate => Path.GetFileName(candidate.FullName) == "manifest.json");
             if (entry == null) return new List<string>();
             var manifest = System.Text.Json.JsonDocument.Parse(new System.IO.StreamReader(entry.Open()).ReadToEnd()).RootElement;
-            if (!manifest.TryGetProperty("courses", out var courses)) return new List<string>();
-            return courses.EnumerateArray()
-                .Select(item => System.IO.Path.GetFileNameWithoutExtension(LibraryState.ReadString(item, "file")))
-                .Where(id => !string.IsNullOrEmpty(id) && File.Exists(Path.Combine(_state.CoursesFolder, id + ".json")))
-                .ToList();
+            var ids = new List<string>();
+            if (manifest.TryGetProperty("files", out var files) && files.ValueKind == System.Text.Json.JsonValueKind.Array)
+                foreach (var item in files.EnumerateArray())
+                    if (LibraryState.ReadString(item, "path").StartsWith("Courses/", StringComparison.OrdinalIgnoreCase))
+                        ids.Add(Path.GetFileNameWithoutExtension(LibraryState.ReadString(item, "path")));
+            if (manifest.TryGetProperty("courseIds", out var idList) && idList.ValueKind == System.Text.Json.JsonValueKind.Array)
+                foreach (var item in idList.EnumerateArray())
+                    if (item.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrEmpty(item.GetString())) ids.Add(item.GetString()!);
+            if (!string.IsNullOrEmpty(LibraryState.ReadString(manifest, "id"))) ids.Add(LibraryState.ReadString(manifest, "id"));
+            if (manifest.TryGetProperty("courses", out var courses) && courses.ValueKind == System.Text.Json.JsonValueKind.Array)
+                foreach (var item in courses.EnumerateArray()) ids.Add(Path.GetFileNameWithoutExtension(LibraryState.ReadString(item, "file")));
+            return ids.Where(id => !string.IsNullOrEmpty(id) && File.Exists(Path.Combine(_state.CoursesFolder, id + ".json")))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
         catch (Exception error)
         {

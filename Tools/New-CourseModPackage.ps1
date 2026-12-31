@@ -116,6 +116,14 @@ foreach ($entry in $courseEntries) {
     foreach ($candidate in @($entry.Course.courseCardImage, $entry.Course.mapPreviewImage)) {
         if ($candidate -is [string] -and -not [string]::IsNullOrWhiteSpace($candidate)) { $imageNames.Add($candidate) }
     }
+    # A course built from a document can hold its card beside the JSON as '<id>-card.png' without
+    # naming it in courseCardImage (the preview/card step names it only when it runs). Ship that
+    # conventional card when the JSON names no card, so a release zip does not drop the artwork
+    # the library already holds.
+    if ($entry.Course.courseCardImage -isnot [string] -or [string]::IsNullOrWhiteSpace([string]$entry.Course.courseCardImage)) {
+        $conventional = [string]$entry.Course.id + '-card.png'
+        if (Test-Path -LiteralPath (Join-Path $coursesRoot $conventional) -PathType Leaf) { $imageNames.Add($conventional) }
+    }
     foreach ($hole in @($entry.Course.holes)) {
         if ($null -ne $hole -and $hole.cardImage -is [string] -and -not [string]::IsNullOrWhiteSpace($hole.cardImage)) { $imageNames.Add($hole.cardImage) }
     }

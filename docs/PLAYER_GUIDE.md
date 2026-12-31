@@ -115,9 +115,11 @@ First install Course Studio as above. A Course Studio course package is a ZIP co
 The package installer verifies the package, paths and hashes. It refuses existing files by default; `-Overwrite` explicitly permits replacement, subject to shared-file checks. Back up your courses and maps first if replacing anything. Read the package README for its required loader version and any additional instructions. A layout-only package may require the recipient to obtain and convert the source map separately; follow its README and ensure the bundle paths match.
 
 The manager window does the same thing without PowerShell: **Install map file…** on the Courses tab reads
-the archive's header and manifest, refuses a course the library already answers, backs up what it replaces,
-and runs the installer that travels **inside** the ZIP, so a package built by any Course Studio version is
-installed by that package's own rules. Packages carry `FileHashShim.ps1` beside their installer because
+the archive's header and manifest, and runs the installer that travels **inside** the ZIP, so a package built
+by any Course Studio version is installed by that package's own rules. If the library already holds a
+course the zip writes, the window asks to replace it and backs up the course it replaces first, instead
+of failing. The header's **Play via Steam** button launches Disc Golf Masters through Steam
+(`steam://run/2819400`), so after installing a zip you can start the game from the same window. Packages carry `FileHashShim.ps1` beside their installer because
 Windows PowerShell 5.1 has no `Get-FileHash` of its own; a package built before that, which carries none,
 gets the shim placed beside its installer by the manager and says so in its log.
 
