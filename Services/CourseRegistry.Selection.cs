@@ -158,6 +158,14 @@ internal sealed partial class CourseRegistry
 
     private readonly System.Collections.Generic.Dictionary<System.IntPtr, int> _lastGoodChildCount = new();
 
+    // The grid's built-in child count, recorded on the first add pass for a view, before any
+    // custom card has landed. Custom cards (ours pushed, or the game's own copies drawn from
+    // SoloConfiguration.courses) are appended after the built-in block, so on a re-entry every
+    // child beyond this count is a stale copy of a custom course, whatever name or tag the
+    // async SetupCourseEntry left on it. Purging by position catches the cards the tag/name
+    // purge misses when SetupCourseEntry lands a frame later.
+    private readonly System.Collections.Generic.Dictionary<System.IntPtr, int> _builtInChildCountByView = new();
+
 
 
     private SoloModeViewController _soloController;
@@ -453,7 +461,7 @@ internal sealed partial class CourseRegistry
                     var courseId = $"custom_{record.Definition.Id.ToLowerInvariant()}";
                     var present = false;
                     foreach (var course in cfg.courses)
-                        if (course != null && course.courseId == courseId)
+                        if (course != null && string.Equals(course.courseId, courseId, StringComparison.OrdinalIgnoreCase))
                         {
                             present = true;
                             break;
@@ -478,7 +486,12 @@ internal sealed partial class CourseRegistry
 
         var grid = view.coursesGrid;
         var entryKeyPrefix = GridEntryKey(view);
+        // Record the built-in block before any custom card lands, once per view. A grid whose
+        // count has shrunk below the recorded count was rebuilt fresh, so re-record it.
+        if (grid != null && (!_builtInChildCountByView.TryGetValue(view.Pointer, out var builtInCount) || grid.childCount < builtInCount))
+            _builtInChildCountByView[view.Pointer] = grid.childCount;
         PurgeStaleCustomEntries(view, grid);
+        PurgeTrailingCustomEntries(view, grid);
         if (grid != null)
         {
             // Names of what the grid holds when we add, so a duplicate report can be told apart
@@ -577,6 +590,45 @@ internal sealed partial class CourseRegistry
             _addedCourseEntries.Remove(entry);
 
         _log.LogInfo($"Purged {stale.Count} stale custom course card(s) from the selector grid before re-adding.");
+    }
+
+    // Removes every grid child past the built-in block recorded on the first add pass. The
+    // tag/name purge above misses cards whose SetupCourseEntry landed after the tag attempt
+    // (child names stay empty), and RefreshCourseEntries clears the added-entry guard when the
+    // count changes, so a re-entry after exiting a course would otherwise push a second copy
+    // of every custom course next to the first. Trailing children are custom copies in either
+    // source: our pushed cards append at the end, and the game's own copies from
+    // SoloConfiguration.courses append after the built-in block too. Removing them and
+    // re-adding leaves exactly one copy per course.
+    private void PurgeTrailingCustomEntries(CourseSelectionViewController view, UnityEngine.UIElements.VisualElement grid)
+    {
+        if (grid == null || view == null)
+            return;
+        if (!_builtInChildCountByView.TryGetValue(view.Pointer, out var builtInCount))
+            return;
+        if (grid.childCount <= builtInCount)
+            return;
+
+        // At most one card per registered course can be a stale copy, and our cards land last,
+        // so remove at most that many trailing children: a card another mod appended earlier
+        // in the trailing block (the Driving Range card) is left alone.
+        int customCount = _records.Count(record => record.Layout != null);
+        if (customCount == 0)
+            return;
+
+        int removed = 0;
+        for (int i = grid.childCount - 1; i >= builtInCount && removed < customCount; i--)
+        {
+            try { grid[i].RemoveFromHierarchy(); removed++; }
+            catch (Exception ex) { _log.LogWarning($"Could not remove a trailing custom course card from the selector grid: {ex.Message}"); }
+        }
+        if (removed == 0)
+            return;
+
+        var prefix = GridEntryKey(view) + ":";
+        foreach (var entry in _addedCourseEntries.Where(e => e.StartsWith(prefix)).ToList())
+            _addedCourseEntries.Remove(entry);
+        _log.LogInfo($"Purged {removed} trailing custom course card(s) past the {builtInCount} built-in card(s) before re-adding.");
     }
 
     public void RequestCourseSelectionScrollToTop(CourseSelectionViewController view)
