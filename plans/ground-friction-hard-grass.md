@@ -1,7 +1,10 @@
 # Plan: ground friction on imported maps — one hard-grass value, fixed sound and dust
 
-Status: **PLAN ONLY. No code has been changed.** This file records the investigation and the
-exact changes to make, so the next session implements without re-deriving the current state.
+Status: **PLAN ONLY. No code has been changed.** Revised 2026-12-30 with a **no-tuning
+revision** (below): every constant is read live from the game or comes from a callable
+game helper; the invented tuning ranges in the old model are fallbacks only.
+This file records the investigation and the exact changes to make, so the next session
+implements without re-deriving the current state.
 
 ## Symptoms (user report)
 
@@ -20,6 +23,70 @@ exact changes to make, so the next session implements without re-deriving the cu
 - Fix the friction, the sound and the dust at their causes in the import/runtime path,
   not by hand-editing individual course bundles (per AGENTS.md: prefer fixing the import
   tool / loader over fixing a course).
+
+## No-tuning revision — read live, call the game's own math
+
+Supersedes the invented tuning constants (`HardGrassDeceleration`, `RollingFactor`,
+`FadeStartSpeed`, `BounceThreshold`, `MaxFallingSpeed`) in the model below. Principle:
+**no invented numbers.** Every value comes from (a) a runtime-readable game static,
+asset or profile, (b) a callable game helper, or (c) a decompiled default recorded in
+`docs/SOLVER-DECOMPILATION.md`, used only if a live read fails. Phase 0 is a harvest
+plus a built-in baseline, not a tuning session.
+
+### Harvest (Phase 0 diagnostics — log once, then use everywhere)
+
+- `DiscFlightBehaviour` statics: `EdgeOnFrom`, `EdgeOnFull`, `SettleBelowSpeed`,
+  `SettleAboveSpeed`, `RollingResistanceScale`, `RollingResistanceFadeSlip`,
+  `GroundBlendInSeconds`, `GroundBlendOutSeconds`, `GroundTangentialLift`,
+  `GroundEdgeCm`, `RollerEdgeCm(mold)` per mold.
+- `DiscGroundSolver` statics: `SoftGroundHertz`, `SoftMaxDepth`, `SoftMaxPushSpeed`,
+  `Gyroscopic`, `GyroscopicNearGround`, `InterimRestitutionScale`, `MaxContacts`.
+- `DiscProfiles.For(mold)` per mold: `reach`, `ringY`/`ringRadius`, `substeps`,
+  `iterations`, `slop`, `restitutionThreshold`, `restitutionScale`, `gyroscopic`,
+  `patchDegrees` — all obtainable without a ground shape.
+- `Surface` assets via the bridge `SurfaceManager`: Grass `friction`, `softness`,
+  `rollingResistance` (confirm live; decompiled defaults recorded in the doc).
+- Disc rigidbody `sharedMaterial` (dynamic/static friction, bounciness, combine) and
+  the ground `MeshCollider` material — read before deciding the PhysX material.
+- Built-in baseline: same throw on a built-in course (solver active) — log
+  `DiscFlightBehaviour.GroundState` (`bounceScale`, `rollingResistanceScale`,
+  `surfaceRollingResistance`, `contactSlipSpeed`, `touchedGround`), `groundBlend`
+  over time, and which `AudioDiscComponent`/`DiscEffectComponent` entry fires with
+  what arguments. Imported: same log set, to see whether `GroundResistance` /
+  `groundBlend` ever move.
+
+### Model change: impulse-space, not deceleration-space
+
+Replace the decel constants with a single-contact replication of `StepInternal`'s
+per-contact math, using raycast geometry instead of the heightfield:
+
+- **Contact gate**: the solver's early-out, with `profile.slop` read live:
+  `pos.y - hitPoint.y > slop*1.5 + 0.05 + h*|v| + slop*|w|` — no fixed gap guess.
+- **Support point**: `DiscProfile.SupportRing` (disc-local normal) gives the support
+  offset; raycast from `position + supportOffset` (not the centre) for normal/point.
+  This removes the centre-height guess entirely.
+- **Impulse**: point velocity `v + w × r`; `vn = dot(pointVel, normal)`; target =
+  `vn < -profile.restitutionThreshold ? GroundContact.Restitution(softness) :
+  (vn > 0 ? rolling : 0)`; normal impulse from `(target - vn) / (invMass + rotational
+  term)`; tangent impulse capped by `GroundContact.Friction(grassFriction, tiltDegrees,
+  moldModifier) * |normalImpulse|`; apply with the game's own public statics
+  `DiscGroundSolver.InvInertiaWorld` / `InertiaWorld` / `GyroscopicStep` / `Rotate` /
+  `Softness` / `DampingForRestitution` (all callable; `SoftGroundHertz` default 0
+  means the hard path runs). Slope emerges from the normal/tangent decomposition —
+  no separate slope term.
+- **Settle**: `SettleBelowSpeed`/`SettleAboveSpeed` read live; no invented fade.
+- **Bounce**: first-contact only, `restitutionThreshold` from the profile,
+  `GroundContact.Restitution(softness)` callable.
+- **PhysX**: ground `PhysicMaterial` friction/bounciness 0 — the impulse model is
+  the single source of friction and bounce; the material only resolves contact.
+  Confirm against the disc-material read before finalising.
+- **Audio/effects**: replicate the built-in baseline's entry and arguments exactly
+  on the landing edge; no invented entry point.
+
+What remains is validation, not tuning: single-contact vs the 8×4 substep/iteration
+loop (substeps/iterations are read from the profile, so substepping the impulse
+computation is also parameter-free), and raycast support point vs heightfield
+`DeepestDepth` (validate hit-distance distribution against the baseline).
 
 ## Current state (verified from source, 2026-12-30)
 
@@ -155,6 +222,9 @@ the *vertical* impact speed.
 Single hard-grass deceleration, applied only in true contact, with slope and rolling
 awareness. All tuning constants live in one place in `ImportedSurfaceFriction`
 (keep the existing guarded-failure behaviour: on exception, fall back to PhysX-only).
+The constants below are **superseded** by the no-tuning revision above: they are
+fallbacks only if a live read fails, and the model should be implemented in
+impulse-space as described there.
 
 | Constant | Start value | Range to tune | Meaning |
 |---|---|---|---|
@@ -291,12 +361,14 @@ neither restores the contact state machine.
 
 ## Exact change list (implementation session)
 
-1. `Runtime/ImportedSurfaceFriction.cs` — replace the `mu * g` block with the model
-   above (slope term, rolling latch, fade, contact gate); add landing-episode tracking
+1. `Runtime/ImportedSurfaceFriction.cs` — replace the `mu * g` block with the
+   impulse-space model from the no-tuning revision (support-point raycast, contact gate
+   from `profile.slop`, `GroundContact.Friction`/`Restitution`, `InvInertiaWorld` /
+   `GyroscopicStep` statics, settle speeds read live); add landing-episode tracking
    and the first-contact restitution reflection; move the `SpawnGroundEffect` call to
-   the landing edge; keep `LastStep` dedupe and the exception guard. Delete the now-unused
-   per-type `mu` lookup from the friction path (keep `Classify`/`SurfaceFor` calls only
-   for the effect, if any).
+   the landing edge; keep `LastStep` dedupe and the exception guard. Delete the
+   now-unused per-type `mu` lookup from the friction path (keep `Classify`/`SurfaceFor`
+   calls only for the effect, if any).
 2. `Runtime/ImportedSurfaceSupport.cs` — `SupplySurfaceValues`: always use the Grass
    asset. Update the header comment to say friction is a single hard-grass value.
 3. `Runtime/Patches/ImportedSurfaceBridgePatch.cs` — no seam changes expected; the
@@ -313,12 +385,12 @@ neither restores the contact state machine.
 
 ## Phases
 
-- **Phase 0 — diagnostics only.** Log per landing: contact gap, `velocity.y`, applied
-  deceleration, effect call count per episode, which `AudioDiscComponent` entry point
-  fires and the resolved `SurfaceType`, and whether `DiscFlightBehaviour.GroundResistance`
-  / `groundBlend` moves on imported maps. One consolidated in-game session on one map,
-  throwing a roller, a drive, and a flat putter at the ground. Close the game when the
-  data is collected.
+- **Phase 0 — harvest + baseline (no tuning).** Harvest every live constant in the
+  no-tuning revision (statics, `DiscProfiles.For` per mold, Surface assets, rigidbody
+  material), then throw the same roller/drive/putter on a built-in course and on an
+  imported map, logging `GroundState`, `groundBlend`, hit distances, and which
+  `AudioDiscComponent`/`DiscEffectComponent` entry fires with what arguments. One
+  consolidated in-game session; close the game when the data is collected.
 - **Phase 1 — friction model** (changes 1–2). Build with the installed game's interop;
   tune `HardGrassDeceleration`/`RollingFactor` from Phase 0 numbers. Verify: roller
   distance (target 35–50 m from 15 m/s), flat landing stop (target 12–18 m), and a
