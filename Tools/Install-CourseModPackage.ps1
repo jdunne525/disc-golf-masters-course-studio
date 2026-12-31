@@ -24,7 +24,7 @@ if (-not [string]::IsNullOrWhiteSpace($GameRoot)) {
     $pluginRoot = [IO.Path]::GetFullPath($PluginRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
 }
 # The content root mirrors the plugin's course-library.txt pointer: when it names an absolute folder
-# the package's Courses and Maps go to that library, outside the game and mod folders; without it the
+# the package's Data and Maps go to that library, outside the game and mod folders; without it the
 # plugin folder holds its own content, as before the library existed.
 $contentRoot = $pluginRoot
 $libraryPointer = Join-Path $pluginRoot 'course-library.txt'
@@ -79,15 +79,21 @@ function Get-SafeCourseRelativePath([string]$Value) {
         $Value.Split('/') -contains '.' -or $Value.Split('/') -contains '..') {
         throw "Unsafe course package path: $Value"
     }
-    $allowedCourse = $Value.StartsWith('Courses/', [StringComparison]::OrdinalIgnoreCase) -and
+    # Current packages: Data/ holds the generated course JSONs; Maps/ holds bundles, manifests,
+    # cards and the GlideLine source document. Packages written before the rename used Courses/
+    # for the JSONs and cards and Studio/ for the source document; those are accepted and mapped
+    # into Data/ and Maps/ below, so an old zip still installs.
+    $allowedData = $Value.StartsWith('Data/', [StringComparison]::OrdinalIgnoreCase) -and
+        [IO.Path]::GetExtension($Value).ToLowerInvariant() -eq '.json'
+    $allowedLegacyCourse = $Value.StartsWith('Courses/', [StringComparison]::OrdinalIgnoreCase) -and
         [IO.Path]::GetExtension($Value).ToLowerInvariant() -in @('.json', '.png')
-    $allowedStudio = $Value.StartsWith('Studio/', [StringComparison]::OrdinalIgnoreCase) -and
+    $allowedLegacyStudio = $Value.StartsWith('Studio/', [StringComparison]::OrdinalIgnoreCase) -and
         [IO.Path]::GetExtension($Value).ToLowerInvariant() -eq '.json'
     # Bundles and the manifests beside them (water outlines, surfaces, trees, hole plan):
     # the loader reads those from the bundle's folder, so a package must be able to carry them.
     $allowedMap = $Value.StartsWith('Maps/', [StringComparison]::OrdinalIgnoreCase) -and
-        [IO.Path]::GetExtension($Value).ToLowerInvariant() -in @('.bundle', '.unity3d', '.assetbundle', '.json')
-    if (-not $allowedCourse -and -not $allowedMap -and -not $allowedStudio) { throw "Package contains a file type or folder the loader does not accept: $Value" }
+        [IO.Path]::GetExtension($Value).ToLowerInvariant() -in @('.bundle', '.unity3d', '.assetbundle', '.json', '.png')
+    if (-not $allowedData -and -not $allowedMap -and -not $allowedLegacyCourse -and -not $allowedLegacyStudio) { throw "Package contains a file type or folder the loader does not accept: $Value" }
     return $Value
 }
 
@@ -98,7 +104,7 @@ foreach ($item in $manifest.files) {
     if ($manifestFiles.ContainsKey($relative)) { throw "Duplicate case-insensitive package path: $relative" }
     $manifestFiles.Add($relative, [string]$item.sha256)
 }
-$courseJsonPaths = @($manifestFiles.Keys | Where-Object { $_.StartsWith('Courses/', [StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetExtension($_) -ieq '.json' })
+$courseJsonPaths = @($manifestFiles.Keys | Where-Object { ($_.StartsWith('Data/', [StringComparison]::OrdinalIgnoreCase) -or $_.StartsWith('Courses/', [StringComparison]::OrdinalIgnoreCase)) -and [IO.Path]::GetExtension($_) -ieq '.json' })
 if ($courseJsonPaths.Count -lt 1) { throw 'A course package must include at least one course JSON file.' }
 if ($null -eq $manifest.mapFileFormat -and $courseJsonPaths.Count -ne 1) {
     throw 'A classic course package must include exactly one course JSON file; multi-course map files set mapFileFormat.'
@@ -110,7 +116,8 @@ foreach ($courseJsonPath in $courseJsonPaths) {
     }
 }
 if (-not $packageCourseIds.Contains([string]$manifest.id)) { throw 'The package ID does not name one of its course JSON files.' }
-if ([bool]$manifest.importedMap -ne (@($manifestFiles.Keys | Where-Object { $_.StartsWith('Maps/', [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0)) {
+# Only bundle files mark an imported map; cards and source documents under Maps/ do not.
+if ([bool]$manifest.importedMap -ne (@($manifestFiles.Keys | Where-Object { $_.StartsWith('Maps/', [StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetExtension($_).ToLowerInvariant() -in @('.bundle', '.unity3d', '.assetbundle') }).Count -gt 0)) {
     throw 'The manifest imported-map flag does not match its bundle files.'
 }
 
@@ -162,7 +169,7 @@ try {
         $imageNames += @($stagedCourse.Course.courseCardImage, $stagedCourse.Course.mapPreviewImage) + @($stagedCourse.Course.holes | ForEach-Object { $_.cardImage })
     }
     foreach ($imageName in ($imageNames | Where-Object { $_ -is [string] -and -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)) {
-        if ([IO.Path]::GetFileName([string]$imageName) -cne [string]$imageName -or -not $listedPaths.Contains('Courses/' + [string]$imageName)) {
+        if ([IO.Path]::GetFileName([string]$imageName) -cne [string]$imageName -or (-not $listedPaths.Contains('Maps/' + [string]$imageName) -and -not $listedPaths.Contains('Courses/' + [string]$imageName))) {
             throw "Course image is missing or unsafe in this package: $imageName"
         }
     }
@@ -184,7 +191,9 @@ try {
         finally { $stream.Dispose() }
     }
 
-    $existingCourseFiles = Get-ChildItem -LiteralPath (Join-Path $contentRoot 'Courses') -Filter '*.json' -File -ErrorAction SilentlyContinue
+    $existingDataDir = Join-Path $contentRoot 'Data'
+    if (-not (Test-Path -LiteralPath $existingDataDir -PathType Container)) { $existingDataDir = Join-Path $contentRoot 'Courses' }
+    $existingCourseFiles = Get-ChildItem -LiteralPath $existingDataDir -Filter '*.json' -File -ErrorAction SilentlyContinue
     $otherCourseReferences = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($existingCourseFile in $existingCourseFiles) {
         if ($packageCourseIds.Contains([IO.Path]::GetFileNameWithoutExtension($existingCourseFile.Name))) { continue }
@@ -195,7 +204,7 @@ try {
         }
         foreach ($imageName in @($existingCourse.courseCardImage, $existingCourse.mapPreviewImage) + @($existingCourse.holes | ForEach-Object { if ($_) { $_.cardImage } })) {
             if ($imageName -is [string] -and [IO.Path]::GetFileName($imageName) -ceq $imageName) {
-                [void]$otherCourseReferences.Add('Courses/' + $imageName)
+                [void]$otherCourseReferences.Add('Maps/' + $imageName)
             }
         }
         if ($existingCourse.mapScene) {
@@ -209,11 +218,16 @@ try {
 
     $targets = [System.Collections.Generic.List[object]]::new()
     foreach ($relative in ($manifestFiles.Keys | Sort-Object)) {
-        $target = [IO.Path]::GetFullPath((Join-Path $contentRoot ($relative.Replace('/', [IO.Path]::DirectorySeparatorChar))))
+        $installRelative = if ($relative.StartsWith('Courses/', [StringComparison]::OrdinalIgnoreCase)) {
+            'Data/' + $relative.Substring('Courses/'.Length)
+        } elseif ($relative.StartsWith('Studio/', [StringComparison]::OrdinalIgnoreCase)) {
+            'Maps/' + $relative.Substring('Studio/'.Length)
+        } else { $relative }
+        $target = [IO.Path]::GetFullPath((Join-Path $contentRoot ($installRelative.Replace('/', [IO.Path]::DirectorySeparatorChar))))
         $contentPrefix = $contentRoot + [IO.Path]::DirectorySeparatorChar
         if (-not $target.StartsWith($contentPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "Install path escapes the content folder: $relative" }
         if ((Test-Path -LiteralPath $target) -and -not $Overwrite) { throw "File already exists; nothing was installed: $target (pass -Overwrite to replace package files)." }
-        if ((Test-Path -LiteralPath $target) -and $Overwrite -and $otherCourseReferences.Contains($relative)) {
+        if ((Test-Path -LiteralPath $target) -and $Overwrite -and $otherCourseReferences.Contains($installRelative)) {
             $existingHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
             $packageHash = (Get-FileHash -LiteralPath (Join-Path $stagedPluginRoot ($relative.Replace('/', [IO.Path]::DirectorySeparatorChar))) -Algorithm SHA256).Hash
             if (-not [string]::Equals($existingHash, $packageHash, [StringComparison]::OrdinalIgnoreCase)) {

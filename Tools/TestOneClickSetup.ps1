@@ -38,7 +38,7 @@ try {
     Assert-Test (Test-Path -LiteralPath (Join-Path $game 'BepInEx\core\BepInEx.Unity.IL2CPP.dll')) 'BepInEx IL2CPP was not installed'
     Assert-Test (Test-Path -LiteralPath (Join-Path $plugin 'CustomCourseLoader.dll')) 'map loader was not installed'
     Assert-Test (Test-Path -LiteralPath (Join-Path $plugin 'CourseEditor\runtime\node.exe')) 'portable runtime was not installed'
-    $course = Join-Path $plugin 'Courses\player-course.json'
+    $course = Join-Path $plugin 'Data\player-course.json'
     $map = Join-Path $plugin 'Maps\keep\scene.bundle'
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $map) | Out-Null
     [IO.File]::WriteAllText($course, 'preserve-course')
@@ -53,7 +53,7 @@ try {
     & $setup -GameRoot $game -PackageRoot $package -NoShortcut
     # The update moved the plugin folder's course and map content into the course library; the bytes
     # must survive the move, and the plugin folder must not keep a second copy.
-    $libraryCourse = Join-Path $env:DGM_COURSE_LIBRARY 'Courses\player-course.json'
+    $libraryCourse = Join-Path $env:DGM_COURSE_LIBRARY 'Data\player-course.json'
     $libraryMap = Join-Path $env:DGM_COURSE_LIBRARY 'Maps\keep\scene.bundle'
     Assert-Test ((Get-Content -LiteralPath $libraryCourse -Raw) -eq 'preserve-course') 'player course was changed or lost in the move to the course library'
     Assert-Test ((Get-Content -LiteralPath $libraryMap -Raw) -eq 'preserve-map') 'player map was changed or lost in the move to the course library'
@@ -106,7 +106,7 @@ try {
     # install must move that content into the library instead of leaving it behind the active host.
     $externalLibrary = Join-Path $root 'ExternalLibrary'
     $env:DGM_COURSE_LIBRARY = $externalLibrary
-    $externalCourseDir = Join-Path $externalBep 'plugins\CustomCourseLoader\Courses'
+    $externalCourseDir = Join-Path $externalBep 'plugins\CustomCourseLoader\Data'
     New-Item -ItemType Directory -Force -Path $externalCourseDir | Out-Null
     [IO.File]::WriteAllText((Join-Path $externalCourseDir 'player-course.json'), 'preserve-course')
     & $setup -GameRoot $externalGame -PackageRoot $package -NoShortcut
@@ -115,7 +115,7 @@ try {
     Assert-Test ((Get-Content -LiteralPath (Join-Path $externalGame 'doorstop_config.ini') -Raw) -eq $externalConfig) 'TechDiscMod configuration was changed'
     Assert-Test ((Get-FileHash -LiteralPath $externalTarget).Hash -eq $externalCoreHash) 'external core was changed'
     Assert-Test ((Get-Content -LiteralPath (Join-Path $externalBep 'plugins\OtherMod\OtherMod.dll') -Raw) -eq 'preserve-other-plugin') 'external other plugin was changed'
-    Assert-Test ((Get-Content -LiteralPath (Join-Path $externalLibrary 'Courses\player-course.json') -Raw) -eq 'preserve-course') 'external course was changed or lost in the move to the course library'
+    Assert-Test ((Get-Content -LiteralPath (Join-Path $externalLibrary 'Data\player-course.json') -Raw) -eq 'preserve-course') 'external course was changed or lost in the move to the course library'
     Assert-Test (-not (Test-Path -LiteralPath (Join-Path $externalCourseDir 'player-course.json'))) 'external course was left behind in the plugin folder after the move to the course library'
 
     foreach ($case in @('ForeignTarget', 'Disabled', 'DuplicateTarget', 'ForeignTargetWithCore', 'MissingHook')) {

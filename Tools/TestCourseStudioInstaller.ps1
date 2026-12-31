@@ -50,10 +50,10 @@ function New-FakeGameRoot([string]$Path) {
 try {
     $packagePluginRoot = Join-Path $packageRoot 'BepInEx\plugins\CustomCourseLoader'
     $packageEditorRoot = Join-Path $packagePluginRoot 'CourseEditor'
-    New-Item -ItemType Directory -Force -Path $packageEditorRoot, (Join-Path $packagePluginRoot 'Courses') | Out-Null
+    New-Item -ItemType Directory -Force -Path $packageEditorRoot, (Join-Path $packagePluginRoot 'Data') | Out-Null
     Copy-Item -LiteralPath $installerSource -Destination (Join-Path $packageRoot 'Install-CourseStudio.ps1')
     Copy-Item -LiteralPath $buildDll -Destination (Join-Path $packagePluginRoot 'CustomCourseLoader.dll')
-    Copy-Item -LiteralPath $sampleSource -Destination (Join-Path $packagePluginRoot 'Courses\SampleMeadowNine.json')
+    Copy-Item -LiteralPath $sampleSource -Destination (Join-Path $packagePluginRoot 'Data\SampleMeadowNine.json')
 
     foreach ($file in Get-ChildItem -LiteralPath $editorSource -File -Recurse) {
         $relative = [IO.Path]::GetFullPath($file.FullName).Substring($editorPrefix.Length)
@@ -74,23 +74,24 @@ try {
     $freshPluginRoot = Join-Path $freshGameRoot 'BepInEx\plugins\CustomCourseLoader'
     Assert-True ((Get-Hash (Join-Path $freshPluginRoot 'CustomCourseLoader.dll')) -eq (Get-Hash $buildDll)) 'fresh install did not copy the plugin DLL.'
     Assert-True (Test-Path -LiteralPath (Join-Path $freshPluginRoot 'course-library.txt') -PathType Leaf) 'fresh install did not write the course library pointer.'
-    Assert-True ((Get-Hash (Join-Path $libraryRoot 'Courses\SampleMeadowNine.json')) -eq (Get-Hash $sampleSource)) 'fresh install did not place the sample course in the course library.'
+    Assert-True ((Get-Hash (Join-Path $libraryRoot 'Data\SampleMeadowNine.json')) -eq (Get-Hash $sampleSource)) 'fresh install did not place the sample course in the course library.'
     Assert-True (Test-Path -LiteralPath (Join-Path $freshPluginRoot 'CourseEditor\catalog.js') -PathType Leaf) 'fresh install did not create the generated-catalog placeholder.'
     Assert-True (Test-Path -LiteralPath (Join-Path $freshPluginRoot 'CourseEditor\assets\maps') -PathType Container) 'fresh install did not create the map-preview folder.'
     Assert-True (Test-Path -LiteralPath (Join-Path $freshPluginRoot 'Maps') -PathType Container) 'fresh install did not create the Maps folder.'
 
     New-FakeGameRoot $updateGameRoot
     $updatePluginRoot = Join-Path $updateGameRoot 'BepInEx\plugins\CustomCourseLoader'
-    $updateCoursesRoot = Join-Path $updatePluginRoot 'Courses'
+    $updateDataRoot = Join-Path $updatePluginRoot 'Data'
+    $updateCardRoot = Join-Path $updatePluginRoot 'Maps'
     $updateMapsRoot = Join-Path $updatePluginRoot 'Maps\ExistingMap'
     $updateEditorRoot = Join-Path $updatePluginRoot 'CourseEditor'
     $updateMapPreview = Join-Path $updateEditorRoot 'assets\maps\player-preview.png'
     $personalBestPath = Join-Path $updateGameRoot 'BepInEx\config\CustomCourseLoader.personal-bests.json'
-    New-Item -ItemType Directory -Force -Path $updateCoursesRoot, $updateMapsRoot, (Split-Path -Parent $updateMapPreview), (Split-Path -Parent $personalBestPath) | Out-Null
+    New-Item -ItemType Directory -Force -Path $updateDataRoot, $updateCardRoot, $updateMapsRoot, (Split-Path -Parent $updateMapPreview), (Split-Path -Parent $personalBestPath) | Out-Null
 
-    $existingSample = Join-Path $updateCoursesRoot 'SampleMeadowNine.json'
-    $existingCourse = Join-Path $updateCoursesRoot 'player-course.json'
-    $existingCard = Join-Path $updateCoursesRoot 'player-course-card.png'
+    $existingSample = Join-Path $updateDataRoot 'SampleMeadowNine.json'
+    $existingCourse = Join-Path $updateDataRoot 'player-course.json'
+    $existingCard = Join-Path $updateCardRoot 'player-course-card.png'
     $existingMap = Join-Path $updateMapsRoot 'scene.bundle'
     $existingCatalog = Join-Path $updateEditorRoot 'catalog.js'
     $existingEditorIndex = Join-Path $updateEditorRoot 'index.html'
@@ -117,9 +118,9 @@ try {
     $updateLibrary = Join-Path $tempRoot 'UpdateLibrary'
     $env:DGM_COURSE_LIBRARY = $updateLibrary
     $movedPreserved = @(
-        @{ Source = $existingSample; Target = (Join-Path $updateLibrary 'Courses\SampleMeadowNine.json') },
-        @{ Source = $existingCourse; Target = (Join-Path $updateLibrary 'Courses\player-course.json') },
-        @{ Source = $existingCard; Target = (Join-Path $updateLibrary 'Courses\player-course-card.png') },
+        @{ Source = $existingSample; Target = (Join-Path $updateLibrary 'Data\SampleMeadowNine.json') },
+        @{ Source = $existingCourse; Target = (Join-Path $updateLibrary 'Data\player-course.json') },
+        @{ Source = $existingCard; Target = (Join-Path $updateLibrary 'Maps\player-course-card.png') },
         @{ Source = $existingMap; Target = (Join-Path $updateLibrary 'Maps\ExistingMap\scene.bundle') }
     )
     $movedHashes = @($movedPreserved | ForEach-Object { Get-Hash $_.Source })
@@ -148,9 +149,9 @@ try {
         $archivePluginRoot = Join-Path $archiveGameRoot 'BepInEx\plugins\CustomCourseLoader'
         $archiveEditorRoot = Join-Path $archivePluginRoot 'CourseEditor'
         $archiveData = @(
-            @{ Path = (Join-Path $archivePluginRoot 'Courses\player-course.json'); Content = '{"preserve":"course"}' },
+            @{ Path = (Join-Path $archivePluginRoot 'Data\player-course.json'); Content = '{"preserve":"course"}' },
             @{ Path = (Join-Path $archivePluginRoot 'Maps\existing-map\scene.bundle'); Content = 'map-data' },
-            @{ Path = (Join-Path $archivePluginRoot 'Courses\player-course-card.png'); Content = 'card-data' },
+            @{ Path = (Join-Path $archivePluginRoot 'Maps\player-course-card.png'); Content = 'card-data' },
             @{ Path = (Join-Path $archiveEditorRoot 'catalog.js'); Content = 'window.DGM_BUILTIN_COURSES = { sentinel: "preserve" };' },
             @{ Path = (Join-Path $archiveEditorRoot 'assets\maps\player-preview.png'); Content = 'preview-data' },
             @{ Path = (Join-Path $archiveGameRoot 'BepInEx\config\CustomCourseLoader.personal-bests.json'); Content = '{"preserve":"best"}' }
@@ -169,12 +170,12 @@ try {
         $archiveInstalledDll = Join-Path $archivePluginRoot 'CustomCourseLoader.dll'
         $archivePackagedDll = Join-Path $extractedPackageRoot 'BepInEx\plugins\CustomCourseLoader\CustomCourseLoader.dll'
         Assert-True ((Get-Hash $archiveInstalledDll) -eq (Get-Hash $archivePackagedDll)) 'the archive installer did not copy its packaged plugin DLL.'
-        Assert-True (Test-Path -LiteralPath (Join-Path $archiveLibrary 'Courses\SampleMeadowNine.json') -PathType Leaf) 'the archive installer did not place the bundled sample course in the course library.'
+        Assert-True (Test-Path -LiteralPath (Join-Path $archiveLibrary 'Data\SampleMeadowNine.json') -PathType Leaf) 'the archive installer did not place the bundled sample course in the course library.'
         for ($i = 0; $i -lt $archiveData.Count; $i++) {
             $checkPath = $archiveData[$i].Path
             $archiveRelative = $archiveData[$i].Path.Substring($archivePluginRoot.Length + 1)
             $archiveTop = $archiveRelative.Split([char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar), [StringSplitOptions]::RemoveEmptyEntries)[0]
-            if ($archiveTop -ieq 'Courses' -or $archiveTop -ieq 'Maps') {
+            if ($archiveTop -ieq 'Data' -or $archiveTop -ieq 'Maps') {
                 $checkPath = Join-Path $archiveLibrary $archiveRelative
                 Assert-True (-not (Test-Path -LiteralPath $archiveData[$i].Path)) "the archive installer left migrated player data behind in the plugin folder: $($archiveData[$i].Path)"
             }

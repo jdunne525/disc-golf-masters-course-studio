@@ -5,7 +5,8 @@ $ErrorActionPreference = 'Stop'
 $validator = Join-Path $PSScriptRoot 'ValidateCoursePackage.ps1'
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('dgm-course-validation-' + [Guid]::NewGuid().ToString('N'))
 $pluginRoot = Join-Path $testRoot 'plugin'
-$courseDirectory = Join-Path $pluginRoot 'Courses'
+$courseDirectory = Join-Path $pluginRoot 'Data'
+$cardDirectory = Join-Path $pluginRoot 'Maps'
 $mapDirectory = Join-Path $pluginRoot 'Maps\validation-smoke'
 $coursePath = Join-Path $courseDirectory 'validation-smoke.json'
 $bundlePath = Join-Path $mapDirectory 'scene.bundle'
@@ -75,11 +76,11 @@ function Assert-ValidationPasses([string]$TargetCourse = $coursePath, [string]$T
 }
 
 try {
-    New-Item -ItemType Directory -Force -Path $courseDirectory, (Join-Path $mapDirectory 'dependencies') | Out-Null
+    New-Item -ItemType Directory -Force -Path $courseDirectory, $cardDirectory, (Join-Path $mapDirectory 'dependencies') | Out-Null
     [IO.File]::WriteAllText($bundlePath, 'UnityFS 2021.3.16f1 synthetic test bundle', [Text.Encoding]::ASCII)
     [IO.File]::WriteAllText($dependencyPath, 'UnityFS 2021.3.16f1 synthetic dependency', [Text.Encoding]::ASCII)
-    [IO.File]::WriteAllBytes((Join-Path $courseDirectory 'course-card.png'), [byte[]]@(1, 2, 3))
-    [IO.File]::WriteAllBytes((Join-Path $courseDirectory 'hole-card.png'), [byte[]]@(1, 2, 3))
+    [IO.File]::WriteAllBytes((Join-Path $cardDirectory 'course-card.png'), [byte[]]@(1, 2, 3))
+    [IO.File]::WriteAllBytes((Join-Path $cardDirectory 'hole-card.png'), [byte[]]@(1, 2, 3))
     $valid = Write-ValidFixture
 
     & $validator -CoursePath $coursePath -PluginDirectory $pluginRoot | Out-Null
@@ -156,9 +157,9 @@ try {
     Assert-ValidationFails 'mapScene.dependencyBundlePaths bundle does not have a UnityFS header'
     [IO.File]::WriteAllText($dependencyPath, 'UnityFS 2021.3.16f1 synthetic dependency', [Text.Encoding]::ASCII)
 
-    Remove-Item -LiteralPath (Join-Path $courseDirectory 'hole-card.png')
+    Remove-Item -LiteralPath (Join-Path $cardDirectory 'hole-card.png')
     Assert-ValidationFails 'hole-card.png'
-    [IO.File]::WriteAllBytes((Join-Path $courseDirectory 'hole-card.png'), [byte[]]@(1, 2, 3))
+    [IO.File]::WriteAllBytes((Join-Path $cardDirectory 'hole-card.png'), [byte[]]@(1, 2, 3))
 
     $valid.mapScene.scenePath = '../outside.unity'
     $valid.mapScene.bundlePath = '../outside.bundle'
@@ -177,9 +178,10 @@ try {
     # against the plugin folder reported every imported map in it as a missing bundle. The validator
     # follows the same rule, and -PackageRoot names the root by hand for a package staged elsewhere.
     $libraryRoot = Join-Path $testRoot 'library'
-    $libraryCourses = Join-Path $libraryRoot 'Courses'
+    $libraryCourses = Join-Path $libraryRoot 'Data'
+    $libraryCards = Join-Path $libraryRoot 'Maps'
     $libraryMapDirectory = Join-Path $libraryRoot 'Maps\validation-library'
-    New-Item -ItemType Directory -Force -Path $libraryCourses, (Join-Path $libraryMapDirectory 'dependencies') | Out-Null
+    New-Item -ItemType Directory -Force -Path $libraryCourses, $libraryCards, (Join-Path $libraryMapDirectory 'dependencies') | Out-Null
     $valid = Write-ValidFixture
     # The library's course names a map folder that only exists in the library, so a resolution against the
     # plugin folder cannot pass by coincidence - the plugin folder still holds its own validation-smoke map.
@@ -189,8 +191,8 @@ try {
     [IO.File]::WriteAllText($libraryCoursePath, ($valid | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $libraryMapDirectory 'scene.bundle'), 'UnityFS 2021.3.16f1 synthetic test bundle', [Text.Encoding]::ASCII)
     [IO.File]::WriteAllText((Join-Path $libraryMapDirectory 'dependencies\dependency.bundle'), 'UnityFS 2021.3.16f1 synthetic dependency', [Text.Encoding]::ASCII)
-    [IO.File]::WriteAllBytes((Join-Path $libraryCourses 'course-card.png'), [byte[]]@(1, 2, 3))
-    [IO.File]::WriteAllBytes((Join-Path $libraryCourses 'hole-card.png'), [byte[]]@(1, 2, 3))
+    [IO.File]::WriteAllBytes((Join-Path $libraryCards 'course-card.png'), [byte[]]@(1, 2, 3))
+    [IO.File]::WriteAllBytes((Join-Path $libraryCards 'hole-card.png'), [byte[]]@(1, 2, 3))
 
     $pointerPath = Join-Path $pluginRoot 'course-library.txt'
     [IO.File]::WriteAllText($pointerPath, $libraryRoot)

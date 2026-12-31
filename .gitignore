@@ -7,7 +7,7 @@
 /dist/
 /backups/
 /.vs/
-/Courses/
+/Data/
 /CourseEditor/catalog.js
 /CourseEditor/assets/maps/*
 /deferred-install.log

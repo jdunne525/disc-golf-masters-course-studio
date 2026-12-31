@@ -90,7 +90,7 @@ try {
     }
     $catalogPlaceholder = 'window.DGM_BUILTIN_COURSES = { version: 1, courses: [] };' + [Environment]::NewLine
     [IO.File]::WriteAllText((Join-Path $stagingRoot 'BepInEx\plugins\CustomCourseLoader\CourseEditor\catalog.js'), $catalogPlaceholder, [Text.UTF8Encoding]::new($false))
-    Copy-FileIntoPackage (Join-Path $projectRoot 'Tools\Samples\SampleMeadowNine.json') 'BepInEx\plugins\CustomCourseLoader\Courses\SampleMeadowNine.json'
+    Copy-FileIntoPackage (Join-Path $projectRoot 'Tools\Samples\SampleMeadowNine.json') 'BepInEx\plugins\CustomCourseLoader\Data\SampleMeadowNine.json'
 
     # The manager at the package root, beside Setup-CourseStudio.ps1: the exe, its dll and the two
     # runtime files the exe needs. Only these four, never the build folder around them.

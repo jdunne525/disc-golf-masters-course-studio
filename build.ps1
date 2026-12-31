@@ -48,7 +48,7 @@ if (-not (Test-Path -LiteralPath $interopMarker -PathType Leaf)) {
 }
 $project = Join-Path $PSScriptRoot 'CustomCourseLoader.csproj'
 $pluginDir = Join-Path $GameRoot 'BepInEx\plugins\CustomCourseLoader'
-$coursesDir = Join-Path $pluginDir 'Courses'
+$coursesDir = Join-Path $pluginDir 'Data'
 $editorDir = Join-Path $pluginDir 'CourseEditor'
 $gameRootPath = (Resolve-Path -LiteralPath $GameRoot).Path.TrimEnd('\')
 $localDotnet = Join-Path $PSScriptRoot '.tools\dotnet\dotnet.exe'

@@ -1326,7 +1326,7 @@ public sealed class MainForm : Form
         }
 
         layout.Buttons.Controls.Add(RowButton("Validate", (_, _) => Run("validating", () => { _runner.ValidateCourse(entry); RefreshCourses(); })));
-        layout.Buttons.Controls.Add(RowButton("Open folder", (_, _) => _runner.OpenFolder(string.IsNullOrEmpty(entry.MapFolder) ? _state.CoursesFolder : entry.MapFolder)));
+        layout.Buttons.Controls.Add(RowButton("Open folder", (_, _) => _runner.OpenFolder(string.IsNullOrEmpty(entry.MapFolder) ? _state.DataFolder : entry.MapFolder)));
         // Edit the GlideLine document, then rebuild from the JSON file chosen in the picker:
         // layouts are read back from the installed course, so only the map itself is re-built,
         // not re-entered. A BONELAB scene has no GlideLine document to rebuild from.
@@ -2368,7 +2368,7 @@ public sealed class MainForm : Form
         {
             var conflicts = CourseConflictNames(path!);
             var overwrite = conflicts.Count == 0 || Confirm(
-                $"The library already holds {string.Join(", ", conflicts)}.\nReplace them?\nLibrary: {_state.CoursesFolder}",
+                $"The library already holds {string.Join(", ", conflicts)}.\nReplace them?\nLibrary: {_state.DataFolder}",
                 "Overwrite these courses?");
             if (!overwrite)
             {
@@ -2383,7 +2383,7 @@ public sealed class MainForm : Form
 
     /// <summary>The course ids this zip would write onto files the library already holds, so the
     /// install can ask to replace them instead of failing. Reads the manifest the way the
-    /// installer does: the <c>files</c> list (Courses/&lt;id&gt;.json), the <c>courseIds</c> of a
+    /// installer does: the <c>files</c> list (Data/&lt;id&gt;.json), the <c>courseIds</c> of a
     /// multi-layout map file, and the manifest <c>id</c> - the <c>courses</c> shape some older
     /// drafts used is kept as a fallback.</summary>
     List<string> CourseConflictNames(string zipPath)
@@ -2398,7 +2398,8 @@ public sealed class MainForm : Form
             var ids = new List<string>();
             if (manifest.TryGetProperty("files", out var files) && files.ValueKind == System.Text.Json.JsonValueKind.Array)
                 foreach (var item in files.EnumerateArray())
-                    if (LibraryState.ReadString(item, "path").StartsWith("Courses/", StringComparison.OrdinalIgnoreCase))
+                    if (LibraryState.ReadString(item, "path").StartsWith("Data/", StringComparison.OrdinalIgnoreCase) ||
+                        LibraryState.ReadString(item, "path").StartsWith("Courses/", StringComparison.OrdinalIgnoreCase))
                         ids.Add(Path.GetFileNameWithoutExtension(LibraryState.ReadString(item, "path")));
             if (manifest.TryGetProperty("courseIds", out var idList) && idList.ValueKind == System.Text.Json.JsonValueKind.Array)
                 foreach (var item in idList.EnumerateArray())
@@ -2406,7 +2407,7 @@ public sealed class MainForm : Form
             if (!string.IsNullOrEmpty(LibraryState.ReadString(manifest, "id"))) ids.Add(LibraryState.ReadString(manifest, "id"));
             if (manifest.TryGetProperty("courses", out var courses) && courses.ValueKind == System.Text.Json.JsonValueKind.Array)
                 foreach (var item in courses.EnumerateArray()) ids.Add(Path.GetFileNameWithoutExtension(LibraryState.ReadString(item, "file")));
-            return ids.Where(id => !string.IsNullOrEmpty(id) && File.Exists(Path.Combine(_state.CoursesFolder, id + ".json")))
+            return ids.Where(id => !string.IsNullOrEmpty(id) && File.Exists(Path.Combine(_state.DataFolder, id + ".json")))
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
         catch (Exception error)
@@ -2640,7 +2641,7 @@ public sealed class MainForm : Form
             return;
         }
         var courseId = _draft.DefaultCourseId();
-        var exists = File.Exists(Path.Combine(_state.CoursesFolder, courseId + ".json"));
+        var exists = File.Exists(Path.Combine(_state.DataFolder, courseId + ".json"));
         var keepLayouts = false;
         if (exists)
         {
@@ -2652,7 +2653,7 @@ public sealed class MainForm : Form
             }
             if (choice.NewId.Length > 0)
             {
-                if (File.Exists(Path.Combine(_state.CoursesFolder, choice.NewId + ".json")))
+                if (File.Exists(Path.Combine(_state.DataFolder, choice.NewId + ".json")))
                 {
                     WriteLine($"'{choice.NewId}' is already installed; choose another id or cancel the update.");
                     return;
@@ -2753,7 +2754,7 @@ public sealed class MainForm : Form
         };
         var intro = new Label
         {
-            Text = $"'{courseId}' is already installed in {_state.CoursesFolder}.",
+            Text = $"'{courseId}' is already installed in {_state.DataFolder}.",
             AutoSize = true, Location = new Point(12, 10), MaximumSize = new Size(540, 0),
         };
         form.Controls.Add(intro);
@@ -2798,7 +2799,7 @@ public sealed class MainForm : Form
             return;
         }
         var courseId = _draft.DefaultCourseId();
-        var exists = File.Exists(Path.Combine(_state.CoursesFolder, courseId + ".json"));
+        var exists = File.Exists(Path.Combine(_state.DataFolder, courseId + ".json"));
         if (exists)
         {
             var choice = AskUpdate(courseId);
@@ -2809,7 +2810,7 @@ public sealed class MainForm : Form
             }
             if (choice.NewId.Length > 0)
             {
-                if (File.Exists(Path.Combine(_state.CoursesFolder, choice.NewId + ".json")))
+                if (File.Exists(Path.Combine(_state.DataFolder, choice.NewId + ".json")))
                 {
                     WriteLine($"'{choice.NewId}' is already installed; choose another id or cancel the update.");
                     return;
@@ -2841,7 +2842,7 @@ public sealed class MainForm : Form
     bool _ConfirmLong(StudioDocument document)
     {
         var courseId = _draft.DefaultCourseId();
-        var exists = File.Exists(Path.Combine(_state.CoursesFolder, courseId + ".json"));
+        var exists = File.Exists(Path.Combine(_state.DataFolder, courseId + ".json"));
         var text = $"Build '{courseId}' from '{document.Name}'?\n"
             + $"Studio checkout: {(string.IsNullOrEmpty(_state.StudioRoot) ? "not found - the asset stage needs one" : _state.StudioRoot)}\n"
             + $"Unity editor: {(_state.UnityExe)}\n"
@@ -2899,7 +2900,7 @@ public sealed class MainForm : Form
         _playBuild.Enabled = hasDocument && canBuild;
         _playOnBase.Enabled = hasDocument;
         if (hasDocument && !canBuild && _playBuild.Checked) _playOnBase.Checked = true;
-        _installButton.Text = hasDocument && File.Exists(Path.Combine(_state.CoursesFolder, _draft.DefaultCourseId() + ".json"))
+        _installButton.Text = hasDocument && File.Exists(Path.Combine(_state.DataFolder, _draft.DefaultCourseId() + ".json"))
             ? "Update\u2026" : "Install";
         _installButton.Enabled = hasDocument && hasBase;
         _preview.Enabled = hasDocument;
@@ -3091,7 +3092,7 @@ public sealed class MainForm : Form
         var rows = new (string Label, string Value, string Tip)[]
         {
             ("Course library", _state.Settings.ContentFolder,
-                "Where Courses/ and Maps/ live. Left empty, the plugin's course-library.txt answers, else the plugin folder itself."),
+                "Where Data/ and Maps/ live. Left empty, the plugin's course-library.txt answers, else the plugin folder itself."),
             ("Plugin folder", _state.Settings.PluginFolderOverride,
                 "The CustomCourseLoader folder the game loads. Left empty, loader-root.txt, the loader's doorstop config and the game folder answer."),
             ("Unity project", _state.Settings.UnityProject,
@@ -3224,7 +3225,7 @@ public sealed class MainForm : Form
         }
         var pallet = source.Pallets.FirstOrDefault() ?? throw new InvalidOperationException("No pallet in this archive.");
         var courseId = _palletId.Text.Length > 0 ? _palletId.Text : scene.Slug;
-        if (File.Exists(Path.Combine(_state.CoursesFolder, courseId + ".json")) &&
+        if (File.Exists(Path.Combine(_state.DataFolder, courseId + ".json")) &&
             !Confirm($"'{courseId}' is already installed.\nReplace it with this scene?", "Replace this course?"))
         {
             WriteLine("Nothing was changed.");

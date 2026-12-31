@@ -112,8 +112,8 @@ function isAllowedPayloadPath(value) {
   const segments = value.split("/");
   if (segments.some((part) => !part || part === "." || part === "..")) return false;
   const extension = path.extname(value).toLowerCase();
-  if (segments[0] === "Courses" && segments.length === 2 && (extension === ".json" || extension === ".png")) return true;
-  if (segments[0] === "Maps" && segments.length >= 2 && (extension === ".bundle" || extension === ".unity3d" || extension === ".assetbundle")) return true;
+  if (segments[0] === "Data" && segments.length === 2 && extension === ".json") return true;
+  if (segments[0] === "Maps" && segments.length >= 2 && (extension === ".bundle" || extension === ".unity3d" || extension === ".assetbundle" || extension === ".png" || extension === ".json")) return true;
   return false;
 }
 

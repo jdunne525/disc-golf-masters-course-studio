@@ -20,7 +20,7 @@
 # the person who installs Course Studio gets the window that switches every mod on the loader without
 # ever seeing the loader repo. A payload missing either cannot be compiled.
 #
-# Player content is never staged: Courses\ and Maps\ of a live plugin folder, the generated catalog and
+# Player content is never staged: Data\ and Maps\ of a live plugin folder, the generated catalog and
 # generated map previews, logs and game files stay out - the same selection New-ReleasePackage.ps1 makes.
 
 [CmdletBinding()]
@@ -170,7 +170,7 @@ foreach ($file in @(Get-ChildItem -LiteralPath $editorSource -File -Recurse)) {
 }
 [IO.File]::WriteAllText((DgmPath $PayloadDir ($pluginOut + '\CourseEditor\catalog.js')),
     'window.DGM_BUILTIN_COURSES = { version: 1, courses: [] };', [Text.UTF8Encoding]::new($false))
-Copy-Into (Join-Path $RepoDir 'Tools\Samples\SampleMeadowNine.json') ($pluginOut + '\Courses\SampleMeadowNine.json')
+Copy-Into (Join-Path $RepoDir 'Tools\Samples\SampleMeadowNine.json') ($pluginOut + '\Data\SampleMeadowNine.json')
 
 foreach ($item in @('Setup-CourseStudio.ps1', 'Install-CourseStudio.ps1', 'FileHashShim.ps1',
                     'README.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md')) {

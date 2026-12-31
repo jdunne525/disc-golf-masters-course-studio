@@ -76,9 +76,9 @@ try {
     }
 
     $allowedCourseFiles = @(
-        'BepInEx/plugins/CustomCourseLoader/Courses/SampleMeadowNine.json'
+        'BepInEx/plugins/CustomCourseLoader/Data/SampleMeadowNine.json'
     )
-    foreach ($coursePath in ($paths | Where-Object { $_ -match '(^|/)BepInEx/plugins/CustomCourseLoader/Courses/|^Source/CustomCourseLoader/Courses/' })) {
+    foreach ($coursePath in ($paths | Where-Object { $_ -match '(^|/)BepInEx/plugins/CustomCourseLoader/Data/|^Source/CustomCourseLoader/Data/' })) {
         if ($coursePath -notin $allowedCourseFiles) { throw "Archive contains non-sample player course data: $coursePath" }
     }
 
@@ -95,7 +95,7 @@ try {
         'CourseStudioManager.dll',
         'CourseStudioManager.runtimeconfig.json',
         'CourseStudioManager.deps.json',
-        'BepInEx/plugins/CustomCourseLoader/Courses/SampleMeadowNine.json',
+        'BepInEx/plugins/CustomCourseLoader/Data/SampleMeadowNine.json',
         'Source/CustomCourseLoader/Tools/Samples/SampleMeadowNine.json',
         'BepInEx/plugins/CustomCourseLoader/CourseEditor/index.html',
         'BepInEx/plugins/CustomCourseLoader/CourseEditor/styles.css',
@@ -214,7 +214,7 @@ try {
         '/dist/',
         '/backups/',
         '/Maps/',
-        '/Courses/',
+        '/Data/',
         '/CourseEditor/catalog.js',
         '/CourseEditor/assets/maps/*'
     )

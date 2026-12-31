@@ -160,16 +160,16 @@ function New-DgmCoursePackage {
 
     $pluginRoot = [IO.Path]::GetFullPath($PluginDirectory).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
     $mapsRoot = Join-Path $pluginRoot 'Maps'
-    $coursesRoot = Join-Path $pluginRoot 'Courses'
+    $dataRoot = Join-Path $pluginRoot 'Data'
     $mapOutput = Join-Path $mapsRoot $Id
-    $courseOutput = Join-Path $coursesRoot ($Id + '.json')
+    $courseOutput = Join-Path $dataRoot ($Id + '.json')
     $cardName = $Id + '-card.png'
-    $cardOutput = Join-Path $coursesRoot $cardName
+    $cardOutput = Join-Path $mapsRoot $cardName
     if ((Test-Path -LiteralPath $mapOutput) -or (Test-Path -LiteralPath $courseOutput) -or (Test-Path -LiteralPath $cardOutput)) {
         throw "Package output already exists for '$Id'. Choose a new ID or move the existing package first."
     }
 
-    New-Item -ItemType Directory -Force -Path $mapsRoot, $coursesRoot | Out-Null
+    New-Item -ItemType Directory -Force -Path $mapsRoot, $dataRoot | Out-Null
     $stagingRoot = Join-Path $mapsRoot ('.' + $Id + '.' + [Guid]::NewGuid().ToString('N') + '.tmp')
     $tempSuffix = '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
     $courseJsonTemp = $courseOutput + $tempSuffix

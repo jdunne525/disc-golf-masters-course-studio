@@ -28,7 +28,11 @@ namespace DgmCustomCourses
         /// <summary>True when the content root comes from the pointer file rather than the plugin folder.</summary>
         internal static readonly bool UsesLibraryPointer;
 
-        internal static string CoursesFolder => Path.Combine(LibraryFolder, "Courses");
+        // The generated course JSONs live in Data\; cards, source documents and bundles live in Maps\.
+        // An install that still holds its JSONs in the old Courses\ folder is read from there until
+        // the next install moves them, so nothing breaks on first upgrade.
+        internal static string DataFolder => Directory.Exists(Path.Combine(LibraryFolder, "Data"))
+            ? Path.Combine(LibraryFolder, "Data") : Path.Combine(LibraryFolder, "Courses");
         internal static string MapsFolder => Path.Combine(LibraryFolder, "Maps");
 
         static ContentRoots()

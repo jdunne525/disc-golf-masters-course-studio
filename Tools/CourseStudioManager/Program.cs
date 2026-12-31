@@ -264,7 +264,7 @@ public static class Program
         var entry = state.ListCourses().FirstOrDefault(candidate =>
             string.Equals(candidate.Id, id, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(Path.GetFileNameWithoutExtension(candidate.FilePath), id, StringComparison.OrdinalIgnoreCase));
-        if (entry == null) throw new InvalidOperationException($"No installed course named '{id}' in {state.CoursesFolder}.");
+        if (entry == null) throw new InvalidOperationException($"No installed course named '{id}' in {state.DataFolder}.");
         return entry;
     }
 

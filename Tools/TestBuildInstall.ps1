@@ -58,26 +58,27 @@ try {
     & $buildScript -GameRoot $freshGameRoot -Configuration Release
     $freshPluginRoot = Join-Path $freshGameRoot 'BepInEx\plugins\CustomCourseLoader'
     $freshInstalledPlugin = Join-Path $freshPluginRoot 'CustomCourseLoader.dll'
-    $freshSampleCourse = Join-Path $freshPluginRoot 'Courses\SampleMeadowNine.json'
+    $freshSampleCourse = Join-Path $freshPluginRoot 'Data\SampleMeadowNine.json'
     Assert-True (Test-Path -LiteralPath $freshInstalledPlugin -PathType Leaf) 'the plugin DLL was not installed into the fresh fake game root'
     Assert-True ((Get-Hash $freshInstalledPlugin) -eq (Get-Hash $builtPlugin)) 'the fresh-install plugin DLL does not match the build output'
     Assert-True (Test-Path -LiteralPath $freshSampleCourse -PathType Leaf) 'the bundled sample course was not copied to the fresh game root'
     Assert-True ((Get-Hash $freshSampleCourse) -eq (Get-Hash $sourceSampleCourse)) 'the fresh-install sample course does not match the bundled sample'
-    $freshCourseFiles = @(Get-ChildItem -LiteralPath (Join-Path $freshPluginRoot 'Courses') -File | Select-Object -ExpandProperty Name)
+    $freshCourseFiles = @(Get-ChildItem -LiteralPath (Join-Path $freshPluginRoot 'Data') -File | Select-Object -ExpandProperty Name)
     Assert-True ($freshCourseFiles.Count -eq 1 -and $freshCourseFiles[0] -eq 'SampleMeadowNine.json') 'the fresh install copied files other than the bundled sample course.'
     Assert-True ((Get-Hash (Join-Path $freshPluginRoot 'CourseEditor\index.html')) -eq (Get-Hash $sourceEditorIndex)) 'the Course Editor was not copied to the fresh game root'
 
     Copy-BuildReferences $updateGameRoot
     $updatePluginRoot = Join-Path $updateGameRoot 'BepInEx\plugins\CustomCourseLoader'
-    $updateCoursesDirectory = Join-Path $updatePluginRoot 'Courses'
+    $updateDataDirectory = Join-Path $updatePluginRoot 'Data'
+    $updateMapsDirectory = Join-Path $updatePluginRoot 'Maps'
     $updateMapBundlePath = Join-Path $updatePluginRoot 'Maps\ExistingMap\scene.bundle'
     $updateCatalogPath = Join-Path $updatePluginRoot 'CourseEditor\catalog.js'
     $updatePreviewPath = Join-Path $updatePluginRoot 'CourseEditor\assets\maps\preserved-preview.png'
-    New-Item -ItemType Directory -Force -Path $updateCoursesDirectory, (Split-Path -Parent $updateMapBundlePath), (Split-Path -Parent $updatePreviewPath) | Out-Null
+    New-Item -ItemType Directory -Force -Path $updateDataDirectory, $updateMapsDirectory, (Split-Path -Parent $updateMapBundlePath), (Split-Path -Parent $updatePreviewPath) | Out-Null
 
-    $existingSampleCourse = Join-Path $updateCoursesDirectory 'SampleMeadowNine.json'
-    $existingPlayerCourse = Join-Path $updateCoursesDirectory 'existing-player-course.json'
-    $existingCourseCard = Join-Path $updateCoursesDirectory 'existing-player-course-card.png'
+    $existingSampleCourse = Join-Path $updateDataDirectory 'SampleMeadowNine.json'
+    $existingPlayerCourse = Join-Path $updateDataDirectory 'existing-player-course.json'
+    $existingCourseCard = Join-Path $updateMapsDirectory 'existing-player-course-card.png'
     $updateInstalledPlugin = Join-Path $updatePluginRoot 'CustomCourseLoader.dll'
     $updateEditorIndex = Join-Path $updatePluginRoot 'CourseEditor\index.html'
 

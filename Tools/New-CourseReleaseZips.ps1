@@ -1,8 +1,8 @@
 [CmdletBinding()]
 param(
     # The course library (the folder a course-library.txt beside the plugin dll names): its
-    # Courses/ and Maps/ are the source for every package. A plugin folder with its own
-    # Courses/ and Maps/ works the same way.
+    # Data/ and Maps/ are the source for every package. A plugin folder with its own
+    # Data/ and Maps/ works the same way.
     [Parameter(Mandatory = $true)][string]$PluginDirectory,
     # Where the three zips and their .sha256 sidecars land. dist/ by default (ignored in git).
     [string]$OutputDirectory = '',
@@ -14,8 +14,9 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # The three GlideLine-built courses this release ships, each with the Studio document in the
-# repo's maps/ folder that built it. The document travels in the zip under Studio/ so a
-# course installed from the zip can be edited and rebuilt without the original checkout.
+# repo's maps/ folder that built it. The document travels in the zip under Maps/, beside the
+# card and the bundle, so a course installed from the zip can be edited and rebuilt without
+# the original checkout.
 $releaseCourses = @(
     [ordered]@{ Id = 'knoch-knolls-park-disc-golf-course'; Document = 'knoch-knolls-park-disc-golf-course.dgcourse.json' },
     [ordered]@{ Id = 'the-canyons-at-dellwood'; Document = 'the-canyons-at-dellwood.dgcourse.json' },
@@ -29,7 +30,7 @@ if (-not (Test-Path -LiteralPath $creator -PathType Leaf)) { throw "New-CourseMo
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 
 foreach ($release in $releaseCourses) {
-    $coursePath = Join-Path $PluginDirectory ("Courses\" + $release.Id + '.json')
+    $coursePath = Join-Path $PluginDirectory ("Data\" + $release.Id + '.json')
     if (-not (Test-Path -LiteralPath $coursePath -PathType Leaf)) {
         throw "Release course '$($release.Id)' is not installed at $coursePath."
     }

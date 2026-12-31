@@ -95,7 +95,7 @@ if ($activeGame.Count -gt 0) {
 $sourcePluginRoot = Resolve-ChildPath $packageRoot 'BepInEx\plugins\CustomCourseLoader' 'Package plugin'
 $sourceDll = Resolve-ChildPath $sourcePluginRoot 'CustomCourseLoader.dll' 'Plugin DLL'
 $sourceEditorRoot = Resolve-ChildPath $sourcePluginRoot 'CourseEditor' 'Course Editor'
-$sourceSampleCourse = Resolve-ChildPath $sourcePluginRoot 'Courses\SampleMeadowNine.json' 'Sample course'
+$sourceSampleCourse = Resolve-ChildPath $sourcePluginRoot 'Data\SampleMeadowNine.json' 'Sample course'
 $requiredPackageFiles = @(
     $sourceDll,
     (Resolve-ChildPath $sourceEditorRoot 'index.html' 'Course Editor page'),
@@ -112,7 +112,7 @@ foreach ($path in $requiredPackageFiles) {
 
 $destinationPluginRoot = Resolve-ChildPath $bepInExRootFull 'plugins\CustomCourseLoader' 'Installed plugin'
 $destinationEditorRoot = Resolve-ChildPath $destinationPluginRoot 'CourseEditor' 'Installed editor'
-$destinationCoursesRoot = Resolve-ChildPath $destinationPluginRoot 'Courses' 'Installed courses'
+$destinationDataRoot = Resolve-ChildPath $destinationPluginRoot 'Data' 'Installed course data'
 $destinationMapsRoot = Resolve-ChildPath $destinationPluginRoot 'Maps' 'Installed maps'
 $destinationCatalog = Resolve-ChildPath $destinationEditorRoot 'catalog.js' 'Generated course catalog'
 $destinationMapPreviews = Resolve-ChildPath $destinationEditorRoot 'assets\maps' 'Generated map previews'
@@ -134,7 +134,7 @@ function Assert-NoReparsePoints([string]$Root, [string]$Target) {
     }
 }
 
-foreach ($path in @($destinationPluginRoot, $destinationEditorRoot, $destinationCoursesRoot, $destinationMapsRoot, $destinationCatalog, $destinationMapPreviews)) {
+foreach ($path in @($destinationPluginRoot, $destinationEditorRoot, $destinationDataRoot, $destinationMapsRoot, $destinationCatalog, $destinationMapPreviews)) {
     Assert-NoReparsePoints ([IO.Path]::GetPathRoot($bepInExRootFull)) $path
 }
 
@@ -149,7 +149,7 @@ function Copy-StagedFile([string]$Source, [string]$Destination) {
     return $true
 }
 
-New-Item -ItemType Directory -Force -Path $destinationPluginRoot, $destinationEditorRoot, $destinationCoursesRoot, $destinationMapsRoot, $destinationMapPreviews | Out-Null
+New-Item -ItemType Directory -Force -Path $destinationPluginRoot, $destinationEditorRoot, $destinationDataRoot, $destinationMapsRoot, $destinationMapPreviews | Out-Null
 
 [void](Copy-StagedFile $sourceDll (Resolve-ChildPath $destinationPluginRoot 'CustomCourseLoader.dll' 'Installed plugin DLL'))
 $editorPrefix = [IO.Path]::GetFullPath($sourceEditorRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
@@ -173,7 +173,7 @@ if (-not (Test-Path -LiteralPath $destinationCatalog -PathType Leaf)) {
     Copy-Item -LiteralPath $sourceCatalog -Destination $destinationCatalog
 }
 
-$destinationSampleCourse = Resolve-ChildPath $destinationCoursesRoot 'SampleMeadowNine.json' 'Installed sample course'
+$destinationSampleCourse = Resolve-ChildPath $destinationDataRoot 'SampleMeadowNine.json' 'Installed sample course'
 if (-not (Test-Path -LiteralPath $destinationSampleCourse -PathType Leaf)) {
     Copy-Item -LiteralPath $sourceSampleCourse -Destination $destinationSampleCourse
 }
@@ -209,11 +209,43 @@ if ($libraryRoot) {
     Set-Content -LiteralPath $libraryPointer -Value $libraryRoot -Encoding ASCII
     Write-Host "Course library: $libraryRoot (named by course-library.txt beside the plugin)."
 }
-Assert-NoReparsePoints ([IO.Path]::GetPathRoot($libraryRoot)) (Join-Path $libraryRoot 'Courses')
+Assert-NoReparsePoints ([IO.Path]::GetPathRoot($libraryRoot)) (Join-Path $libraryRoot 'Data')
 Assert-NoReparsePoints ([IO.Path]::GetPathRoot($libraryRoot)) (Join-Path $libraryRoot 'Maps')
-New-Item -ItemType Directory -Force -Path (Join-Path $libraryRoot 'Courses'), (Join-Path $libraryRoot 'Maps') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $libraryRoot 'Data'), (Join-Path $libraryRoot 'Maps') | Out-Null
 
-foreach ($contentFolder in @('Courses', 'Maps')) {
+# Layout migration from the pre-rename folders: a plugin-folder or library Courses\ folder
+# splits into Data\ (generated course JSONs) and Maps\ (cards, source documents, bundles);
+# a library Studio\ folder's .dgcourse.json documents move into Maps\. Files that differ are
+# left in place and reported, exactly like the content move below.
+foreach ($legacyFolder in @((Join-Path $destinationPluginRoot 'Courses'), (Join-Path $libraryRoot 'Courses'))) {
+    if (-not (Test-Path -LiteralPath $legacyFolder -PathType Container)) { continue }
+    foreach ($legacyFile in (Get-ChildItem -LiteralPath $legacyFolder -File -Recurse)) {
+        $legacyRelative = Get-RelativePathUnderRoot $legacyFolder $legacyFile.FullName 'Course content'
+        $destFolder = if ([IO.Path]::GetExtension($legacyFile.Name) -ieq '.json' -and $legacyFile.Name -notlike '*.dgcourse.json') { 'Data' } else { 'Maps' }
+        $legacyTarget = Join-Path $libraryRoot (Join-Path $destFolder $legacyRelative)
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $legacyTarget) | Out-Null
+        if (-not (Test-Path -LiteralPath $legacyTarget)) {
+            Move-Item -LiteralPath $legacyFile.FullName -Destination $legacyTarget
+            Write-Host "  migrated legacy content: $legacyFolder\$legacyRelative -> $destFolder\$legacyRelative"
+        } elseif ((Get-FileHash -LiteralPath $legacyFile.FullName -Algorithm SHA256).Hash -eq
+                  (Get-FileHash -LiteralPath $legacyTarget -Algorithm SHA256).Hash) {
+            Remove-Item -LiteralPath $legacyFile.FullName
+        } else {
+            Write-Warning "Legacy content stayed because the library holds a different '$destFolder\$legacyRelative': $($legacyFile.FullName)"
+        }
+    }
+}
+$legacyStudio = Join-Path $libraryRoot 'Studio'
+if (Test-Path -LiteralPath $legacyStudio -PathType Container) {
+    foreach ($doc in (Get-ChildItem -LiteralPath $legacyStudio -File -Filter '*.dgcourse.json')) {
+        $docTarget = Join-Path $libraryRoot (Join-Path 'Maps' $doc.Name)
+        if (-not (Test-Path -LiteralPath $docTarget)) { Move-Item -LiteralPath $doc.FullName -Destination $docTarget; Write-Host "  migrated source document: Studio\$($doc.Name) -> Maps\$($doc.Name)" }
+        elseif ((Get-FileHash -LiteralPath $doc.FullName -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $docTarget -Algorithm SHA256).Hash) { Remove-Item -LiteralPath $doc.FullName }
+        else { Write-Warning "Source document stayed because the library holds a different 'Maps\$($doc.Name)': $($doc.FullName)" }
+    }
+}
+
+foreach ($contentFolder in @('Data', 'Maps')) {
     $sourceFolder = Join-Path $destinationPluginRoot $contentFolder
     if (-not (Test-Path -LiteralPath $sourceFolder -PathType Container)) { continue }
     foreach ($contentFile in (Get-ChildItem -LiteralPath $sourceFolder -File -Recurse)) {
@@ -235,7 +267,7 @@ foreach ($contentFolder in @('Courses', 'Maps')) {
 
 # The shared mod loader keeps the record of which files belong to which mod. Register with it when
 # this game folder has a loader, so uninstalling Course Studio later removes only these files and
-# leaves the loader, the other mod, and everything under Courses\ and Maps\ alone.
+# leaves the loader, the other mod, and everything under Data\ and Maps\ alone.
 $loaderModule = Join-Path $packageRoot 'vendor\mod-loader\ModLoader.ps1'
 if (Test-Path -LiteralPath $loaderModule -PathType Leaf) {
     . $loaderModule
@@ -250,7 +282,7 @@ if (Test-Path -LiteralPath $loaderModule -PathType Leaf) {
         $installedDll = Resolve-ChildPath $destinationPluginRoot 'CustomCourseLoader.dll' 'Installed plugin DLL'
         Register-DgmMod -GameDir $gameRootFull -LoaderRoot $loaderRoot -ModId 'coursestudio' -Name 'Course Studio' `
             -Version ([string]$manifest.pluginVersion) -PluginPath $installedDll -Files @($installedDll) `
-            -Keep @((Join-Path $libraryRoot 'Courses'), (Join-Path $libraryRoot 'Maps'), $destinationCoursesRoot, $destinationMapsRoot, $destinationEditorRoot) `
+            -Keep @((Join-Path $libraryRoot 'Data'), (Join-Path $libraryRoot 'Maps'), $destinationDataRoot, $destinationMapsRoot, $destinationEditorRoot) `
             -Installer 'Install-CourseStudio.ps1' -RecordFile (Join-Path $packageRoot 'game-root.txt') | ForEach-Object {
                 Write-Host "  registered $($_.Mod['id']) v$($_.Mod['version'])"
                 Write-Host "  $($_.Write['Action']) $($_.Write['Path'])"

@@ -14,7 +14,7 @@ function Run([string]$file,[string]$mode,[bool]$success) {
     if (($code -eq 0) -ne $success) { throw "$mode unexpected ($code): $out" }
 }
 try {
-    New-Item -ItemType Directory -Force -Path $plugin,$other,(Join-Path $game 'BepInEx\core'),(Join-Path $plugin 'Courses'),(Join-Path $plugin 'Maps'),(Join-Path $plugin 'CourseEditor') | Out-Null
+    New-Item -ItemType Directory -Force -Path $plugin,$other,(Join-Path $game 'BepInEx\core'),(Join-Path $plugin 'Data'),(Join-Path $plugin 'Maps'),(Join-Path $plugin 'CourseEditor') | Out-Null
     [IO.File]::WriteAllText((Join-Path $game 'Disc Golf Masters.exe'),'game')
     [IO.File]::WriteAllText((Join-Path $game 'doorstop_config.ini'),"[General]`ntarget_assembly = BepInEx\core\BepInEx.Unity.IL2CPP.dll`n")
     [IO.File]::WriteAllText((Join-Path $game '.doorstop_version'),'4')
@@ -22,7 +22,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $game 'BepInEx\core\BepInEx.Unity.IL2CPP.dll'),'core')
     [IO.File]::WriteAllText((Join-Path $game 'winhttp.dll'),'hook')
     [IO.File]::WriteAllText((Join-Path $plugin 'CustomCourseLoader.dll'),'loader')
-    [IO.File]::WriteAllText((Join-Path $plugin 'Courses\course.json'),'course')
+    [IO.File]::WriteAllText((Join-Path $plugin 'Data\course.json'),'course')
     [IO.File]::WriteAllText((Join-Path $plugin 'Maps\map.bundle'),'map')
     [IO.File]::WriteAllText((Join-Path $other 'AimElevationMod.dll'),'aim')
     $node=(Get-Command node.exe -ErrorAction Stop).Source
@@ -36,7 +36,7 @@ try {
     Assert (-not (Test-Path (Join-Path $game 'winhttp.dll'))) 'Startup hook still in game folder'
     Assert ((Get-Content (Join-Path $game 'changelog.txt') -Raw) -eq 'unrelated game file') 'Unrelated changelog moved'
     Assert ((Get-Content (Join-Path $backup 'BepInEx\plugins\CustomCourseLoader\Maps\map.bundle') -Raw) -eq 'map') 'Map not preserved'
-    Assert ((Get-Content (Join-Path $backup 'BepInEx\plugins\CustomCourseLoader\Courses\course.json') -Raw) -eq 'course') 'Course not preserved'
+    Assert ((Get-Content (Join-Path $backup 'BepInEx\plugins\CustomCourseLoader\Data\course.json') -Raw) -eq 'course') 'Course not preserved'
     Run $script 'Disable' $true
     Run $script 'Enable' $true
     Assert ((Get-Content (Join-Path $game 'winhttp.dll') -Raw) -eq 'hook') 'Hook not restored'

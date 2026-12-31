@@ -234,11 +234,16 @@ if ($null -ne $course.layouts) {
     if ($declaredDefault -gt 1) { Add-Error 'At most one layout may be marked default.' }
 }
 
+# Cards live in Maps\ beside the source document and the bundle, not beside the JSON; an older
+# install may still hold them beside the JSON, so both places are accepted.
+$cardDirectory = Join-Path (Split-Path -Parent $courseDirectory) 'Maps'
+if (-not (Test-Path -LiteralPath $cardDirectory -PathType Container)) { $cardDirectory = $courseDirectory }
 if (-not [string]::IsNullOrWhiteSpace([string]$course.courseCardImage)) {
     if ([IO.Path]::GetFileName([string]$course.courseCardImage) -cne [string]$course.courseCardImage -or $course.courseCardImage -notmatch '\.png$') {
-        Add-Error 'courseCardImage must be a PNG filename beside the course JSON.'
+        Add-Error 'courseCardImage must be a PNG filename in Maps\.'
     }
-    elseif (-not (Test-Path -LiteralPath (Join-Path $courseDirectory $course.courseCardImage) -PathType Leaf)) {
+    elseif (-not (Test-Path -LiteralPath (Join-Path $cardDirectory $course.courseCardImage) -PathType Leaf) -and
+            -not (Test-Path -LiteralPath (Join-Path $courseDirectory $course.courseCardImage) -PathType Leaf)) {
         Add-Error "Course card image is missing: $($course.courseCardImage)"
     }
 }
@@ -276,9 +281,10 @@ foreach ($hole in $holes) {
     }
     if (-not [string]::IsNullOrWhiteSpace([string]$hole.cardImage)) {
         if ([IO.Path]::GetFileName([string]$hole.cardImage) -cne [string]$hole.cardImage -or $hole.cardImage -notmatch '\.png$') {
-            Add-Error "holes[$holeIndex].cardImage must be a PNG filename beside the course JSON."
+            Add-Error "holes[$holeIndex].cardImage must be a PNG filename in Maps\."
         }
-        elseif (-not (Test-Path -LiteralPath (Join-Path $courseDirectory $hole.cardImage) -PathType Leaf)) {
+        elseif (-not (Test-Path -LiteralPath (Join-Path $cardDirectory $hole.cardImage) -PathType Leaf) -and
+                -not (Test-Path -LiteralPath (Join-Path $courseDirectory $hole.cardImage) -PathType Leaf)) {
             Add-Error "holes[$holeIndex].cardImage is missing: $($hole.cardImage)"
         }
     }

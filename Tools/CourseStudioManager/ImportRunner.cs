@@ -471,28 +471,33 @@ public sealed class ImportRunner
         {
             throw new InvalidOperationException($"{Path.GetFileName(zipPath)} carries a manifest this Course Studio does not read: packageType '{LibraryState.ReadString(manifest, "packageType")}', schemaVersion {ReadInt(manifest, "schemaVersion")}. Update Course Studio, or make the file with Tools/New-CourseModPackage.ps1.");
         }
-        // The manifest lists its payload paths from the package root, and courses/<id>.json is the file
-        // the installer puts at <library>/Courses/<id>.json - the same reading the package installer and
-        // the editor's Install page use.
+        // The manifest lists its payload paths from the package root, and data/<id>.json is the file
+        // the installer puts at <library>/Data/<id>.json - the same reading the package installer and
+        // the editor's Install page use. Packages written before the rename list courses/<id>.json;
+        // the installer maps those into Data/ on install.
         var courseNames = manifest.TryGetProperty("files", out var files) && files.ValueKind == JsonValueKind.Array
             ? files.EnumerateArray().Select(item => LibraryState.ReadString(item, "path"))
-                .Where(path => path.StartsWith("courses/", StringComparison.OrdinalIgnoreCase) &&
+                .Where(path => (path.StartsWith("data/", StringComparison.OrdinalIgnoreCase) ||
+                                path.StartsWith("courses/", StringComparison.OrdinalIgnoreCase)) &&
                                path.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
                 .Select(path => Path.GetFileName(path))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList()
             : new List<string>();
-        if (courseNames.Count == 0) throw new InvalidOperationException($"The manifest in {Path.GetFileName(zipPath)} lists no course JSON under courses/, so nothing in it is a course.");
+        if (courseNames.Count == 0) throw new InvalidOperationException($"The manifest in {Path.GetFileName(zipPath)} lists no course JSON under data/, so nothing in it is a course.");
         var mapFileFormat = ReadInt(manifest, "mapFileFormat");
         var studioDocument = LibraryState.ReadString(manifest, "sourceStudioDocument");
-        // A Studio/ file in the package lands in the library's Studio folder; record its path,
-        // not just its name, so the Rebuild button can find it again.
+        // A source document ships under Maps/ beside the card and the bundle, and lands in the
+        // library's Maps folder; record its path, not just its name, so the Rebuild button can find
+        // it again. Older packages carried it under Studio/; the installer maps those into Maps/.
         var studioFile = manifest.TryGetProperty("files", out var studioFiles) && studioFiles.ValueKind == JsonValueKind.Array
             ? studioFiles.EnumerateArray().Select(item => LibraryState.ReadString(item, "path"))
-                .FirstOrDefault(path => path.StartsWith("Studio/", StringComparison.OrdinalIgnoreCase) && path.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                .FirstOrDefault(path => ((path.StartsWith("Maps/", StringComparison.OrdinalIgnoreCase) ||
+                                         path.StartsWith("Studio/", StringComparison.OrdinalIgnoreCase)) &&
+                                         path.EndsWith(".dgcourse.json", StringComparison.OrdinalIgnoreCase)))
             : null;
         if (!string.IsNullOrEmpty(studioFile))
-            studioDocument = Path.Combine(State.ContentRoot, "Studio", Path.GetFileName(studioFile));
+            studioDocument = Path.Combine(State.MapsFolder, Path.GetFileName(studioFile));
         Say($"Map file package: {courseNames.Count} course(s), manifest version {LibraryState.ReadString(manifest, "version")}, mapFileFormat {mapFileFormat}"
             + (string.IsNullOrEmpty(studioDocument) ? "" : $", built from {studioDocument}"));
 
@@ -509,7 +514,7 @@ public sealed class ImportRunner
         }
         foreach (var name in courseNames) packageIds.Add(Path.GetFileNameWithoutExtension(name));
 
-        var sameFile = courseNames.Select(name => Path.Combine(State.CoursesFolder, name))
+        var sameFile = courseNames.Select(name => Path.Combine(State.DataFolder, name))
             .Where(File.Exists)
             .ToList();
         var sameIdElsewhere = State.ListCourses()
@@ -550,7 +555,7 @@ public sealed class ImportRunner
             overwrite ? new[] { "-PluginRoot", State.PluginFolder, "-Overwrite" } : new[] { "-PluginRoot", State.PluginFolder },
             "install");
 
-        var installed = courseNames.Select(name => CourseEntry.Read(Path.Combine(State.CoursesFolder, name))).ToList();
+        var installed = courseNames.Select(name => CourseEntry.Read(Path.Combine(State.DataFolder, name))).ToList();
         foreach (var entry in installed)
         {
             Say($"{entry.Id}: {(ValidateCourse(entry) ? "validates" : entry.Problem)}");
@@ -574,7 +579,7 @@ public sealed class ImportRunner
 
     IEnumerable<string> FilesOf(string courseId)
     {
-        var json = Path.Combine(State.CoursesFolder, courseId + ".json");
+        var json = Path.Combine(State.DataFolder, courseId + ".json");
         if (!File.Exists(json)) return Array.Empty<string>();
         return CourseEntry.Read(json).FilesToRemove;
     }
@@ -755,7 +760,7 @@ public sealed class ImportRunner
         var record = ImportLedger.Find(State, entry.Id);
         if (!string.IsNullOrEmpty(record?.StudioDocument))
         {
-            // The filename is provenance; the full path packs the document itself under Studio/,
+            // The filename is provenance; the full path packs the document itself under Maps/,
             // so a course installed from this zip can be edited and rebuilt from it.
             args.AddRange(new[] { "-SourceStudioDocument", Path.GetFileName(record!.StudioDocument) });
             if (File.Exists(record.StudioDocument)) args.AddRange(new[] { "-StudioDocumentPath", Path.GetFullPath(record.StudioDocument) });
@@ -797,7 +802,7 @@ public sealed class ImportRunner
             "-CourseId", courseId,
             "-CourseName", draft.DefaultCourseName(),
         };
-        if (File.Exists(Path.Combine(State.CoursesFolder, courseId + ".json")))
+        if (File.Exists(Path.Combine(State.DataFolder, courseId + ".json")))
         {
             Backup(FilesOf(courseId), "reimport-" + courseId);
             portArgs.Add("-Overwrite");
@@ -805,10 +810,10 @@ public sealed class ImportRunner
         RunScript("ConvertGlideLineCourse.ps1", portArgs, "port");
 
         var convertArgs = new List<string> { "-LayoutPath", layoutPath, "-PluginDirectory", State.ContentRoot };
-        if (File.Exists(Path.Combine(State.CoursesFolder, courseId + ".json"))) convertArgs.Add("-Overwrite");
+        if (File.Exists(Path.Combine(State.DataFolder, courseId + ".json"))) convertArgs.Add("-Overwrite");
         RunScript("ConvertCourseLayoutJson.ps1", convertArgs, "convert");
 
-        var entry = CourseEntry.Read(Path.Combine(State.CoursesFolder, courseId + ".json"));
+        var entry = CourseEntry.Read(Path.Combine(State.DataFolder, courseId + ".json"));
         WriteCardPreview(draft.DocumentPath, entry);
         ValidateCourse(entry);
         ImportLedger.Record(State, new LedgerEntry
@@ -889,7 +894,7 @@ public sealed class ImportRunner
         if (!File.Exists(bundle)) throw new InvalidOperationException("Unity wrote no scene bundle at " + bundle);
 
         var mapFolder = Path.Combine(State.MapsFolder, courseId + "-map");
-        var targets = jsons.Select(path => Path.Combine(State.CoursesFolder, Path.GetFileName(path))).ToList();
+        var targets = jsons.Select(path => Path.Combine(State.DataFolder, Path.GetFileName(path))).ToList();
         Backup(targets, "rebuild-" + courseId);
 
         // What the copies replace, held in memory as well as in the backup folder, so a course that does
@@ -901,7 +906,7 @@ public sealed class ImportRunner
         if (!string.IsNullOrEmpty(liveCourse))
         {
             var namedCard = CourseEntry.Read(liveCourse!, State.ContentRoot).CourseJson.CourseCardImage;
-            var cardPath = string.IsNullOrEmpty(namedCard) ? "" : Path.Combine(State.CoursesFolder, namedCard);
+            var cardPath = string.IsNullOrEmpty(namedCard) ? "" : Path.Combine(State.MapsFolder, namedCard);
             if (!string.IsNullOrEmpty(cardPath) && File.Exists(cardPath))
                 previous.Add((cardPath, File.ReadAllBytes(cardPath)));
         }
@@ -909,7 +914,7 @@ public sealed class ImportRunner
         Directory.CreateDirectory(mapFolder);
         foreach (var json in jsons)
         {
-            var target = Path.Combine(State.CoursesFolder, Path.GetFileName(json));
+            var target = Path.Combine(State.DataFolder, Path.GetFileName(json));
             File.Copy(json, target, true);
             Say("installed " + Path.GetFileName(json));
         }
@@ -929,7 +934,7 @@ public sealed class ImportRunner
             Say("installed hole-plan.json");
         }
 
-        var entry = CourseEntry.Read(Path.Combine(State.CoursesFolder, courseId + ".json"));
+        var entry = CourseEntry.Read(Path.Combine(State.DataFolder, courseId + ".json"));
         WriteCardPreview(draft.DocumentPath, entry);
         if (!ValidateCourse(entry))
         {
@@ -997,9 +1002,10 @@ public sealed class ImportRunner
             return false;
         }
         var bmp = Path.Combine(StagingRoot, "preview.bmp");
-        var png = Path.Combine(State.CoursesFolder, entry.Id + "-card.png");
+        var png = Path.Combine(State.MapsFolder, entry.Id + "-card.png");
         // The renderer writes its BMP into staging; a preview run on its own has staged nothing yet.
         Directory.CreateDirectory(StagingRoot);
+        Directory.CreateDirectory(State.MapsFolder);
         var result = Scripts.Run(node, new[] { script, documentPath, bmp });
         if (!result.RanClean || !File.Exists(bmp))
         {
@@ -1008,7 +1014,7 @@ public sealed class ImportRunner
             Say(reason.Length > 0 ? $"The preview did not render ({why}): {reason}; the card in the library stays as it was." : $"The preview did not render ({why}); the card in the library stays as it was.");
             return false;
         }
-        var card = Path.Combine(State.CoursesFolder, entry.CourseJson.CourseCardImage);
+        var card = Path.Combine(State.MapsFolder, entry.CourseJson.CourseCardImage);
         if (!string.IsNullOrEmpty(entry.CourseJson.CourseCardImage) && File.Exists(card))
         {
             if (!string.Equals(Path.GetFileName(card), Path.GetFileName(png), StringComparison.OrdinalIgnoreCase))
@@ -1040,9 +1046,10 @@ public sealed class ImportRunner
             Say($"'{Path.GetFileName(sourcePng)}' is not a readable PNG; the course keeps the card it has.");
             return false;
         }
-        var target = Path.Combine(State.CoursesFolder, entry.Id + "-card.png");
+        var target = Path.Combine(State.MapsFolder, entry.Id + "-card.png");
+        Directory.CreateDirectory(State.MapsFolder);
         var namedCard = entry.CourseJson.CourseCardImage;
-        var previous = string.IsNullOrEmpty(namedCard) ? "" : Path.Combine(State.CoursesFolder, namedCard);
+        var previous = string.IsNullOrEmpty(namedCard) ? "" : Path.Combine(State.MapsFolder, namedCard);
         if (!string.IsNullOrEmpty(previous) && File.Exists(previous) && !string.Equals(previous, target, StringComparison.OrdinalIgnoreCase))
             Backup(new[] { previous }, "card-" + entry.Id);
         File.Copy(sourcePng, target, true);
@@ -1085,7 +1092,7 @@ public sealed class ImportRunner
     /// </summary>
     public RecoveredLayout? RecoverInstalledLayout(string courseId, string documentPath)
     {
-        var installed = Path.Combine(State.CoursesFolder, courseId + ".json");
+        var installed = Path.Combine(State.DataFolder, courseId + ".json");
         if (!File.Exists(installed))
         {
             Say($"'{courseId}' is not installed, so there is no layout to read back.");
@@ -1131,7 +1138,7 @@ public sealed class ImportRunner
         }
         if (!string.IsNullOrEmpty(savedPlan))
         {
-            var fullPlan = Path.IsPathRooted(savedPlan) ? savedPlan : Path.Combine(State.CoursesFolder, savedPlan);
+            var fullPlan = Path.IsPathRooted(savedPlan) ? savedPlan : Path.Combine(State.DataFolder, savedPlan);
             if (File.Exists(fullPlan)) args.AddRange(new[] { "--plan", fullPlan });
             else Say($"The map's saved hole plan '{fullPlan}' is missing; ambiguous tee positions will be refused.");
         }
@@ -1189,10 +1196,10 @@ public sealed class ImportRunner
         };
         if (!string.IsNullOrEmpty(scene.Bundle)) args.AddRange(new[] { "-SceneBundlePath", scene.Bundle });
         if (scene.Dependencies.Count > 0) args.AddRange(new[] { "-DependencyBundlePaths", string.Join(",", scene.Dependencies) });
-        if (File.Exists(Path.Combine(State.CoursesFolder, courseId + ".json"))) Backup(FilesOf(courseId), "pallet-" + courseId);
+        if (File.Exists(Path.Combine(State.DataFolder, courseId + ".json"))) Backup(FilesOf(courseId), "pallet-" + courseId);
         RunScript("ConvertBonelabPallet.ps1", args, "pallet import");
 
-        var entry = CourseEntry.Read(Path.Combine(State.CoursesFolder, courseId + ".json"));
+        var entry = CourseEntry.Read(Path.Combine(State.DataFolder, courseId + ".json"));
         ValidateCourse(entry);
         ImportLedger.Record(State, new LedgerEntry
         {
@@ -1222,10 +1229,10 @@ public sealed class ImportRunner
         if (string.IsNullOrEmpty(source) || !File.Exists(source))
             throw new InvalidOperationException(
             "The bundled sample course is not beside this program (Tools/Samples/SampleMeadowNine.json).");
-        var target = Path.Combine(State.CoursesFolder, Path.GetFileName(source));
+        var target = Path.Combine(State.DataFolder, Path.GetFileName(source));
         if (File.Exists(target))
             throw new InvalidOperationException($"'{Path.GetFileName(target)}' is already in the library. Remove it first if you want a fresh copy.");
-        Directory.CreateDirectory(State.CoursesFolder);
+        Directory.CreateDirectory(State.DataFolder);
         File.Copy(source, target);
         var entry = CourseEntry.Read(target, State.ContentRoot);
         ValidateCourse(entry);

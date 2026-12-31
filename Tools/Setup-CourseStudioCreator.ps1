@@ -48,8 +48,8 @@ if (-not $PluginRoot) {
 }
 if (-not $PluginRoot) { throw 'Pass -PluginRoot <installed CustomCourseLoader folder>; no Course Studio install was found to extend.' }
 $PluginRoot = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $PluginRoot).Path)
-if (-not (Test-Path -LiteralPath (Join-Path $PluginRoot 'Courses') -PathType Container)) {
-    throw "$PluginRoot does not look like a CustomCourseLoader install (no Courses folder). Install Course Studio first."
+if (-not (Test-Path -LiteralPath (Join-Path $PluginRoot 'Data') -PathType Container)) {
+    throw "$PluginRoot does not look like a CustomCourseLoader install (no Data folder). Install Course Studio first."
 }
 
 # ---- Checks ----

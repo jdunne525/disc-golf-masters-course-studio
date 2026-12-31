@@ -295,10 +295,11 @@ if ($coordinateSpace -eq 'unityWorld') {
     }
 }
 
-$courseDirectory = Join-Path $pluginRoot 'Courses'
+$courseDirectory = Join-Path $pluginRoot 'Data'
+$cardDirectory = Join-Path $pluginRoot 'Maps'
 $coursePath = Join-Path $courseDirectory ($id + '.json')
 $cardName = $id + '-card.png'
-$cardPath = Join-Path $courseDirectory $cardName
+$cardPath = Join-Path $cardDirectory $cardName
 $coursePathExists = Test-Path -LiteralPath $coursePath
 $cardPathExists = Test-Path -LiteralPath $cardPath
 if (($coursePathExists -and -not (Test-Path -LiteralPath $coursePath -PathType Leaf)) -or
@@ -310,7 +311,7 @@ $cardExists = $cardPathExists
 if (($courseExists -or $cardExists) -and -not $Overwrite) {
     throw "Course output already exists for '$id'. Choose a new ID or move the existing files first."
 }
-New-Item -ItemType Directory -Force -Path $courseDirectory | Out-Null
+New-Item -ItemType Directory -Force -Path $courseDirectory, $cardDirectory | Out-Null
 $suffix = '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
 $courseTemp = $coursePath + $suffix
 $cardTemp = $cardPath + $suffix

@@ -36,7 +36,7 @@ plays depends on the layout the game is on, and that is the Layouts page's table
 ZIP someone built. A BONELAB row has no export button, because its bundle is someone else's packed pallet
 content. A course whose map bundle is missing says which file is missing. **Remove** takes the course fully
 out of the library - its JSON and its own cards, and its map folder when no other course uses it - with a
-backup kept first, and it needs no extra step: the game reads courses from the `Courses` folder, so once
+backup kept first, and it needs no extra step: the game reads courses from the `Data` folder, so once
 the JSON is gone the course is gone. The **Maps** tab has the same **Remove course** on a missing-bundle
 row, and **Remove bundle** on a bundle no course plays.
 
@@ -123,7 +123,7 @@ of failing. The header's **Play via Steam** button launches Disc Golf Masters th
 Windows PowerShell 5.1 has no `Get-FileHash` of its own; a package built before that, which carries none,
 gets the shim placed beside its installer by the manager and says so in its log.
 
-To install files manually, put them in the course library's `Courses` and `Maps` folders (or the plugin folder's, when no library is configured): the course JSON and referenced card/preview images directly in `Courses`, and scene and dependency bundles at the exact relative paths given in the JSON's `mapScene`, normally under `Maps`. Preserve all folder names; merely placing the original source ZIP in `Maps` does not convert it. Restart the game.
+To install files manually, put them in the course library's `Data` and `Maps` folders (or the plugin folder's, when no library is configured): the course JSON in `Data`, and referenced card/preview images, the GlideLine source document, and scene and dependency bundles in `Maps`, at the exact relative paths given in the JSON's `mapScene`, normally under `Maps`. Preserve all folder names; merely placing the original source ZIP in `Maps` does not convert it. Restart the game.
 
 ## 4. Open the editor and make a course
 
@@ -145,7 +145,7 @@ reads and writes your selected local game installation; it does not publish cour
 
 ### If export asks for a folder
 
-The local editor normally installs directly. If it instead opens a folder picker, choose `<game folder>\BepInEx\plugins\CustomCourseLoader`, not the game root. The editor creates `Courses` and needed `Maps` paths beneath it. If it downloads individual files instead, place them as described in section 2. Check for the final success message and restart the game.
+The local editor normally installs directly. If it instead opens a folder picker, choose `<game folder>\BepInEx\plugins\CustomCourseLoader`, not the game root. The editor creates `Data` and needed `Maps` paths beneath it. If it downloads individual files instead, place them as described in section 2. Check for the final success message and restart the game.
 
 ## 5. Convert a map
 
@@ -173,6 +173,6 @@ The tool refuses to overwrite existing files or mix an installed loader with an 
 
 ## Backup and uninstall
 
-Close the game, then back up `<game folder>\BepInEx\plugins\CustomCourseLoader\Courses` and `Maps`. Custom-course personal bests are stored in `BepInEx\config\CustomCourseLoader.personal-bests.json`; back that up too if needed. To uninstall the loader/editor, remove the `BepInEx\plugins\CustomCourseLoader` folder after making backups. Remove BepInEx only if no other mod needs it.
+Close the game, then back up `<game folder>\BepInEx\plugins\CustomCourseLoader\Data` and `Maps`. Custom-course personal bests are stored in `BepInEx\config\CustomCourseLoader.personal-bests.json`; back that up too if needed. To uninstall the loader/editor, remove the `BepInEx\plugins\CustomCourseLoader` folder after making backups. Remove BepInEx only if no other mod needs it.
 
 For common problems, see [troubleshooting](TROUBLESHOOTING.md). When reporting an issue, include the loader version, steps, course/map name and relevant log lines; remove private paths before sharing logs.

@@ -209,7 +209,7 @@ The bundle must have a UnityFS header. The tool leaves its bytes unchanged. Unit
 
 ~~~powershell
 .\Tools\ValidateCoursePackage.ps1 `
-  -CoursePath 'C:\Games\Disc Golf Masters\BepInEx\plugins\CustomCourseLoader\Courses\ported-map.json' `
+  -CoursePath 'C:\Games\Disc Golf Masters\BepInEx\plugins\CustomCourseLoader\Data\ported-map.json' `
   -PluginDirectory 'C:\Games\Disc Golf Masters\BepInEx\plugins\CustomCourseLoader'
 ~~~
 
@@ -223,7 +223,7 @@ Run the isolated validation smoke checks with `.\Tools\TestCoursePackageValidati
 
 ~~~powershell
 .\Tools\New-CourseModPackage.ps1 `
-  -CoursePath 'C:\Games\Disc Golf Masters\BepInEx\plugins\CustomCourseLoader\Courses\my-layout.json' `
+  -CoursePath 'C:\Games\Disc Golf Masters\BepInEx\plugins\CustomCourseLoader\Data\my-layout.json' `
   -PluginDirectory 'C:\Games\Disc Golf Masters\BepInEx\plugins\CustomCourseLoader' `
   -OutputPath 'C:\CoursePackages\my-layout-1.0.0.zip' `
   -PackageVersion '1.0.0' `
@@ -232,7 +232,7 @@ Run the isolated validation smoke checks with `.\Tools\TestCoursePackageValidati
 
 For an imported course, add `-IncludeImportedAssets -AssetPermissionReference '<source URL or written permission record>'` only when redistribution of every included scene and dependency bundle is allowed. The manifest records the author's reference; it does not grant rights or establish that redistribution is permitted. If permission is absent or unclear, distribute the layout separately and point players to the original map source so they obtain compatible assets themselves.
 
-The release set is the executable installer plus the three course zips, and nothing else in `dist/`: `Tools\build-installer.ps1` compiles `installer\course-studio.iss` with Inno Setup 6 into `DiscGolfMasters-CourseStudio-Setup-<version>.exe` (the same Inno Setup install system the Tech Disc mod uses; copy it into `dist/` and write its `.sha256` sidecar), and `Tools\New-CourseReleaseZips.ps1 -PluginDirectory <course library>` writes each course's `<id>.zip` plus its `.sha256` sidecar into `dist/`, carrying the course's Studio document under `Studio/` and recording the author's own source document as the permission reference. A course that holds its card as `<id>-card.png` without naming it in `courseCardImage` still ships that card, because `New-CourseModPackage.ps1` includes the conventional card when no card is named. The `New-ReleasePackage.ps1` DRAFT archives are a separate contributor archive, not the release.
+The release set is the executable installer plus the three course zips, and nothing else in `dist/`: `Tools\build-installer.ps1` compiles `installer\course-studio.iss` with Inno Setup 6 into `DiscGolfMasters-CourseStudio-Setup-<version>.exe` (the same Inno Setup install system the Tech Disc mod uses; copy it into `dist/` and write its `.sha256` sidecar), and `Tools\New-CourseReleaseZips.ps1 -PluginDirectory <course library>` writes each course's `<id>.zip` plus its `.sha256` sidecar into `dist/`, carrying the course's Studio document and card under `Maps/` (the generated course JSON goes under `Data/`) and recording the author's own source document as the permission reference. A course that holds its card as `<id>-card.png` without naming it in `courseCardImage` still ships that card, because `New-CourseModPackage.ps1` includes the conventional card when no card is named. The `New-ReleasePackage.ps1` DRAFT archives are a separate contributor archive, not the release.
 
 Recipients install Course Studio at the minimum version shown in the package README or newer, close DGM, extract the ZIP, and run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-CourseModPackage.ps1 -GameRoot 'C:\Games\Disc Golf Masters'`. The Course Studio Manager's **Install map file…** button does the same through the ZIP's own installer, and its **Play via Steam** button then starts the game through Steam. The installer checks hashes, course IDs, referenced images and bundles, refuses collisions unless `-Overwrite` is specified, and refuses to replace a bundle or image referenced by another course with different bytes. The archive includes only the selected course package and its referenced assets; it does not contain the loader or original DGM files. `Tools/TestCourseModPackage.ps1` runs synthetic ZIP creation, installation, collision, overwrite, shared-asset, hash-tampering, and imported-asset permission-gate checks.
 
@@ -246,7 +246,7 @@ The generic Unity adapter was separately exercised with the authorized Tree Land
 
 The archive-root `Install-CourseStudio.ps1` installs a built package into an existing BepInEx 6 IL2CPP game folder. Run it from the extracted archive with `-GameRoot 'C:\Games\Disc Golf Masters'`. It requires the game to be closed and preserves existing courses, maps, generated catalog data, previews, and personal-best data during updates. Run `.\Tools\TestCourseStudioInstaller.ps1` to check fresh install and update preservation using temporary fixtures. To verify a built archive end to end, pass its path with `-ArchivePath` so the test extracts that archive and installs it into a disposable game folder while checking existing data sentinels.
 
-Run `.\Tools\TestBuildInstall.ps1 -ReferenceGameRoot 'C:\Games\Disc Golf Masters'` to exercise `build.ps1` without installing into the live game folder. The check copies only the project's referenced compiler assemblies into two temporary fake game roots. A fresh install verifies the plugin hash, the synthetic sample from Tools/Samples, and editor files; it also verifies no ignored local course files leak from the source Courses folder. An update case starts with a same-named sample course and existing course/card/map/catalog/preview data, then verifies those user files survive while the DLL and editor update. It removes both temporary roots afterward. This check does not launch DGM or prove startup from a clean BepInEx installation.
+Run `.\Tools\TestBuildInstall.ps1 -ReferenceGameRoot 'C:\Games\Disc Golf Masters'` to exercise `build.ps1` without installing into the live game folder. The check copies only the project's referenced compiler assemblies into two temporary fake game roots. A fresh install verifies the plugin hash, the synthetic sample from Tools/Samples, and editor files; it also verifies no ignored local course files leak from the source Data folder. An update case starts with a same-named sample course and existing course/card/map/catalog/preview data, then verifies those user files survive while the DLL and editor update. It removes both temporary roots afterward. This check does not launch DGM or prove startup from a clean BepInEx installation.
 
 Run `dotnet run --project .\Tools\PersonalBestChecks\PersonalBestChecks.csproj` to check local custom personal-best persistence, reloads, score comparisons, incomplete rounds, and preservation of unreadable data. It does not invoke the game hooks or prove that the selector displays the result.
 

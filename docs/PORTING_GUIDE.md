@@ -6,10 +6,10 @@ Course Studio separates course layout data from imported terrain. A layout conve
 
 | Tool | Input | Output | What it does |
 | --- | --- | --- | --- |
-| `Tools/ConvertBonelabPallet.ps1` | BONELAB **PC** packed pallet folder or ZIP plus a scene name | DGM `Courses/<id>.json`, card image, and `Maps/<id>` bundles | Reads the pallet catalog, selects a scene bundle, extracts common MonoScripts/Unity built-in shader bundles and requested dependencies, then creates a starter DGM course definition. |
+| `Tools/ConvertBonelabPallet.ps1` | BONELAB **PC** packed pallet folder or ZIP plus a scene name | DGM `Data/<id>.json`, card image in `Maps/`, and `Maps/<id>` bundles | Reads the pallet catalog, selects a scene bundle, extracts common MonoScripts/Unity built-in shader bundles and requested dependencies, then creates a starter DGM course definition. |
 | `Tools/ConvertUnitySceneBundle.ps1` | UnityFS scene AssetBundle, its internal `.unity` path, and optional dependency bundles | Same DGM package structure | Packages an already-extracted compatible scene from another Unity game. It leaves bundle data unchanged. |
 | `Tools/ConvertGlideLineCourse.ps1` | GlideLine Studio course document (`.dgcourse.json`) plus the Course Editor catalog or `-BaseLengths` | Interchange layout JSON (`courseOffsets`, or `unityWorld` with `-CoordinateSpace unityWorld`, `-ScenePath`, `-BundlePath`) | Reads the plan in feet, the terrain height grid, tees, baskets, doglegs and out-of-bounds areas and lines; converts to metres in each hole's own frame, or to imported-scene world coordinates when a scene bundle is named. Writes no course JSON, card, or bundles. |
-| `Tools/ConvertCourseLayoutJson.ps1` | Normalized course-layout interchange JSON | DGM `Courses/<id>.json` and generated card | Converts hole settings and either DGM local offsets or imported-scene world coordinates. Can update a starter definition after explicit `-Overwrite`; it does not parse source-game files or copy bundles. |
+| `Tools/ConvertCourseLayoutJson.ps1` | Normalized course-layout interchange JSON | DGM `Data/<id>.json` and generated card in `Maps/` | Converts hole settings and either DGM local offsets or imported-scene world coordinates. Can update a starter definition after explicit `-Overwrite`; it does not parse source-game files or copy bundles. |
 | Course Studio **Open JSON…** | DGM course JSON v1/v2 | Editable draft | Opens an existing DGM course definition. Game-specific adapters can translate a game's exported layout to this format. |
 | Course Studio **Manager window** (`Tools/CourseStudioManager`) | A Course Studio course package ZIP, a GlideLine `.dgcourse.json`, or a BONELAB pallet ZIP or folder | The same outputs, installed into the course library | A front end over the tools above: lists the library, reads the input, offers the scene/layout/hole choices, runs the script and streams its output. It implements no conversion of its own. |
 
@@ -31,7 +31,7 @@ The BONELAB pallet converter packages the scene; it does not extract a BONELAB c
   -PluginDirectory 'C:\Games\Disc Golf Masters\BepInEx\plugins\CustomCourseLoader'
 ~~~
 
-5. Check for the success output. The tool creates `Courses\bonelab-hoodcorner.json`, a starter card, and scene/dependency files under `Maps\bonelab-hoodcorner` in the plugin folder. Existing output is not overwritten; choose a different ID rather than overwriting an existing course.
+5. Check for the success output. The tool creates `Data\bonelab-hoodcorner.json`, a starter card in `Maps\`, and scene/dependency files under `Maps\bonelab-hoodcorner` in the plugin folder. Existing output is not overwritten; choose a different ID rather than overwriting an existing course.
 6. Start the game and open the offline course selector once, then open Course Studio. In **Installed maps**, use **Scan maps** and **Edit course**. Review map bounds, every hole's tee and basket, par, distance and OB; export to game, restart the game, and test the course. A generated selector card is a placeholder; the loader attempts to capture scenic imagery when the course is played.
 
 The input must contain a `catalog_*.json`, a `.pallet.json`, and the bundles referenced by the catalog. See [Marrow SDK's packing guide](https://github.com/StressLevelZero/MarrowSDK/blob/main/Docs/BuildPallet.md) for the source format.

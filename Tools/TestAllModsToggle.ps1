@@ -15,13 +15,13 @@ function Run([string]$script, [string]$mode, [bool]$success) {
     if (($code -eq 0) -ne $success) { throw "$mode failed unexpectedly ($code): $output" }
 }
 try {
-    New-Item -ItemType Directory -Force -Path $plugin,$other,(Join-Path $root 'BepInEx\core'),(Join-Path $plugin 'Courses'),(Join-Path $plugin 'Maps') | Out-Null
+    New-Item -ItemType Directory -Force -Path $plugin,$other,(Join-Path $root 'BepInEx\core'),(Join-Path $plugin 'Data'),(Join-Path $plugin 'Maps') | Out-Null
     [IO.File]::WriteAllText((Join-Path $root 'Disc Golf Masters.exe'), 'fixture')
     [IO.File]::WriteAllText((Join-Path $root 'doorstop_config.ini'), "[General]`ntarget_assembly = BepInEx\core\BepInEx.Unity.IL2CPP.dll`n")
     [IO.File]::WriteAllText((Join-Path $root 'BepInEx\core\BepInEx.Unity.IL2CPP.dll'), 'core')
     [IO.File]::WriteAllText((Join-Path $root 'winhttp.dll'), 'startup hook')
     [IO.File]::WriteAllText((Join-Path $plugin 'CustomCourseLoader.dll'), 'loader')
-    [IO.File]::WriteAllText((Join-Path $plugin 'Courses\course.json'), 'course')
+    [IO.File]::WriteAllText((Join-Path $plugin 'Data\course.json'), 'course')
     [IO.File]::WriteAllText((Join-Path $plugin 'Maps\map.bundle'), 'map')
     [IO.File]::WriteAllText((Join-Path $other 'AimElevationMod.dll'), 'other mod')
     Run $toggle 'Status' $true
@@ -30,7 +30,7 @@ try {
     Assert ((Get-Content (Join-Path $root 'winhttp.dll.course-studio-disabled') -Raw) -eq 'startup hook') 'Startup hook not preserved'
     Assert ((Get-Content (Join-Path $plugin 'CustomCourseLoader.dll') -Raw) -eq 'loader') 'Loader changed'
     Assert ((Get-Content (Join-Path $other 'AimElevationMod.dll') -Raw) -eq 'other mod') 'Other mod changed'
-    Assert ((Get-Content (Join-Path $plugin 'Courses\course.json') -Raw) -eq 'course') 'Course changed'
+    Assert ((Get-Content (Join-Path $plugin 'Data\course.json') -Raw) -eq 'course') 'Course changed'
     Assert ((Get-Content (Join-Path $plugin 'Maps\map.bundle') -Raw) -eq 'map') 'Map changed'
     Run $toggle 'Disable' $true
     Run $toggle 'Enable' $true

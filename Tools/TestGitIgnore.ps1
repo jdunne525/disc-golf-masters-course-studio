@@ -47,7 +47,7 @@ try {
         'dist/review.zip',
         'backups/course.json',
         'Tools/.gitignore-fixtures/run-sample/worktree/map.bundle',
-        'Courses/PlayerCourse.json',
+        'Data/PlayerCourse.json',
         'CourseEditor/catalog.js',
         'CourseEditor/assets/maps/TreeLand/scene.bundle',
         'deferred-install.log',

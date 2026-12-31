@@ -38,9 +38,9 @@ function Write-UnityBundle([string]$Path, [string]$UnityVersion = '2022.3.1f1') 
 }
 
 function Validate-ConvertedCourse([string]$PluginDirectory, [string]$CourseId) {
-    $coursePath = Join-Path $PluginDirectory (Join-Path 'Courses' ($CourseId + '.json'))
+    $coursePath = Join-Path $PluginDirectory (Join-Path 'Data' ($CourseId + '.json'))
     Assert-True (Test-Path -LiteralPath $coursePath -PathType Leaf) "course JSON was not created for '$CourseId'"
-    Assert-True (Test-Path -LiteralPath (Join-Path $PluginDirectory (Join-Path 'Courses' ($CourseId + '-card.png'))) -PathType Leaf) "course card was not created for '$CourseId'"
+    Assert-True (Test-Path -LiteralPath (Join-Path $PluginDirectory (Join-Path 'Maps' ($CourseId + '-card.png'))) -PathType Leaf) "course card was not created for '$CourseId'"
     & $validator -CoursePath $coursePath -PluginDirectory $PluginDirectory
     return (Get-Content -LiteralPath $coursePath -Raw | ConvertFrom-Json)
 }
@@ -196,12 +196,12 @@ try {
     catch { $invalidDependencyFailed = $true }
     Assert-True $invalidDependencyFailed 'generic Unity converter accepted a dependency without a UnityFS header'
     $invalidDependencyMaps = Join-Path $invalidDependencyPlugin 'Maps'
-    $invalidDependencyCourses = Join-Path $invalidDependencyPlugin 'Courses'
+    $invalidDependencyData = Join-Path $invalidDependencyPlugin 'Data'
     $invalidDependencyStages = if (Test-Path -LiteralPath $invalidDependencyMaps) { @(Get-ChildItem -LiteralPath $invalidDependencyMaps -Force | Where-Object { $_.Name -like '.invalid-dependency.*.tmp' }) } else { @() }
     Assert-True ($invalidDependencyStages.Count -eq 0) 'invalid dependency left a partial map staging directory'
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $invalidDependencyMaps 'invalid-dependency'))) 'invalid dependency installed a partial map folder'
-    Assert-True (-not (Test-Path -LiteralPath (Join-Path $invalidDependencyCourses 'invalid-dependency.json'))) 'invalid dependency left a course JSON file'
-    Assert-True (-not (Test-Path -LiteralPath (Join-Path $invalidDependencyCourses 'invalid-dependency-card.png'))) 'invalid dependency left a course card'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $invalidDependencyData 'invalid-dependency.json'))) 'invalid dependency left a course JSON file'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path (Join-Path $invalidDependencyPlugin 'Maps') 'invalid-dependency-card.png'))) 'invalid dependency left a course card'
     $script:passed++
 
     $interruptedPlugin = Join-Path $tempRootFull 'interrupted-copy-plugin'
@@ -220,12 +220,12 @@ try {
     finally { $dependencyLock.Dispose() }
     Assert-True $copyFailed 'locked dependency fixture unexpectedly completed its package copy'
     $interruptedMaps = Join-Path $interruptedPlugin 'Maps'
-    $interruptedCourses = Join-Path $interruptedPlugin 'Courses'
+    $interruptedData = Join-Path $interruptedPlugin 'Data'
     $stageLeftovers = if (Test-Path -LiteralPath $interruptedMaps) { @(Get-ChildItem -LiteralPath $interruptedMaps -Force | Where-Object { $_.Name -like '.interrupted-copy.*.tmp' }) } else { @() }
     Assert-True ($stageLeftovers.Count -eq 0) 'failed scene/dependency copy left a partial map staging directory'
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $interruptedMaps 'interrupted-copy'))) 'failed scene/dependency copy installed a partial map folder'
-    Assert-True (-not (Test-Path -LiteralPath (Join-Path $interruptedCourses 'interrupted-copy.json'))) 'failed scene/dependency copy left a course JSON file'
-    Assert-True (-not (Test-Path -LiteralPath (Join-Path $interruptedCourses 'interrupted-copy-card.png'))) 'failed scene/dependency copy left a course card'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $interruptedData 'interrupted-copy.json'))) 'failed scene/dependency copy left a course JSON file'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path (Join-Path $interruptedPlugin 'Maps') 'interrupted-copy-card.png'))) 'failed scene/dependency copy left a course card'
     $script:passed++
 
     $palletRoot = Join-Path $tempRootFull 'bonelab-pallet'
@@ -406,10 +406,10 @@ try {
     $script:passed++
 
     $rollbackPlugin = Join-Path $tempRootFull 'rollback-plugin'
-    $rollbackCourses = Join-Path $rollbackPlugin 'Courses'
-    New-Item -ItemType Directory -Force -Path $rollbackCourses | Out-Null
-    $rollbackCoursePath = Join-Path $rollbackCourses 'bonelab-hoodcorner.json'
-    $rollbackCardPath = Join-Path $rollbackCourses 'bonelab-hoodcorner-card.png'
+    $rollbackData = Join-Path $rollbackPlugin 'Data'
+    New-Item -ItemType Directory -Force -Path $rollbackData, (Join-Path $rollbackPlugin 'Maps') | Out-Null
+    $rollbackCoursePath = Join-Path $rollbackData 'bonelab-hoodcorner.json'
+    $rollbackCardPath = Join-Path (Join-Path $rollbackPlugin 'Maps') 'bonelab-hoodcorner-card.png'
     $originalCourse = [ordered]@{
         schemaVersion = 2
         id = 'bonelab-hoodcorner'
@@ -436,7 +436,7 @@ try {
     Assert-True $overwriteFailed 'invalid overwrite fixture unexpectedly succeeded'
     Assert-True ((Get-FileHash -LiteralPath $rollbackCoursePath -Algorithm SHA256).Hash -eq $originalCourseHash) 'failed overwrite did not restore the original course JSON'
     Assert-True ((Get-FileHash -LiteralPath $rollbackCardPath -Algorithm SHA256).Hash -eq $originalCardHash) 'failed overwrite did not restore the original card'
-    $leftovers = @(Get-ChildItem -LiteralPath $rollbackCourses -File | Where-Object { $_.Name -match '\.(tmp|backup)$' })
+    $leftovers = @(Get-ChildItem -LiteralPath $rollbackData -File | Where-Object { $_.Name -match '\.(tmp|backup)$' })
     Assert-True ($leftovers.Count -eq 0) 'failed overwrite left temporary or backup files behind'
     $script:passed++
 

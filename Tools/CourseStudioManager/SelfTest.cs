@@ -309,38 +309,38 @@ public static class SelfTest
     static void LibraryList(string root)
     {
         var library = Path.Combine(root, "library");
-        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        Directory.CreateDirectory(Path.Combine(library, "Data"));
         Directory.CreateDirectory(Path.Combine(library, "Maps"));
 
-        var imported = Path.Combine(library, "Courses", "needs-map.json");
+        var imported = Path.Combine(library, "Data", "needs-map.json");
         File.WriteAllText(imported, """
         {"schemaVersion":2,"id":"needs-map","name":"Needs Map","baseCourse":"MinokaSprings",
          "courseCardImage":"needs-map-card.png",
          "mapScene":{"scenePath":"Assets/Scenes/needs-map.unity","bundlePath":"Maps/needs-map-map/scene.bundle","dependencyBundlePaths":[]},
          "holes":[{"par":3,"lengthMeters":100,"teeVariant":"Blue","pinVariant":"Default","mapTeePosition":{"x":0,"y":0,"z":0},"mapBasketPosition":{"x":30,"y":0,"z":0}}]}
         """);
-        File.WriteAllText(Path.Combine(library, "Courses", "needs-map-card.png"), "not a real png, a stand-in");
+        File.WriteAllText(Path.Combine(library, "Maps", "needs-map-card.png"), "not a real png, a stand-in");
         Directory.CreateDirectory(Path.Combine(library, "Maps", "needs-map-map"));
         File.WriteAllText(Path.Combine(library, "Maps", "needs-map-map", "scene.bundle"), "PK\x03\x04 not a real bundle, a stand-in");
-        File.WriteAllText(Path.Combine(library, "Courses", "shares-card.json"), """
+        File.WriteAllText(Path.Combine(library, "Data", "shares-card.json"), """
         {"schemaVersion":2,"id":"shares-card","name":"Shares Card","baseCourse":"CanonPark",
          "courseCardImage":"needs-map-card.png",
          "holes":[{"par":3,"lengthMeters":60,"teeVariant":"Default","pinVariant":"Default"}]}
         """);
-        File.WriteAllText(Path.Combine(library, "Courses", "shares-map.json"), """
+        File.WriteAllText(Path.Combine(library, "Data", "shares-map.json"), """
         {"schemaVersion":2,"id":"shares-map","name":"Shares Map","baseCourse":"CanonPark",
          "mapScene":{"scenePath":"Assets/Scenes/needs-map.unity","bundlePath":"Maps/needs-map-map/scene.bundle","dependencyBundlePaths":[]},
          "holes":[{"par":4,"lengthMeters":120,"teeVariant":"Blue","pinVariant":"Default","mapTeePosition":{"x":0,"y":0,"z":0},"mapBasketPosition":{"x":36,"y":0,"z":0}}]}
         """);
 
-        var playable = Path.Combine(library, "Courses", "original-nine.json");
+        var playable = Path.Combine(library, "Data", "original-nine.json");
         File.WriteAllText(playable, """
         {"schemaVersion":2,"id":"original-nine","name":"Original Nine","baseCourse":"CanonPark","holes":[
           {"par":3,"lengthMeters":60,"teeVariant":"Default","pinVariant":"Default"},
           {"par":5,"lengthMeters":150,"teeVariant":"Blue","pinVariant":"Blue"}]}
         """);
 
-        var broken = Path.Combine(library, "Courses", "broken.json");
+        var broken = Path.Combine(library, "Data", "broken.json");
         File.WriteAllText(broken, "{ this is not json");
 
         var state = LibraryState.Detect(root);
@@ -382,7 +382,7 @@ public static class SelfTest
             Check(Directory.Exists(Path.Combine(library, "backups")), "what a removal took out was backed up first");
             runner.RemoveCourse(needsMap);
             Check(!File.Exists(imported), "removing a course takes its own JSON out");
-            Check(File.Exists(Path.Combine(library, "Courses", "needs-map-card.png")),
+            Check(File.Exists(Path.Combine(library, "Maps", "needs-map-card.png")),
                 "a card another course still names is kept");
             Check(Directory.Exists(Path.Combine(library, "Maps", "needs-map-map")),
                 "the map folder is kept while another course's bundle still lives there");
@@ -405,10 +405,10 @@ public static class SelfTest
         var claimedFolder = Path.Combine(library, "Maps", "claimed-map");
         Directory.CreateDirectory(orphanFolder);
         Directory.CreateDirectory(claimedFolder);
-        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        Directory.CreateDirectory(Path.Combine(library, "Data"));
         File.WriteAllText(Path.Combine(orphanFolder, "scene.bundle"), "orphan stand-in");
         File.WriteAllText(Path.Combine(claimedFolder, "scene.bundle"), "claimed stand-in");
-        File.WriteAllText(Path.Combine(library, "Courses", "claimed.json"), """
+        File.WriteAllText(Path.Combine(library, "Data", "claimed.json"), """
         {"schemaVersion":2,"id":"claimed","name":"Claimed","baseCourse":"CanonPark",
          "mapScene":{"scenePath":"Assets/Scenes/Claimed.unity","bundlePath":"Maps/claimed-map/scene.bundle"},
          "holes":[{"par":3,"lengthMeters":60}]}
@@ -423,7 +423,7 @@ public static class SelfTest
             runner.RemoveMap(orphan);
             Check(!File.Exists(Path.Combine(orphanFolder, "scene.bundle")) && !Directory.Exists(orphanFolder),
                 "removing an orphan bundle takes the bundle and its emptied folder");
-            Check(File.Exists(Path.Combine(claimedFolder, "scene.bundle")) && File.Exists(Path.Combine(library, "Courses", "claimed.json")),
+            Check(File.Exists(Path.Combine(claimedFolder, "scene.bundle")) && File.Exists(Path.Combine(library, "Data", "claimed.json")),
                 "the claimed bundle and its course survive an orphan removal");
             Check(Directory.Exists(Path.Combine(library, "backups")), "what the orphan removal took out was backed up first");
             var refused = false;
@@ -448,8 +448,8 @@ public static class SelfTest
         var app = Path.Combine(root, "pointer-app");
         Directory.CreateDirectory(app);
         var library = Path.Combine(root, "pointer-library");
-        Directory.CreateDirectory(Path.Combine(library, "Courses"));
-        File.WriteAllText(Path.Combine(library, "Courses", "one.json"), """
+        Directory.CreateDirectory(Path.Combine(library, "Data"));
+        File.WriteAllText(Path.Combine(library, "Data", "one.json"), """
         {"schemaVersion":2,"id":"one","name":"One","baseCourse":"CanonPark","holes":[{"par":3,"lengthMeters":60}]}
         """);
 
@@ -459,11 +459,11 @@ public static class SelfTest
         Check(state.LibraryPointerLine == library, "the pointer line beside the dll is read", state.LibraryPointerLine);
         Check(state.ContentRoot == library, "the library the pointer names is the library the window lists");
         Check(state.ContentSource.Contains("course-library.txt"), "the header says the library came from the pointer");
-        Check(state.CoursesFolder == Path.Combine(library, "Courses"), "the courses come from the pointer's library");
+        Check(state.DataFolder == Path.Combine(library, "Data"), "the courses come from the pointer's library");
         Check(state.ListCourses().Count == 1, "the pointer's library is what is counted");
 
         var elsewhere = Path.Combine(root, "pointer-other-library");
-        Directory.CreateDirectory(Path.Combine(elsewhere, "Courses"));
+        Directory.CreateDirectory(Path.Combine(elsewhere, "Data"));
         var settings = new ManagerSettings { ContentFolder = elsewhere };
         settings.Save(app);
         var chosen = LibraryState.Detect(app);
@@ -497,9 +497,9 @@ public static class SelfTest
     static void MapListingRules(string root)
     {
         var library = Path.Combine(root, "map-list");
-        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        Directory.CreateDirectory(Path.Combine(library, "Data"));
         Directory.CreateDirectory(Path.Combine(library, "Maps"));
-        File.WriteAllText(Path.Combine(library, "Courses", "hollow.json"), """
+        File.WriteAllText(Path.Combine(library, "Data", "hollow.json"), """
         {"schemaVersion":2,"id":"hollow","name":"Thunder Hollow","baseCourse":"CanonPark",
          "mapScene":{"scenePath":"Assets/Scenes/ThunderHollow.unity","bundlePath":"Maps/hollow-map/scene.bundle",
                      "dependencyBundlePaths":["Maps/dependencies/trees.bundle"]},
@@ -508,12 +508,12 @@ public static class SelfTest
         """);
         // A course whose map is named but whose holes sit on the layout is the loader's own shape, so its
         // map row says what is missing rather than counting holes that are not placed.
-        File.WriteAllText(Path.Combine(library, "Courses", "half-map.json"), """
+        File.WriteAllText(Path.Combine(library, "Data", "half-map.json"), """
         {"schemaVersion":2,"id":"half-map","name":"Half Map","baseCourse":"CanonPark",
          "mapScene":{"scenePath":"Assets/Scenes/HalfMap.unity","bundlePath":"Maps/hollow-map/scene.bundle","dependencyBundlePaths":[]},
          "holes":[{"par":3,"lengthMeters":90}]}
         """);
-        File.WriteAllText(Path.Combine(library, "Courses", "meadow.json"), """
+        File.WriteAllText(Path.Combine(library, "Data", "meadow.json"), """
         {"schemaVersion":2,"id":"meadow","name":"Meadow","baseCourse":"CanonPark","holes":[{"par":3,"lengthMeters":60}]}
         """);
         Directory.CreateDirectory(Path.Combine(library, "Maps", "hollow-map"));
@@ -588,20 +588,20 @@ public static class SelfTest
          "holes":[{"par":3,"lengthMeters":60,"teeVariant":"Default","pinVariant":"Default"}]}
         """;
         var package = Path.Combine(root, "mapfile-package");
-        Directory.CreateDirectory(Path.Combine(package, "Payload", "Courses"));
-        File.WriteAllText(Path.Combine(package, "Payload", "Courses", "zip-course.json"), courseJson);
+        Directory.CreateDirectory(Path.Combine(package, "Payload", "Data"));
+        File.WriteAllText(Path.Combine(package, "Payload", "Data", "zip-course.json"), courseJson);
         File.WriteAllText(Path.Combine(package, "manifest.json"), """
         {"schemaVersion":1,"packageType":"DiscGolfMastersCourse","id":"zip-course","name":"Zip Course",
          "version":"1.0.0","minimumCourseStudioVersion":"0.5.118","importedMap":false,
          "assetPermissionReference":"","mapFileFormat":1,"courseIds":["zip-course"],
          "sourceStudioDocument":"selftest.dgcourse.json",
-         "files":[{"path":"Courses/zip-course.json","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}]}
+         "files":[{"path":"Data/zip-course.json","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}]}
         """);
         File.WriteAllText(Path.Combine(package, "Install-CourseModPackage.ps1"), """
         param([string]$PluginRoot, [switch]$Overwrite)
-        $courses = Join-Path $PluginRoot 'Courses'
+        $courses = Join-Path $PluginRoot 'Data'
         New-Item -ItemType Directory -Force -Path $courses | Out-Null
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Payload/Courses/zip-course.json') -Destination (Join-Path $courses 'zip-course.json') -Force
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Payload/Data/zip-course.json') -Destination (Join-Path $courses 'zip-course.json') -Force
         Write-Host "Installed 'Zip Course' (zip-course 1.0.0) into $PluginRoot."
         """);
         var zip = Path.Combine(root, "zip-course.zip");
@@ -609,7 +609,7 @@ public static class SelfTest
 
         var log = new List<string>();
         var library = Path.Combine(root, "mapfile-library");
-        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        Directory.CreateDirectory(Path.Combine(library, "Data"));
         var fresh = LibraryState.Detect(root);
         fresh.ContentRoot = library;
         fresh.PluginFolder = library;
@@ -617,7 +617,7 @@ public static class SelfTest
         var runner = new ImportRunner { State = fresh, Log = line => log.Add(line) };
 
         var installed = runner.InstallMapFile(zip, false);
-        Check(installed.Count == 1 && File.Exists(Path.Combine(library, "Courses", "zip-course.json")),
+        Check(installed.Count == 1 && File.Exists(Path.Combine(library, "Data", "zip-course.json")),
             "a map file installs through the installer carried inside the archive");
         Check(log.Any(line => line.Contains("FileHashShim.ps1")),
             "a package that carries no hash shim says this program placed its own copy beside the installer");
@@ -638,8 +638,8 @@ public static class SelfTest
         // A library that answers the package's course id with a differently named file is the installer's
         // collision refusal: writing a second JSON with that id would leave the loader with two courses.
         var held = Path.Combine(root, "mapfile-held");
-        Directory.CreateDirectory(Path.Combine(held, "Courses"));
-        File.WriteAllText(Path.Combine(held, "Courses", "spelled-differently.json"), courseJson);
+        Directory.CreateDirectory(Path.Combine(held, "Data"));
+        File.WriteAllText(Path.Combine(held, "Data", "spelled-differently.json"), courseJson);
         var heldState = LibraryState.Detect(root);
         heldState.ContentRoot = held;
         heldState.PluginFolder = held;
@@ -648,11 +648,11 @@ public static class SelfTest
         var collision = false;
         try { heldRunner.InstallMapFile(zip, false); } catch (Exception error) { collision = error.Message.Contains("spelled-differently.json"); }
         Check(collision, "the course id another file already answers is refused by that file's name");
-        Check(!File.Exists(Path.Combine(held, "Courses", "zip-course.json")), "the collision refusal wrote nothing into the library");
+        Check(!File.Exists(Path.Combine(held, "Data", "zip-course.json")), "the collision refusal wrote nothing into the library");
 
         var foreign = Path.Combine(root, "mapfile-foreign");
-        Directory.CreateDirectory(Path.Combine(foreign, "Payload", "Courses"));
-        File.WriteAllText(Path.Combine(foreign, "Payload", "Courses", "other.json"), courseJson);
+        Directory.CreateDirectory(Path.Combine(foreign, "Payload", "Data"));
+        File.WriteAllText(Path.Combine(foreign, "Payload", "Data", "other.json"), courseJson);
         File.WriteAllText(Path.Combine(foreign, "manifest.json"), """
         {"schemaVersion":2,"packageType":"SomeOtherTool","id":"other","version":"1.0.0","files":[]}
         """);
@@ -664,8 +664,8 @@ public static class SelfTest
         Check(refusedForeign, "a manifest this Course Studio does not read is refused by its own fields");
 
         var bare = Path.Combine(root, "mapfile-bare");
-        Directory.CreateDirectory(Path.Combine(bare, "Payload", "Courses"));
-        File.WriteAllText(Path.Combine(bare, "Payload", "Courses", "bare-course.json"),
+        Directory.CreateDirectory(Path.Combine(bare, "Payload", "Data"));
+        File.WriteAllText(Path.Combine(bare, "Payload", "Data", "bare-course.json"),
             courseJson.Replace("zip-course", "bare-course"));
         File.WriteAllText(Path.Combine(bare, "manifest.json"), """
         {"schemaVersion":1,"packageType":"DiscGolfMastersCourse","id":"bare-course","version":"1.0.0",
@@ -844,8 +844,8 @@ public static class SelfTest
     static void PreviewCardRules(string root, string appDirectory)
     {
         var library = Path.Combine(root, "preview-library");
-        Directory.CreateDirectory(Path.Combine(library, "Courses"));
-        File.WriteAllText(Path.Combine(library, "Courses", "preview-course.json"), """
+        Directory.CreateDirectory(Path.Combine(library, "Data"));
+        File.WriteAllText(Path.Combine(library, "Data", "preview-course.json"), """
         {"schemaVersion":2,"id":"preview-course","name":"Preview Course","baseCourse":"CanonPark",
          "defaultLayout":"layout-a","holes":[{"number":1,"par":3,"teePad":"Default","pin":"White"}]}
         """);
@@ -857,7 +857,7 @@ public static class SelfTest
         // The script folder Detect found, the same one ScriptResolution checks: the repo's Tools, an
         // ancestor of the built program. Pointing at the bin folder would name nothing.
         var runner = new ImportRunner { State = state, Log = line => Console.WriteLine(line) };
-        var entry = CourseEntry.Read(Path.Combine(library, "Courses", "preview-course.json"), library);
+        var entry = CourseEntry.Read(Path.Combine(library, "Data", "preview-course.json"), library);
 
         if (string.IsNullOrEmpty(state.NodeExe))
         {
@@ -866,7 +866,7 @@ public static class SelfTest
         }
 
         var drawn = runner.WriteCardPreview(document.FilePath, entry);
-        var png = Path.Combine(library, "Courses", "preview-course-card.png");
+        var png = Path.Combine(library, "Maps", "preview-course-card.png");
         Check(drawn && File.Exists(png), "the document's preview is drawn and lands beside the course");
         Check(File.Exists(Path.Combine(runner.StagingRoot, "preview.bmp")), "the renderer's BMP sits in this run's staging folder");
         if (File.Exists(png))
@@ -875,7 +875,7 @@ public static class SelfTest
             Check(bytes.Length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50, "the card is a PNG");
             using var decoded = new System.Drawing.Bitmap(png);
             Check(decoded.Width > 0 && decoded.Height > 0, "the card decodes as an image the window can show");
-            var courseJson = File.ReadAllText(Path.Combine(library, "Courses", "preview-course.json"));
+            var courseJson = File.ReadAllText(Path.Combine(library, "Data", "preview-course.json"));
             Check(courseJson.Contains("preview-course-card.png"), "the course JSON names the preview card");
         }
     }
@@ -904,15 +904,16 @@ public static class SelfTest
     static void CardImageInstallRules(string root, string appDirectory)
     {
         var library = Path.Combine(root, "card-install-library");
-        Directory.CreateDirectory(Path.Combine(library, "Courses"));
-        var coursePath = Path.Combine(library, "Courses", "card-course.json");
+        Directory.CreateDirectory(Path.Combine(library, "Data"));
+        Directory.CreateDirectory(Path.Combine(library, "Maps"));
+        var coursePath = Path.Combine(library, "Data", "card-course.json");
         File.WriteAllText(coursePath, """
         {"schemaVersion":2,"id":"card-course","name":"Card Course","baseCourse":"CanonPark",
          "courseCardImage":"authored-card.png",
          "holes":[{"par":3,"lengthMeters":60},{"par":4,"lengthMeters":90}]}
         """);
-        File.WriteAllText(Path.Combine(library, "Courses", "authored-card.png"), "the card the course shipped with");
-        File.WriteAllText(Path.Combine(library, "Courses", "not-a-card.png"), "text wearing a .png name");
+        File.WriteAllText(Path.Combine(library, "Maps", "authored-card.png"), "the card the course shipped with");
+        File.WriteAllText(Path.Combine(library, "Maps", "not-a-card.png"), "text wearing a .png name");
 
         var bmp = Path.Combine(root, "chosen-card.bmp");
         WriteTinyBmp(bmp);
@@ -926,13 +927,13 @@ public static class SelfTest
         var entry = CourseEntry.Read(coursePath, library);
 
         Check(CardImage.ReadPngHeader(png)!.Value.Width == 2, "a chosen PNG's size is read from its header");
-        Check(CardImage.ReadPngHeader(Path.Combine(library, "Courses", "not-a-card.png")) == null, "a file that is not a PNG has no header");
-        Check(runner.InstallCardImage(Path.Combine(library, "Courses", "not-a-card.png"), entry) == false,
+        Check(CardImage.ReadPngHeader(Path.Combine(library, "Maps", "not-a-card.png")) == null, "a file that is not a PNG has no header");
+        Check(runner.InstallCardImage(Path.Combine(library, "Maps", "not-a-card.png"), entry) == false,
             "a file that is not a PNG is not installed as the card");
         Check(File.ReadAllText(coursePath).Contains("authored-card.png"), "the refused card left the course naming its own card");
 
         Check(runner.InstallCardImage(png, entry), "a chosen PNG is installed as the card");
-        var installed = Path.Combine(library, "Courses", "card-course-card.png");
+        var installed = Path.Combine(library, "Maps", "card-course-card.png");
         Check(File.Exists(installed), "the picture lands beside the course under the course's own card name");
         var json = File.ReadAllText(coursePath);
         Check(json.Contains("card-course-card.png"), "the course JSON now names the chosen card", json.Substring(0, Math.Min(140, json.Length)));
@@ -945,8 +946,8 @@ public static class SelfTest
     static void TrimHoleRules(string root, string appDirectory)
     {
         var library = Path.Combine(root, "trim-library");
-        Directory.CreateDirectory(Path.Combine(library, "Courses"));
-        var coursePath = Path.Combine(library, "Courses", "trim-course.json");
+        Directory.CreateDirectory(Path.Combine(library, "Data"));
+        var coursePath = Path.Combine(library, "Data", "trim-course.json");
         File.WriteAllText(coursePath, """
         {"schemaVersion":2,"id":"trim-course","name":"Trim Course","baseCourse":"CanonPark",
          "holes":[{"par":3,"lengthMeters":60},{"par":3,"lengthMeters":70},{"par":4,"lengthMeters":80},
@@ -985,13 +986,13 @@ public static class SelfTest
         var plugin = Path.Combine(app, "Game", "BepInEx", "plugins", "CustomCourseLoader");
         var library = Path.Combine(root, "page-library");
         Directory.CreateDirectory(plugin);
-        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        Directory.CreateDirectory(Path.Combine(library, "Data"));
         Directory.CreateDirectory(Path.Combine(library, "Maps", "page-map-map"));
         File.WriteAllText(Path.Combine(plugin, LibraryState.DefaultPluginDllName), "a stand-in plugin dll");
         File.WriteAllText(Path.Combine(plugin, LibraryState.LibraryPointerFileName), library);
         File.WriteAllText(Path.Combine(app, "settings.json"),
             "{\"pluginFolder\":\"" + plugin.Replace("\\", "\\\\") + "\",\"contentFolder\":\"" + library.Replace("\\", "\\\\") + "\"}");
-        File.WriteAllText(Path.Combine(library, "Courses", "page-course.json"), """
+        File.WriteAllText(Path.Combine(library, "Data", "page-course.json"), """
         {"schemaVersion":2,"id":"page-course","name":"Page Course","baseCourse":"CanonPark",
          "mapScene":{"scenePath":"Assets/Scenes/PageCourse.unity","bundlePath":"Maps/page-map-map/scene.bundle","dependencyBundlePaths":[]},
          "holes":[{"par":3,"lengthMeters":60,"mapTeePosition":{"x":0,"y":0,"z":0},"mapBasketPosition":{"x":40,"y":0,"z":0}},
@@ -1087,7 +1088,7 @@ public static class SelfTest
             var readyProject = Path.Combine(root, "ready-project");
             var readyStudio = Path.Combine(root, "ready-glideline");
             Directory.CreateDirectory(Path.Combine(readyPlugin, "CourseEditor", "runtime"));
-            Directory.CreateDirectory(Path.Combine(readyLibrary, "Courses"));
+            Directory.CreateDirectory(Path.Combine(readyLibrary, "Data"));
             Directory.CreateDirectory(Path.Combine(readyProject, "Assets"));
             Directory.CreateDirectory(Path.Combine(readyProject, "ProjectSettings"));
             File.WriteAllText(Path.Combine(readyProject, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 6000.3.27f1\n");
@@ -1129,12 +1130,12 @@ public static class SelfTest
             var reloadPlugin = Path.Combine(reloadApp, "Game", "BepInEx", "plugins", "CustomCourseLoader");
             var reloadLibrary = Path.Combine(root, "reload-library");
             Directory.CreateDirectory(reloadPlugin);
-            Directory.CreateDirectory(Path.Combine(reloadLibrary, "Courses"));
+            Directory.CreateDirectory(Path.Combine(reloadLibrary, "Data"));
             File.WriteAllText(Path.Combine(reloadPlugin, LibraryState.DefaultPluginDllName), "a stand-in plugin dll");
             File.WriteAllText(Path.Combine(reloadPlugin, LibraryState.LibraryPointerFileName), reloadLibrary);
             File.WriteAllText(Path.Combine(reloadApp, "settings.json"),
                 "{\"pluginFolder\":\"" + reloadPlugin.Replace("\\", "\\\\") + "\",\"contentFolder\":\"" + reloadLibrary.Replace("\\", "\\\\") + "\"}");
-            var reloadCoursePath = Path.Combine(reloadLibrary, "Courses", "reload-course.json");
+            var reloadCoursePath = Path.Combine(reloadLibrary, "Data", "reload-course.json");
             File.WriteAllText(reloadCoursePath, "{\"schemaVersion\":2,\"id\":\"reload-course\",\"name\":\"Reload Course\",\"baseCourse\":\"CanonPark\",\"holes\":[{\"par\":3,\"lengthMeters\":60}]}");
             var reloadForm = new MainForm(reloadApp);
             _ = reloadForm.Handle;
@@ -1144,7 +1145,7 @@ public static class SelfTest
                 File.Delete(reloadCoursePath);
                 reloadForm.ReloadLibrary();
                 Check(!reloadForm.CourseRowText().Any(text => text.Contains("Reload Course")), "removing the course file drops its row without pressing Refresh");
-                File.WriteAllText(Path.Combine(reloadLibrary, "Courses", "added-course.json"), "{\"schemaVersion\":2,\"id\":\"added-course\",\"name\":\"Added Course\",\"baseCourse\":\"CanonPark\",\"holes\":[{\"par\":3,\"lengthMeters\":60}]}");
+                File.WriteAllText(Path.Combine(reloadLibrary, "Data", "added-course.json"), "{\"schemaVersion\":2,\"id\":\"added-course\",\"name\":\"Added Course\",\"baseCourse\":\"CanonPark\",\"holes\":[{\"par\":3,\"lengthMeters\":60}]}");
                 reloadForm.ReloadLibrary();
                 Check(reloadForm.CourseRowText().Any(text => text.Contains("Added Course")), "installing a course file shows its row without pressing Refresh");
             }
@@ -1389,7 +1390,7 @@ public static class SelfTest
         Directory.CreateDirectory(plugin);
         Directory.CreateDirectory(Path.Combine(plugin, "CourseEditor"));
         Directory.CreateDirectory(library);
-        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        Directory.CreateDirectory(Path.Combine(library, "Data"));
         Directory.CreateDirectory(Path.Combine(library, "Maps"));
         File.WriteAllText(Path.Combine(plugin, LibraryState.DefaultPluginDllName), "a stand-in plugin dll");
         File.WriteAllText(Path.Combine(plugin, LibraryState.LibraryPointerFileName), library);
@@ -1399,7 +1400,7 @@ public static class SelfTest
             "{\"pluginFolder\":\"" + plugin.Replace("\\", "\\\\") + "\",\"contentFolder\":\"" + library.Replace("\\", "\\\\") + "\"}");
         for (var i = 1; i <= 12; i++)
         {
-            File.WriteAllText(Path.Combine(library, "Courses", $"ridge-run-{i}.json"),
+            File.WriteAllText(Path.Combine(library, "Data", $"ridge-run-{i}.json"),
             "{\"schemaVersion\":2,\"id\":\"ridge-run-" + i + "\",\"name\":\"Ridge Run " + i + "\",\"baseCourse\":\"CanonPark\"," +
             "\"mapScene\":{\"bundlePath\":\"Maps/ridge-run-" + i + "-map/scene.bundle\",\"scenePath\":\"Assets/Scenes/RidgeRun" + i + ".unity\"}," +
             "\"holes\":[{\"par\":3,\"lengthMeters\":90,\"tee\":{\"x\":0,\"y\":0},\"basket\":{\"x\":0,\"y\":90}}]}");
@@ -1451,26 +1452,26 @@ public static class SelfTest
         var plugin = Path.Combine(app, "Game", "BepInEx", "plugins", "CustomCourseLoader");
         var library = Path.Combine(root, "layout-library");
         Directory.CreateDirectory(plugin);
-        Directory.CreateDirectory(Path.Combine(library, "Courses"));
+        Directory.CreateDirectory(Path.Combine(library, "Data"));
         File.WriteAllText(Path.Combine(plugin, LibraryState.DefaultPluginDllName), "a stand-in plugin dll");
         File.WriteAllText(Path.Combine(plugin, LibraryState.LibraryPointerFileName), library);
         File.WriteAllText(Path.Combine(app, "settings.json"),
             "{\"pluginFolder\":\"" + plugin.Replace("\\", "\\\\") + "\",\"contentFolder\":\"" + library.Replace("\\", "\\\\") + "\"}");
-        File.WriteAllText(Path.Combine(library, "Courses", "ridge.json"), """
+        File.WriteAllText(Path.Combine(library, "Data", "ridge.json"), """
         {"schemaVersion":2,"id":"ridge","name":"Ridge Run","baseCourse":"CanonPark",
          "holes":[{"par":3,"lengthMeters":60},{"par":3,"lengthMeters":70},{"par":4,"lengthMeters":80}],
          "layouts":[
            {"id":"white-a","name":"White A","default":true},
            {"id":"red-b","name":"Red B","holes":[{"hole":2,"par":4,"teeVariant":"Red"}]}]}
         """);
-        File.WriteAllText(Path.Combine(library, "Courses", "z-all-red.json"), """
+        File.WriteAllText(Path.Combine(library, "Data", "z-all-red.json"), """
         {"schemaVersion":2,"id":"z-all-red","name":"All Red","baseCourse":"CanonPark",
          "holes":[{"par":3,"lengthMeters":60},{"par":4,"lengthMeters":70}],
          "layouts":[
            {"id":"white-a","name":"White A","default":true},
            {"id":"red-b","name":"Red B","holes":[{"hole":1,"teeVariant":"Red","pinVariant":"Blue"},{"hole":2,"teeVariant":"Red","pinVariant":"Blue"}]}]}
         """);
-        File.WriteAllText(Path.Combine(library, "Courses", "z-legacy-layouts.json"), """
+        File.WriteAllText(Path.Combine(library, "Data", "z-legacy-layouts.json"), """
         {"schemaVersion":2,"id":"z-legacy-layouts","name":"Legacy Layouts","baseCourse":"CanonPark",
          "holes":[{"par":3,"lengthMeters":60},{"par":4,"lengthMeters":70}],
          "layouts":[
@@ -1478,7 +1479,7 @@ public static class SelfTest
            {"id":"red-a","name":"Red A","holes":[{"hole":1,"par":3,"lengthMeters":50},{"hole":2,"par":4,"lengthMeters":55}]},
            {"id":"red-b","name":"Red B","holes":[{"hole":1,"par":3,"lengthMeters":45},{"hole":2,"par":4,"lengthMeters":48}]}]}
         """);
-        File.WriteAllText(Path.Combine(library, "Courses", "moved-tees.json"), """
+        File.WriteAllText(Path.Combine(library, "Data", "moved-tees.json"), """
         {"schemaVersion":2,"id":"moved-tees","name":"Moved Tees","baseCourse":"CanonPark",
          "mapScene":{"scenePath":"Assets/Scenes/MovedTees.unity","bundlePath":"Maps/moved-tees-map/scene.bundle"},
          "holes":[{"par":3,"lengthMeters":60,"mapTeePosition":{"x":100,"y":8,"z":0},"mapBasketPosition":{"x":200,"y":11,"z":0}},

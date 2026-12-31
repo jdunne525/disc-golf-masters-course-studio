@@ -7,14 +7,14 @@ param(
     [string]$Author = '',
     [switch]$IncludeImportedAssets,
     [string]$AssetPermissionReference,
-    # Extra loader-format course JSONs from the same Courses folder - the additional Studio
+    # Extra loader-format course JSONs from the same Data folder - the additional Studio
     # layouts of one map file. They share the package's map bundles and install together with
     # -CoursePath as a multi-layout map file (manifest mapFileFormat 1).
     [string[]]$AdditionalCoursePaths = @(),
     # Map-file provenance (plans/glideline-any-course-import.md): recorded for attribution and
     # rebuilds, never loaded by the game.
     [string]$SourceStudioDocument = '',
-    # The GlideLine document itself, packed under Studio/ so a course installed from the
+    # The GlideLine document itself, packed under Maps/ beside its card and bundle so a course installed from the
     # zip can be edited and rebuilt without the original checkout. A filename alone is
     # recorded either way; the file travels only when its full path is given and it exists.
     [string]$StudioDocumentPath = '',
@@ -29,14 +29,15 @@ $hashShim = @((Join-Path $PSScriptRoot 'FileHashShim.ps1'), (Join-Path $PSScript
     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 if ($hashShim) { . $hashShim }
 $pluginRoot = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $PluginDirectory).Path).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
-$coursesRoot = [IO.Path]::GetFullPath((Join-Path $pluginRoot 'Courses')).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
-$coursesPrefix = $coursesRoot + [IO.Path]::DirectorySeparatorChar
+$dataRoot = [IO.Path]::GetFullPath((Join-Path $pluginRoot 'Data')).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+$mapsRoot = [IO.Path]::GetFullPath((Join-Path $pluginRoot 'Maps')).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+$dataPrefix = $dataRoot + [IO.Path]::DirectorySeparatorChar
 
 function Resolve-CourseJsonPath([string]$Path) {
     $full = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $Path).Path)
-    if (-not $full.StartsWith($coursesPrefix, [StringComparison]::OrdinalIgnoreCase) -or
+    if (-not $full.StartsWith($dataPrefix, [StringComparison]::OrdinalIgnoreCase) -or
         [IO.Path]::GetExtension($full) -ine '.json') {
-        throw 'Course paths must be JSON files directly inside the selected plugin Courses folder.'
+        throw 'Course paths must be JSON files directly inside the selected plugin Data folder.'
     }
     if ((Get-Item -LiteralPath $full -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
         throw 'Refusing to package a linked course JSON.'
@@ -52,7 +53,7 @@ if ($course.name -isnot [string] -or [string]::IsNullOrWhiteSpace($course.name))
 if ($course.holes -isnot [array] -or $course.holes.Count -lt 1 -or $course.holes.Count -gt 18) { throw 'Course must contain between 1 and 18 holes.' }
 
 # The additional Studio layouts of one map file: same validation, unique IDs, each installed as
-# Courses/<its own id>.json next to the primary course.
+# Data/<its own id>.json next to the primary course.
 $courseEntries = @([pscustomobject]@{ Path = $courseFullPath; Course = $course })
 $seenIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 [void]$seenIds.Add([string]$course.id)
@@ -104,11 +105,11 @@ function Add-PackageFile([string]$RelativePath, [string]$SourcePath) {
     if (-not $files.ContainsKey($normalized)) { $files.Add($normalized, $fullSource) }
 }
 foreach ($entry in $courseEntries) {
-    Add-PackageFile ("Courses/" + [string]$entry.Course.id + '.json') $entry.Path
+    Add-PackageFile ("Data/" + [string]$entry.Course.id + '.json') $entry.Path
 }
 if (-not [string]::IsNullOrWhiteSpace($StudioDocumentPath) -and (Test-Path -LiteralPath $StudioDocumentPath -PathType Leaf)) {
     if ([IO.Path]::GetExtension($StudioDocumentPath).ToLowerInvariant() -ne '.json') { throw 'Studio document must be a .json file.' }
-    Add-PackageFile ("Studio/" + [IO.Path]::GetFileName($StudioDocumentPath)) $StudioDocumentPath
+    Add-PackageFile ("Maps/" + [IO.Path]::GetFileName($StudioDocumentPath)) $StudioDocumentPath
 }
 
 $imageNames = [System.Collections.Generic.List[string]]::new()
@@ -122,7 +123,7 @@ foreach ($entry in $courseEntries) {
     # the library already holds.
     if ($entry.Course.courseCardImage -isnot [string] -or [string]::IsNullOrWhiteSpace([string]$entry.Course.courseCardImage)) {
         $conventional = [string]$entry.Course.id + '-card.png'
-        if (Test-Path -LiteralPath (Join-Path $coursesRoot $conventional) -PathType Leaf) { $imageNames.Add($conventional) }
+        if (Test-Path -LiteralPath (Join-Path $mapsRoot $conventional) -PathType Leaf) { $imageNames.Add($conventional) }
     }
     foreach ($hole in @($entry.Course.holes)) {
         if ($null -ne $hole -and $hole.cardImage -is [string] -and -not [string]::IsNullOrWhiteSpace($hole.cardImage)) { $imageNames.Add($hole.cardImage) }
@@ -132,9 +133,9 @@ foreach ($imageName in ($imageNames | Sort-Object -Unique)) {
     if ([IO.Path]::GetFileName($imageName) -cne $imageName -or [IO.Path]::GetExtension($imageName) -ine '.png') {
         throw "Course image references must be safe PNG file names: $imageName"
     }
-    $imagePath = Join-Path $coursesRoot $imageName
+    $imagePath = Join-Path $mapsRoot $imageName
     if (-not (Test-Path -LiteralPath $imagePath -PathType Leaf)) { throw "Course image is missing: $imagePath" }
-    Add-PackageFile ("Courses/" + $imageName) $imagePath
+    Add-PackageFile ("Maps/" + $imageName) $imagePath
 }
 
 if ($imported) {

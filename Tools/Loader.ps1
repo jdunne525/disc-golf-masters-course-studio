@@ -12,7 +12,7 @@
 # The loader itself is the DiscGolfMasters_ModLoader repo, pinned under vendor\mod-loader. Course
 # Studio's plugin lives in a folder of its own - CustomCourseLoader\ - and the courses and imported
 # maps beside it belong to the person playing, not to this mod: uninstall takes the dll and the
-# editor, and leaves Courses\ and Maps\ where they are.
+# editor, and leaves Data\ and Maps\ where they are.
 #
 # Exit codes are the loader's: 0 done or nothing to do, 1 an action failed, 2 the game is running,
 # 3 no IL2CPP install, 4 refused (foreign ini, a link, protected data), 5 no registry, 6 that mod is
@@ -269,7 +269,7 @@ switch ($Verb.ToLowerInvariant()) {
         $targetDll = DgmPath $pluginDir $pluginDllName
         $tracked = @($targetDll)
         # The pairs that make this mod's offer: each file this install copies onto the loader, and
-        # where it goes under the loader root. A person's Courses and Maps are left out - an install
+        # where it goes under the loader root. A person's Data and Maps are left out - an install
         # must not carry anyone's content into the loader - and the tails are tails rather than full
         # paths, because the loader root of a player's machine is not this folder.
         $offerSrc = @()
@@ -314,7 +314,7 @@ switch ($Verb.ToLowerInvariant()) {
             $offerTail += (DgmPath 'BepInEx\plugins\CustomCourseLoader' $pluginDllName)
         } else {
             foreach ($file in @(Get-ChildItem -LiteralPath $sourcePlugin -File -Recurse -ErrorAction SilentlyContinue)) {
-                if ($file.FullName -match '\\(Courses|Maps)\\') { continue }   # the person's own content
+                if ($file.FullName -match '\\(Data|Courses|Maps)\\') { continue }   # the person's own content
                 $relative = $file.FullName.Substring($sourcePlugin.Length).TrimStart('\', '/')
                 $destination = DgmPath $pluginDir $relative
                 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
@@ -346,7 +346,7 @@ switch ($Verb.ToLowerInvariant()) {
 
         $recordFile = if ($SkipRecord) { '' } else { Join-Path $repoRoot 'game-root.txt' }
         $recordResult = Register-DgmMod -GameDir $game -LoaderRoot $root -ModId $modId -Name $modName -Version $Version `
-            -PluginPath $targetDll -Files $tracked -Keep @((DgmPath $pluginDir 'Courses'), (DgmPath $pluginDir 'Maps'), (DgmPath $pluginDir 'CourseEditor')) `
+            -PluginPath $targetDll -Files $tracked -Keep @((DgmPath $pluginDir 'Data'), (DgmPath $pluginDir 'Courses'), (DgmPath $pluginDir 'Maps'), (DgmPath $pluginDir 'CourseEditor')) `
             -Installer 'Course Studio' -RecordFile $recordFile -ControlPanel $ControlPanel
         Write-Host "  registered $($recordResult.Mod['id']) v$($recordResult.Mod['version'])"
         Write-Host "  $($recordResult.Write['Action']) $($recordResult.Write['Path'])"
@@ -366,7 +366,7 @@ switch ($Verb.ToLowerInvariant()) {
             $offer = Set-DgmModOffer -LoaderRoot $root -ModId $modId -Name $modName -Version $Version `
                 -Payload $offerSrc -PayloadDest $offerTail `
                 -PluginDest (DgmPath 'BepInEx\plugins\CustomCourseLoader' $pluginDllName) `
-                -Keep @((DgmPath $pluginDir 'Courses'), (DgmPath $pluginDir 'Maps'), (DgmPath $pluginDir 'CourseEditor')) `
+                -Keep @((DgmPath $pluginDir 'Data'), (DgmPath $pluginDir 'Courses'), (DgmPath $pluginDir 'Maps'), (DgmPath $pluginDir 'CourseEditor')) `
                 -ControlPanel $ControlPanel -Setup $Setup -RecordFile $recordFile -DryRun:$DryRun
             foreach ($a in @($offer.Actions)) { Write-Host "  $($a.Action) $($a.Path)" }
         }
@@ -529,7 +529,7 @@ switch ($Verb.ToLowerInvariant()) {
         $courseFolder = DgmPath $adoptRoot 'BepInEx\plugins\CustomCourseLoader'
         $result = Initialize-DgmLoaderAdoption -GameDir $game -LoaderRoot $LoaderRoot -BroughtInBy $modName `
             -KnownMods @{ $pluginDllName = @{ id = $modId; name = $modName; version = $Version;
-                                             keep = @((DgmPath $courseFolder 'Courses'), (DgmPath $courseFolder 'Maps')) } } `
+                                             keep = @((DgmPath $courseFolder 'Data'), (DgmPath $courseFolder 'Courses'), (DgmPath $courseFolder 'Maps')) } } `
             -DryRun:$DryRun
         Show-Actions $result
         Show-Status $game (Resolve-DgmLoaderRoot -GameDir $game -Requested $LoaderRoot)

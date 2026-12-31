@@ -16,7 +16,7 @@ $creator = Join-Path $PSScriptRoot 'New-CourseModPackage.ps1'
 $installer = Join-Path $PSScriptRoot 'Install-CourseModPackage.ps1'
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('dgm-course-mod-test-' + [Guid]::NewGuid().ToString('N'))
 $pluginRoot = Join-Path $testRoot 'AuthorGame\BepInEx\plugins\CustomCourseLoader'
-$coursesRoot = Join-Path $pluginRoot 'Courses'
+$coursesRoot = Join-Path $pluginRoot 'Data'
 $mapsRoot = Join-Path $pluginRoot 'Maps'
 $outputRoot = Join-Path $testRoot 'Packages'
 
@@ -58,8 +58,8 @@ try {
         holes = @(@{ par = 3; lengthMeters = 80; cardImage = 'layout-hole.png' })
     }
     Write-CourseJson $layoutPath $layout
-    [IO.File]::WriteAllBytes((Join-Path $coursesRoot 'layout-smoke.png'), [byte[]]@(137, 80, 78, 71, 13, 10, 26, 10))
-    [IO.File]::WriteAllBytes((Join-Path $coursesRoot 'layout-hole.png'), [byte[]]@(137, 80, 78, 71, 13, 10, 26, 10))
+    [IO.File]::WriteAllBytes((Join-Path $mapsRoot 'layout-smoke.png'), [byte[]]@(137, 80, 78, 71, 13, 10, 26, 10))
+    [IO.File]::WriteAllBytes((Join-Path $mapsRoot 'layout-hole.png'), [byte[]]@(137, 80, 78, 71, 13, 10, 26, 10))
 
     $layoutPackage = Join-Path $outputRoot 'layout-smoke.zip'
     & $creator -CoursePath $layoutPath -PluginDirectory $pluginRoot -OutputPath $layoutPackage -PackageVersion '1.2.3' -Author 'Fixture Author'
@@ -81,16 +81,16 @@ try {
     $layoutManifest = Get-Content -LiteralPath (Join-Path $layoutExtract 'manifest.json') -Raw | ConvertFrom-Json
     $packageReadme = Get-Content -LiteralPath (Join-Path $layoutExtract 'README.md') -Raw
     Assert-True ($layoutManifest.id -eq 'layout-smoke' -and $layoutManifest.minimumCourseStudioVersion) 'Layout manifest is missing course metadata or loader requirement.'
-    Assert-True (@($layoutManifest.files | Where-Object { $_.path -eq 'Courses/layout-smoke.json' }).Count -eq 1) 'Course JSON package path was not normalized to the course ID.'
+    Assert-True (@($layoutManifest.files | Where-Object { $_.path -eq 'Data/layout-smoke.json' }).Count -eq 1) 'Course JSON package path was not normalized to the course ID.'
     Assert-True ($packageReadme.Contains('Install-CourseModPackage.ps1') -and $packageReadme.Contains('redistribution permission')) 'Package README is missing install or imported-asset rights instructions.'
-    Assert-True (@($layoutManifest.files | Where-Object { $_.path -like 'Courses/*.png' }).Count -eq 2) 'Layout package did not include both referenced card images.'
+    Assert-True (@($layoutManifest.files | Where-Object { $_.path -like 'Maps/*.png' }).Count -eq 2) 'Layout package did not include both referenced card images.'
 
     $freshGame = Join-Path $testRoot 'FreshGame'
     New-TestGameRoot $freshGame
     & (Join-Path $layoutExtract 'Install-CourseModPackage.ps1') -GameRoot $freshGame
-    $freshCourse = Join-Path $freshGame 'BepInEx\plugins\CustomCourseLoader\Courses\layout-smoke.json'
+    $freshCourse = Join-Path $freshGame 'BepInEx\plugins\CustomCourseLoader\Data\layout-smoke.json'
     Assert-True (Test-Path -LiteralPath $freshCourse -PathType Leaf) 'Fresh install did not add the course JSON.'
-    Assert-True (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $freshCourse) 'layout-hole.png') -PathType Leaf) 'Fresh install did not add the hole card image.'
+    Assert-True (Test-Path -LiteralPath (Join-Path $freshGame 'BepInEx\plugins\CustomCourseLoader\Maps\layout-hole.png') -PathType Leaf) 'Fresh install did not add the hole card image.'
 
     Assert-ExpectedFailure {
         & (Join-Path $layoutExtract 'Install-CourseModPackage.ps1') -GameRoot $freshGame
@@ -98,17 +98,17 @@ try {
 
     [IO.File]::WriteAllText($freshCourse, 'sentinel: prior layout')
     & (Join-Path $layoutExtract 'Install-CourseModPackage.ps1') -GameRoot $freshGame -Overwrite
-    Assert-True ((Get-FileHash -LiteralPath $freshCourse -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath (Join-Path $layoutExtract 'Payload\Courses\layout-smoke.json') -Algorithm SHA256).Hash) 'Overwrite did not restore the packaged course JSON.'
+    Assert-True ((Get-FileHash -LiteralPath $freshCourse -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath (Join-Path $layoutExtract 'Payload\Data\layout-smoke.json') -Algorithm SHA256).Hash) 'Overwrite did not restore the packaged course JSON.'
 
     $tamperedExtract = Join-Path $testRoot 'TamperedLayout'
     Expand-Archive -LiteralPath $layoutPackage -DestinationPath $tamperedExtract
-    [IO.File]::WriteAllText((Join-Path $tamperedExtract 'Payload\Courses\layout-smoke.json'), 'changed after packaging')
+    [IO.File]::WriteAllText((Join-Path $tamperedExtract 'Payload\Data\layout-smoke.json'), 'changed after packaging')
     $tamperGame = Join-Path $testRoot 'TamperGame'
     New-TestGameRoot $tamperGame
     Assert-ExpectedFailure {
         & (Join-Path $tamperedExtract 'Install-CourseModPackage.ps1') -GameRoot $tamperGame
     } 'SHA-256 mismatch'
-    Assert-True (-not (Test-Path -LiteralPath (Join-Path $tamperGame 'BepInEx\plugins\CustomCourseLoader\Courses\layout-smoke.json'))) 'Tampered package wrote files before hash validation completed.'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $tamperGame 'BepInEx\plugins\CustomCourseLoader\Data\layout-smoke.json'))) 'Tampered package wrote files before hash validation completed.'
 
     $importedPath = Join-Path $coursesRoot 'imported-smoke.json'
     $sceneBundle = Join-Path $mapsRoot 'imported-smoke\scene.bundle'
@@ -148,7 +148,7 @@ try {
     $sharedGame = Join-Path $testRoot 'SharedBundleGame'
     New-TestGameRoot $sharedGame
     $sharedPlugin = Join-Path $sharedGame 'BepInEx\plugins\CustomCourseLoader'
-    $sharedCourses = Join-Path $sharedPlugin 'Courses'
+    $sharedCourses = Join-Path $sharedPlugin 'Data'
     $sharedScene = Join-Path $sharedPlugin 'Maps\imported-smoke\scene.bundle'
     New-Item -ItemType Directory -Force -Path $sharedCourses, (Split-Path -Parent $sharedScene) | Out-Null
     [IO.File]::WriteAllBytes($sharedScene, [Text.Encoding]::ASCII.GetBytes('UnityFS bundle used by another course'))
@@ -192,12 +192,12 @@ try {
     $multiManifest = Get-Content -LiteralPath (Join-Path $multiExtract 'manifest.json') -Raw | ConvertFrom-Json
     Assert-True ([int]$multiManifest.mapFileFormat -eq 1) 'Multi-course package did not record mapFileFormat 1.'
     Assert-True (@($multiManifest.courseIds).Count -eq 2 -and $multiManifest.sourceStudioDocument -eq 'Synthetic Hollow (Studio 1)' -and $multiManifest.assetStoreVersion -eq 'studio-test-1') 'Multi-course manifest lost its course IDs or provenance.'
-    Assert-True (@($multiManifest.files | Where-Object { $_.path -like 'Courses/*.json' }).Count -eq 2) 'Multi-course package did not include both course JSONs.'
+    Assert-True (@($multiManifest.files | Where-Object { $_.path -like 'Data/*.json' }).Count -eq 2) 'Multi-course package did not include both course JSONs.'
 
     $multiGame = Join-Path $testRoot 'MultiGame'
     New-TestGameRoot $multiGame
     & (Join-Path $multiExtract 'Install-CourseModPackage.ps1') -GameRoot $multiGame
-    $multiCourses = Join-Path $multiGame 'BepInEx\plugins\CustomCourseLoader\Courses'
+    $multiCourses = Join-Path $multiGame 'BepInEx\plugins\CustomCourseLoader\Data'
     Assert-True (Test-Path -LiteralPath (Join-Path $multiCourses 'layout-smoke.json') -PathType Leaf) 'Multi-layout install did not add the primary course.'
     Assert-True (Test-Path -LiteralPath (Join-Path $multiCourses 'layout-smoke-blue.json') -PathType Leaf) 'Multi-layout install did not add the second layout course.'
 
@@ -205,7 +205,7 @@ try {
     # different-content is an error, not a merge - the plan's collision rule).
     $conflictGame = Join-Path $testRoot 'ConflictGame'
     New-TestGameRoot $conflictGame
-    $conflictCourses = Join-Path $conflictGame 'BepInEx\plugins\CustomCourseLoader\Courses'
+    $conflictCourses = Join-Path $conflictGame 'BepInEx\plugins\CustomCourseLoader\Data'
     New-Item -ItemType Directory -Force -Path $conflictCourses | Out-Null
     # Double quotes: PowerShell reads the curly apostrophe as a string delimiter.
     $conflictCourse = [ordered]@{ schemaVersion = 2; id = 'layout-smoke'; name = "Someone Else’s Layout"; baseCourse = 'CanonPark'; holes = @(@{ par = 3; lengthMeters = 70 }) }

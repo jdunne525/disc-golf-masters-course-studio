@@ -335,7 +335,7 @@ try {
         $pluginFolder = Split-Path -Parent $pluginDll
         Register-DgmMod -GameDir $GameRoot -LoaderRoot $activeLoaderRoot -ModId 'coursestudio' -Name 'Course Studio' `
             -Version $studioVersion -PluginPath $pluginDll -Files @($pluginDll) `
-            -Keep @((Join-Path $pluginFolder 'Courses'), (Join-Path $pluginFolder 'Maps'), (Join-Path $pluginFolder 'CourseEditor')) `
+            -Keep @((Join-Path $pluginFolder 'Data'), (Join-Path $pluginFolder 'Courses'), (Join-Path $pluginFolder 'Maps'), (Join-Path $pluginFolder 'CourseEditor')) `
             -Installer 'Course Studio setup' -RecordFile (Join-Path $PackageRoot 'game-root.txt') `
             -ControlPanel $(if ($ControlPanel) { $ControlPanel } elseif (Test-Path -LiteralPath (Join-Path $PackageRoot 'CourseStudioManager.exe') -PathType Leaf) { Join-Path $PackageRoot 'CourseStudioManager.exe' } else { Join-Path $PackageRoot 'CourseStudioEditor.cmd' }) | ForEach-Object {
                 Write-Host "  registered $($_.Mod['id']) v$($_.Mod['version'])"
@@ -386,7 +386,7 @@ try {
         # What this mod leaves in the loader, so its manager can put Course Studio back after it is
         # uninstalled: by then this package's folder may be gone, and a manager that could only
         # install a mod still on disk could not install the one just taken out. The copy is this
-        # mod's dll alone - a person's Courses, Maps and editor data are never part of it, because an
+        # mod's dll alone - a person's Data, Maps and editor data are never part of it, because an
         # install must not carry anyone's content into the loader.
         $panelPath = $(if ($ControlPanel) { $ControlPanel } elseif (Test-Path -LiteralPath (Join-Path $PackageRoot 'CourseStudioManager.exe') -PathType Leaf) { Join-Path $PackageRoot 'CourseStudioManager.exe' } else { Join-Path $PackageRoot 'CourseStudioEditor.cmd' })
         $payloadDll = $(if (Test-Path -LiteralPath $pluginDll -PathType Leaf) { $pluginDll }
@@ -397,7 +397,7 @@ try {
                 -Version $studioVersion -Payload @($payloadDll) `
                 -PayloadDest @((DgmPath 'BepInEx\plugins\CustomCourseLoader' 'CustomCourseLoader.dll')) `
                 -PluginDest (DgmPath 'BepInEx\plugins\CustomCourseLoader' 'CustomCourseLoader.dll') `
-                -Keep @((Join-Path $pluginFolder 'Courses'), (Join-Path $pluginFolder 'Maps'), (Join-Path $pluginFolder 'CourseEditor')) `
+                -Keep @((Join-Path $pluginFolder 'Data'), (Join-Path $pluginFolder 'Courses'), (Join-Path $pluginFolder 'Maps'), (Join-Path $pluginFolder 'CourseEditor')) `
                 -ControlPanel $panelPath -Setup $Setup `
                 -RecordFile (Join-Path $PackageRoot 'game-root.txt')
             foreach ($offerAction in @($offer.Actions)) { Write-Host "  $($offerAction.Action) $($offerAction.Path)" }

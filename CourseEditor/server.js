@@ -26,7 +26,7 @@ if (fs.existsSync(libraryPointer)) {
   const pointerLine = fs.readFileSync(libraryPointer, "utf8").split("\n")[0].trim();
   if (pointerLine && path.isAbsolute(pointerLine)) contentRoot = path.resolve(pointerLine);
 }
-const courseFiles = path.resolve(contentRoot, "Courses");
+const courseFiles = path.resolve(contentRoot, "Data");
 const mapsRoot = path.resolve(contentRoot, "Maps");
 const port = Number(process.env.DGM_COURSE_EDITOR_PORT) || 4170;
 const readOnly = process.env.DGM_COURSE_EDITOR_READ_ONLY === "1";
@@ -140,8 +140,8 @@ const server = http.createServer(function (request, response) {
     const parts = relative.split("/");
     const top = parts[0];
     const extension = path.extname(relative).toLowerCase();
-    const allowedCourseFile = top === "Courses" && parts.length === 2 && [".json", ".png"].includes(extension);
-    const allowedMapFile = top === "Maps" && parts.length >= 3 && [".bundle", ".unity3d", ".assetbundle"].includes(extension);
+    const allowedCourseFile = top === "Data" && parts.length === 2 && extension === ".json";
+    const allowedMapFile = top === "Maps" && parts.length >= 2 && [".bundle", ".unity3d", ".assetbundle", ".png", ".json"].includes(extension);
     if (!relative || path.isAbsolute(relative) || parts.some(function (part) { return !part || part === "." || part === ".."; }) || (!allowedCourseFile && !allowedMapFile)) {
       response.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" }).end("Only course JSON/PNG files and map bundles can be installed.");
       return;

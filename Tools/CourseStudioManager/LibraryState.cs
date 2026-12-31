@@ -70,7 +70,7 @@ public sealed class LibraryState
     /// <summary>The import ledger, kept in the library beside the content it describes.</summary>
     public string LedgerPath => Path.Combine(ContentRoot, "import-ledger.json");
 
-    public string CoursesFolder => Path.Combine(ContentRoot, "Courses");
+    public string DataFolder => Path.Combine(ContentRoot, "Data");
     public string MapsFolder => Path.Combine(ContentRoot, "Maps");
 
     public static LibraryState Detect(string appDirectory)
@@ -460,8 +460,8 @@ public sealed class LibraryState
     public List<CourseEntry> ListCourses()
     {
         var entries = new List<CourseEntry>();
-        if (!Directory.Exists(CoursesFolder)) return entries;
-        foreach (var file in Directory.GetFiles(CoursesFolder, "*.json").OrderBy(name => name, StringComparer.OrdinalIgnoreCase))
+        if (!Directory.Exists(DataFolder)) return entries;
+        foreach (var file in Directory.GetFiles(DataFolder, "*.json").OrderBy(name => name, StringComparer.OrdinalIgnoreCase))
         {
             try
             {
@@ -857,8 +857,11 @@ public sealed class CourseEntry
             .Where(variant => !string.IsNullOrEmpty(variant)).Distinct().ToList();
         entry.PinVariants = entry.CourseJson.GetEffectiveHoles(entry.CourseJson.DefaultLayout?.Id ?? "").Select(hole => hole.PinVariant)
             .Where(variant => !string.IsNullOrEmpty(variant)).Distinct().ToList();
+        // Cards live in Maps\ beside the source document and the bundle, not beside the JSON.
+        var cardBase = string.IsNullOrEmpty(contentRoot) ? Path.GetDirectoryName(path) ?? ""
+            : Path.Combine(contentRoot, "Maps");
         entry.HasCard = !string.IsNullOrEmpty(entry.CourseJson.CourseCardImage)
-            && File.Exists(Path.Combine(Path.GetDirectoryName(path) ?? "", entry.CourseJson.CourseCardImage));
+            && File.Exists(Path.Combine(cardBase, entry.CourseJson.CourseCardImage));
 
         var mapScene = entry.CourseJson.MapScene;
         entry.HasImportedMap = mapScene != null && !string.IsNullOrEmpty(mapScene.BundlePath);
@@ -889,17 +892,18 @@ public sealed class CourseEntry
     /// <summary>The bundle file the course's mapScene names, resolved the way the loader resolves it.</summary>
     public string BundlePathFull = "";
 
-    /// <summary>The files that belong to this course alone: its JSON, its card, its per-hole cards.</summary>
+    /// <summary>The files that belong to this course alone: its JSON in Data\, its card and per-hole
+    /// cards in Maps\, and its map folder.</summary>
     public List<string> FilesToRemove
     {
         get
         {
             var files = new List<string> { FilePath };
-            var directory = Path.GetDirectoryName(FilePath) ?? "";
-            if (!string.IsNullOrEmpty(CourseJson.CourseCardImage)) files.Add(Path.Combine(directory, CourseJson.CourseCardImage));
+            var maps = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(FilePath) ?? "") ?? "", "Maps");
+            if (!string.IsNullOrEmpty(CourseJson.CourseCardImage)) files.Add(Path.Combine(maps, CourseJson.CourseCardImage));
             foreach (var hole in CourseJson.Holes)
             {
-                if (!string.IsNullOrEmpty(hole.CardImage)) files.Add(Path.Combine(directory, hole.CardImage));
+                if (!string.IsNullOrEmpty(hole.CardImage)) files.Add(Path.Combine(maps, hole.CardImage));
             }
             return files.Where(File.Exists).ToList();
         }
@@ -913,13 +917,13 @@ public sealed class CourseEntry
     {
         var full = Path.GetFullPath(path);
         if (string.Equals(FilePath, full, StringComparison.OrdinalIgnoreCase)) return true;
-        var directory = Path.GetDirectoryName(FilePath) ?? "";
+        var maps = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(FilePath) ?? "") ?? "", "Maps");
         if (!string.IsNullOrEmpty(CourseJson.CourseCardImage) &&
-            string.Equals(Path.Combine(directory, CourseJson.CourseCardImage), full, StringComparison.OrdinalIgnoreCase)) return true;
+            string.Equals(Path.Combine(maps, CourseJson.CourseCardImage), full, StringComparison.OrdinalIgnoreCase)) return true;
         foreach (var hole in CourseJson.Holes)
         {
             if (!string.IsNullOrEmpty(hole.CardImage) &&
-                string.Equals(Path.Combine(directory, hole.CardImage), full, StringComparison.OrdinalIgnoreCase)) return true;
+                string.Equals(Path.Combine(maps, hole.CardImage), full, StringComparison.OrdinalIgnoreCase)) return true;
         }
         return HasImportedMap && string.Equals(BundlePathFull, full, StringComparison.OrdinalIgnoreCase);
     }

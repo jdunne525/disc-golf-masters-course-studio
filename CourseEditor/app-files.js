@@ -84,8 +84,8 @@ async function installToGame(bundle, imported) {
     installedCount++;
   }
   for (const image of bundle.images)
-    await installFile("Courses/" + image.name, dataUrlToBlob(image.dataUrl));
-  await installFile("Courses/" + bundle.fileName, new Blob([bundle.json], { type: "application/json" }));
+    await installFile("Maps/" + image.name, dataUrlToBlob(image.dataUrl));
+  await installFile("Data/" + bundle.fileName, new Blob([bundle.json], { type: "application/json" }));
   if (imported && state.sceneBundleFile)
     await installFile(state.draft.mapScene.bundlePath, state.sceneBundleFile);
   if (imported) {
@@ -114,7 +114,7 @@ async function exportCourse() {
     if (typeof window.showDirectoryPicker === "function") {
       const rootDirectory = await window.showDirectoryPicker({ mode: "readwrite", startIn: "downloads" });
       const courseDirectory = imported || rootDirectory.name === "CustomCourseLoader"
-        ? await rootDirectory.getDirectoryHandle("Courses", { create: true }) : rootDirectory;
+        ? await rootDirectory.getDirectoryHandle("Data", { create: true }) : rootDirectory;
       for (const image of bundle.images) await writeFile(courseDirectory, image.name, dataUrlToBlob(image.dataUrl));
       await writeFile(courseDirectory, bundle.fileName, new Blob([bundle.json], { type: "application/json" }));
       if (imported) {
@@ -140,7 +140,7 @@ async function exportCourse() {
       setTimeout(function () { downloadUrl(URL.createObjectURL(dependency.file), pathLeaf(dependency.path), true); }, 180 * (bundle.images.length + index + 2));
   });
   state.holeIndex = 0; renderEditor();
-  toast(imported ? "Downloaded package files. Place scene bundles at their Maps paths and course files in Courses." : "Downloaded the course JSON and image assets. Keep them together in the Courses folder.");
+  toast(imported ? "Downloaded package files. Place scene bundles at their Maps paths and course files in Data." : "Downloaded the course JSON and image assets. Course JSONs go in Data, cards and source documents in Maps.");
 }
 async function installMapFile(file) {
   // The player path of the map-file import: show the manifest summary, validate, then PUT the
@@ -211,7 +211,7 @@ async function readMapPackageSummary(file) {
     const commentLength = view.getUint16(offset + 32, true);
     const localOffset = view.getUint32(offset + 42, true);
     const name = new TextDecoder().decode(bytes.subarray(offset + 46, offset + 46 + nameLength));
-    if (name === "manifest.json" || /^Payload\/Courses\/[^/]+\.json$/.test(name)) wanted.push({ name, method, compressedSize, localOffset });
+    if (name === "manifest.json" || /^Payload\/(Data|Courses)\/[^/]+\.json$/.test(name)) wanted.push({ name, method, compressedSize, localOffset });
     offset += 46 + nameLength + extraLength + commentLength;
   }
   async function readEntry(entry) {

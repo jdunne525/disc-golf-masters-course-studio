@@ -4,7 +4,7 @@ Read `README.md`, `docs/ARCHITECTURE.md`, and `docs/AI_PROJECT_GUIDE.md` before 
 
 ## Project safety
 
-- Treat `BepInEx/plugins/CustomCourseLoader` as a live player data folder. Preserve existing `Courses`, `Maps`, `CourseEditor/catalog.js`, and `CourseEditor/assets/maps` content.
+- Treat `BepInEx/plugins/CustomCourseLoader` as a live player data folder. Preserve existing `Data`, `Maps`, `CourseEditor/catalog.js`, and `CourseEditor/assets/maps` content.
 - `build.ps1` installs into the game folder. Use `dotnet build` for compile-only work and `New-ReleasePackage.ps1` for the normal installable package. Prefer `.tools\dotnet\dotnet.exe` when present and keep CLI first-use data under `.tools\cli-home`; see `docs/AI_PROJECT_GUIDE.md` for the PowerShell setup.
 - Never package the user's game directory, original game assets, BONELAB pallet contents, generated map previews, logs, or installed course bundles.
 - Keep user-provided BONELAB mod pages as source URLs and attribution notes in `docs/PORTING_GUIDE.md`; never commit original pallets, converted user map bundles/assets, or generated map previews. Converter fixtures in the source tree must remain synthetic.
@@ -18,7 +18,7 @@ Read `README.md`, `docs/ARCHITECTURE.md`, and `docs/AI_PROJECT_GUIDE.md` before 
 - Keep runtime code organized under `Domain/`, `Runtime/`, `Services/`, and `Diagnostics/`; `Plugin.cs` is the BepInEx entry point.
 - Keep `CourseScenePatcher` split between `Runtime/Patches/CourseScenePatch.cs` (course lifecycle, placements, shared snapshots and cleanup) and `Runtime/Patches/ImportedMapRendering.cs` (imported scene rendering repairs). When adding temporary render resources, register and restore them through the shared lifecycle cleanup.
 - Keep the CourseEditor browser code divided by feature. `index.html` owns the classic-script order (`app-core.js` through `app-utils.js`, then `app.js` bootstrap); update it when adding or moving a feature script. Preserve loopback binding in `server.js`; the optional `DGM_COURSE_EDITOR_PLUGIN_DIR` must be an absolute existing plugin data folder, and `DGM_COURSE_EDITOR_READ_ONLY=1` must block `/api/install` writes.
-- Do not add `Courses/` or `CourseEditor/` as build-output content. The install and release scripts explicitly select safe distributable files; build output must not collect player maps or generated previews.
+- Do not add `Data/` or `CourseEditor/` as build-output content. The install and release scripts explicitly select safe distributable files; build output must not collect player maps or generated previews.
 
 ## Validation
 

@@ -15,12 +15,12 @@ function Run([string]$mode, [bool]$expectSuccess) {
     if (($exitCode -eq 0) -ne $expectSuccess) { throw "$mode unexpected result ($exitCode): $output" }
 }
 try {
-    New-Item -ItemType Directory -Force -Path $backup,$other,(Join-Path $plugin 'Courses'),(Join-Path $plugin 'Maps') | Out-Null
+    New-Item -ItemType Directory -Force -Path $backup,$other,(Join-Path $plugin 'Data'),(Join-Path $plugin 'Maps') | Out-Null
     [IO.File]::WriteAllText((Join-Path $tempRoot 'Disc Golf Masters.exe'), 'fixture')
     [IO.File]::WriteAllText((Join-Path $plugin 'CustomCourseLoader.dll'), 'main')
     [IO.File]::WriteAllText((Join-Path $backup 'CustomCourseLoader-before.dll'), 'old')
     [IO.File]::WriteAllText((Join-Path $backup 'CustomCourseLoader-preexisting.dll.disabled'), 'already disabled')
-    [IO.File]::WriteAllText((Join-Path $plugin 'Courses\course.json'), 'course')
+    [IO.File]::WriteAllText((Join-Path $plugin 'Data\course.json'), 'course')
     [IO.File]::WriteAllText((Join-Path $plugin 'Maps\map.bundle'), 'map')
     [IO.File]::WriteAllText((Join-Path $other 'AimElevationMod.dll'), 'other mod')
     Run 'Status' $true
@@ -28,7 +28,7 @@ try {
     Assert (-not (Test-Path (Join-Path $plugin 'CustomCourseLoader.dll'))) 'Main loader still enabled'
     Assert (-not (Test-Path (Join-Path $backup 'CustomCourseLoader-before.dll'))) 'Nested backup still enabled'
     Assert (Test-Path (Join-Path $backup 'CustomCourseLoader-before.dll.disabled')) 'Nested backup was not preserved'
-    Assert ((Get-Content (Join-Path $plugin 'Courses\course.json') -Raw) -eq 'course') 'Course changed'
+    Assert ((Get-Content (Join-Path $plugin 'Data\course.json') -Raw) -eq 'course') 'Course changed'
     Assert ((Get-Content (Join-Path $plugin 'Maps\map.bundle') -Raw) -eq 'map') 'Map changed'
     Assert ((Get-Content (Join-Path $other 'AimElevationMod.dll') -Raw) -eq 'other mod') 'Other mod changed'
     Run 'Disable' $true
